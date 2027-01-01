@@ -156,6 +156,8 @@ let start : ref (vec string) -> mut shell -> () / run :=
                 | err _ ->
                   source.drop_text from
                   s.tested := 0
+                  s.in_trap := none
+                  s.busy := 0
                   s.loops := 0
                   s.calls := 0
                   s.standard := false

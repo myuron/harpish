@@ -75,23 +75,29 @@ let {pub} read : ref (vec string) -> mut shell -> () / run :=
             shell.give (nth n words) (builder.text value) s
             next (n + 1, after)
           | _                                -> ()
-        match ended with
-          | true  -> ()
-          | false -> (
+        match (ended, ref s.leave) with
+          | (false, shell.staying) -> (
             s.status := 1;
           )
+          | _                      -> ()
 
 // Takes bytes up to the delimiter, and none behind it. false says that the input ended.
 let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / run :=
   | raw until data s -> loop () with
     | () ->
       // The commands of signals run at once.
-      loop await 0 s.mask with
-        | false -> ()
+      let stays := loop (0 < s.heard ∧ await 0 s.mask) with
+        | false -> true
         | true  ->
           trap.check s
-          next (await 0 s.mask)
-      match read_some 0 1 data with
+          match ref s.leave with
+            | shell.staying -> next (await 0 s.mask)
+            | _             -> false
+      match read_some 0 (
+        match stays with
+          | true  -> 1
+          | false -> 0
+      ) data with
         | err 4 -> next ()
         | ok 1  ->
           let last := vec.len data - 1

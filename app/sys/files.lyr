@@ -106,9 +106,7 @@ let {pub} open : way -> str -> result i32 u32 / act :=
       | appends -> choose (i32 0x441) 0x209
       | both    -> choose (i32 0x42)  0x202
     let fd := with_path path (| at -> c.open at flags 438 0 0 0 0 0 438)
-    match answer fd with
-      | err 4 -> open how path
-      | other -> other
+    answer fd
 
 // A copy of the descriptor from 100 on, which other programs do not get and scripts
 // hardly name, or from 10 on if there are not so many.

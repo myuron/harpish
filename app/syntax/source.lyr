@@ -171,8 +171,23 @@ let more : mut source -> bool / act :=
         let came := process.await s.fd (process.blocked () & 0xfffffffffffffffd)
         let seen := process.arrived ()
         s.cut := 0 < seen & 2
-        next (came ∧ ¬s.cut)
-    match ¬s.cut ∧ os.read_line s.seeks s.fd line with
+        // One byte at a time, since a Ctrl-D may give a part of a line.
+        next (
+          match (s.cut, came) with
+            | (true, _) -> false
+            | (_, true) -> true
+            | _ -> match os.read_some s.fd 1 line with
+              | ok 1 -> match vec.pop line with
+                | some b ->
+                  book.push b line
+                  decide_bool (¬(b = 10))
+                | none   -> false
+              | _    -> false
+        )
+    let got := match s.breaks with
+      | true  -> ¬s.cut ∧ 0 < vec.len line
+      | false -> os.read_line s.seeks s.fd line
+    match got with
       | true  ->
         match s.shows with
           | true  ->

@@ -650,7 +650,12 @@ let redirection : mut source -> option redirect / reading :=
       | 62 -> some (redirect_to (-1) s)
       | _ when letters.is_digit c = true -> match number_before 0 0 s with
         | some (fd, size) ->
-          advance size s
+          loop size with
+            | 0 -> ()
+            | n ->
+              let _ := peek s
+              step s
+              next (n - 1)
           some (redirect_to fd s)
         | none -> none
       | _                                -> none
@@ -711,9 +716,11 @@ let here_document : i32 -> mut source -> redirect / reading :=
       | false -> ()
     settle "" s
     let from    := s.at
-    let _       := operand s
+    let word    := operand s
     let written := piece from s.at s
-    let (text, quoted) := without_quotes (view written)
+    let (text, quoted) := match word with
+      | (cons (tree.quoted text, nil)) -> (text, true)
+      | _                              -> without_quotes (view written)
     let number := vec.len s.store.documents
     push (rc.new nil) s.store.documents
     push (

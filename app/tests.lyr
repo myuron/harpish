@@ -50,6 +50,7 @@ let whole : u32 -> u32 -> ref (vec string) -> option bool / act :=
       | 3 when a = "!"            -> opposite (whole (from + 1) to words)
       | 3 when a = "(" ∧ c = ")"  -> whole (from + 1) (to - 1) words
       | 4 when a = "!"            -> opposite (whole (from + 1) to words)
+      | 4 when a = "(" ∧ word (to - 1) words = ")" -> whole (from + 1) (to - 1) words
       | _ ->
         let at    := mut from
         let found := any at to words

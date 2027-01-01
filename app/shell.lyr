@@ -63,6 +63,8 @@ let {pub} shell := (
   calm : u64,
   // The signals with a command, which are blocked outside of wait.
   heard : u64,
+  // The signals whose commands run now.
+  busy : u64,
   // The signals that were blocked when the shell started.
   mask : u64,
   // In a subshell traps and jobs are those of the shell around it until it has its own.
@@ -379,6 +381,7 @@ let {pub} fresh : string -> shell / act :=
       deaf       := 0,
       calm       := 0,
       heard      := 0,
+      busy       := 0,
       mask       := 0,
       stale      := false,
       lent_jobs  := false,

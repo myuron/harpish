@@ -255,12 +255,10 @@ let signed : str -> option i64 / work :=
     let (minus, from) := sign_of (view text)
     let (from, base) := base_at (view text) from
     let (n, to, _) := digits (view text) from base
-    let n := i64 (n & 0x7fffffffffffffff) | i64 (n >> 63) << 63
-    match (minus, to) with
-      | (_, 0) -> some 0
-      | (_, to) when to < str.len (view text) ∨ to ≤ from -> none
-      | (true, _) -> some (0 - n)
-      | _         -> some n
+    match str.len (view text) with
+      | 0 -> some 0
+      | size when to < size ∨ to ≤ from -> none
+      | _                               -> some (with_sign minus n)
 
 // The same in the decimal system, where no number is too large.
 let {pub} decimal : str -> option i64 / work :=
@@ -268,13 +266,19 @@ let {pub} decimal : str -> option i64 / work :=
     let text := trimmed text
     let (minus, from) := sign_of (view text)
     let (n, to, over) := digits (view text) from 10
-    match over ∨ to < str.len (view text) ∨ to ≤ from with
+    let most := match minus with
+      | true  -> u64 0x8000000000000000
+      | false -> 0x7fffffffffffffff
+    match over ∨ most < n ∨ to < str.len (view text) ∨ to ≤ from with
       | true  -> none
-      | false -> match n with
-        | n when n ≤ 0x7fffffffffffffff -> match minus with
-          | true  -> some (0 - i64 n)
-          | false -> some (i64 n)
-        | _                             -> none
+      | false -> some (with_sign minus n)
+
+let with_sign : bool -> u64 -> i64 :=
+  | minus n ->
+    let n := i64 (n & 0x7fffffffffffffff) | i64 (n >> 63) << 63
+    match minus with
+      | true  -> 0 - n
+      | false -> n
 
 // Whether a minus stands in front of the number, and where its digits start.
 let {pub} sign_of : str -> (bool, u32) :=

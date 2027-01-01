@@ -200,7 +200,7 @@ let rights_text : u32 -> string / work :=
 
 // The rights that u=rwx,g+w and the like make of some, as a mask.
 let symbols : str -> u32 -> option u32 / diverge :=
-  | data rights -> loop (0, rights) with
+  | data first -> loop (0, first) with
     | (i, rights) ->
       let (who, i) := loop (u32 0, i) with
         | (who, i) -> match code_at data i with
@@ -217,7 +217,7 @@ let symbols : str -> u32 -> option u32 / diverge :=
       let (rights, i) := loop (rights, i) with
         | (rights, i) -> match code_at data i with
           | sign when sign = 43 ∨ sign = 45 ∨ sign = 61 ->
-            let (wanted, after) := permissions data (i + 1) rights
+            let (wanted, after) := permissions data (i + 1) rights first
             let change := wanted * 73 & who
             next (
               match sign with
@@ -232,8 +232,8 @@ let symbols : str -> u32 -> option u32 / diverge :=
         | 44 when start < i -> next (i + 1, rights)
         | _                 -> none
 
-let permissions : str -> u32 -> u32 -> (u32, u32) / diverge :=
-  | data i rights -> loop (u32 0, i) with
+let permissions : str -> u32 -> u32 -> u32 -> (u32, u32) / diverge :=
+  | data i rights first -> loop (u32 0, i) with
     | (found, i) ->
       let more := match code_at data i with
         | 114 -> 4
@@ -243,7 +243,7 @@ let permissions : str -> u32 -> u32 -> (u32, u32) / diverge :=
         | 103 -> rights >> 3 & 7
         | 111 -> rights & 7
         // X, s and t.
-        | 88 when 0 < rights & 73           -> 1
+        | 88 when 0 < first & 73            -> 1
         | c when c = 88 ∨ c = 115 ∨ c = 116 -> 0
         | _                                 -> 8
       match more with
@@ -255,6 +255,11 @@ let permissions : str -> u32 -> u32 -> (u32, u32) / diverge :=
 // The letters of the limits, and their numbers on Linux and on macOS.
 let kinds : str := "cdfnstv"
 
+// What they are and their units, in 24 letters each.
+let phrases :
+  str :=
+  "core file, 512 bytes    data segment, KiB       file size, 512 bytes    open files              stack size, KiB         processor time, seconds address space, KiB      "
+
 let {pub} ulimit : ref (vec string) -> mut shell -> () / run :=
   | words s -> match options "HSacdfnstv" words s with
     | none -> ()
@@ -265,7 +270,10 @@ let {pub} ulimit : ref (vec string) -> mut shell -> () / run :=
           let letter := between kinds i (i + 1)
           match all ∨ holds (view letter) (view found) with
             | true  ->
-              one i (view found) (nth at words) s
+              let wanted := match all with
+                | true  -> ""
+                | false -> nth at words
+              one i (view found) wanted s
               next (i + 1, true)
             | false -> next (i + 1, given)
         | (_, true) -> ()
@@ -300,12 +308,15 @@ let one : u32 -> str -> str -> mut shell -> () / run :=
           | now when now = none_at_all -> "unlimited"
           | now -> "${div now unit}"
         match holds "a" found with
-          | true  -> say "-${name} ${text}\n" s
+          | true  ->
+            let phrase := between phrases (24 * i) (24 * i + 24)
+            say "-${name} ${phrase} ${text}\n" s
           | false -> say "${text}\n" s
       | wanted ->
-        let (n, to, _) := arithmetic.digits wanted 0 10
-        let free  := decide_bool (wanted = "unlimited")
-        let fits  := free ∨ decide_bool (to = str.len wanted)
+        let (n, to, over) := arithmetic.digits wanted 0 10
+        let free := decide_bool (wanted = "unlimited")
+        let fits := free
+          ∨ (¬over ∧ n < 0x20000000000000 ∧ decide_bool (to = str.len wanted))
         let limit := match free with
           | true  -> none_at_all
           | false -> n * unit

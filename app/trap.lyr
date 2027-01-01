@@ -15,14 +15,16 @@ let env.package.run
 // Runs the commands of the signals that came.
 let {pub} check : mut shell -> () / run :=
   | s when s.heard = 0 -> ()
-  | s ->
-    let came := process.arrived ()
-    match came & s.heard with
-      | 0   -> ()
-      | set ->
-        let signal := process.take set
-        fire signal s
-        check s
+  // One that comes again and again runs its commands once here, so that the shell goes on.
+  | s -> loop s.heard with
+    | wanted ->
+      let came := process.arrived ()
+      match came & wanted & (s.busy ^ 0xffffffffffffffff) with
+        | 0   -> ()
+        | set ->
+          let signal := process.take set
+          fire signal s
+          next (set ^ process.bit signal)
 
 // Runs the command of one signal. $? is the same before and after.
 let {pub} fire : u32 -> mut shell -> () / run :=
@@ -38,9 +40,12 @@ let {pub} fire : u32 -> mut shell -> () / run :=
       let status := s.status
       let outer  := s.in_trap
       let leave  := mem.replace s.leave staying
+      let busy   := s.busy
       s.in_trap := some status
+      s.busy := busy | process.bit signal
       run.text (view text) s
       s.in_trap := outer
+      s.busy := busy
       match ref s.leave with
         | staying ->
           s.leave := leave
@@ -127,6 +132,7 @@ let {pub} enter_subshell : mut shell -> () / act :=
     s.heard := 0
     s.stale := true
     s.in_trap := none
+    s.busy := 0
     block s.mask
 
 // An interactive shell lives on when a terminal sends its signals, and programs that it

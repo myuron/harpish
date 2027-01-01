@@ -7,6 +7,8 @@ nix develop -c lyr build
 .work/dev/app/harpish -c 'echo "$((6 * 7))"'
 ```
 
+POSIX が必須としないもののうち、`fc`、行の編集、履歴はありません。`printf` の `%f` などの小数は、`PATH` にある `printf` に任せます。
+
 リンクには、Linux では `/usr/bin/cc`、macOS では Xcode の Command Line Tools を使います。
 
 ## テスト
@@ -33,7 +35,7 @@ POSIX テストの結果の読み方は [tests/posix/README.md](tests/posix/READ
 
 ### 大きさの上限
 
-C の関数を呼ぶ Lyren のプログラムは、全体を1つの単位として組み立てるので、今の Lyren では大きさに上限があります。harpish はその約96%を使っています。越えると、`Separate compilation failed` や `limit steps` というエラーになります。コードを足すときは、次のことが効きます。
+C の関数を呼ぶ Lyren のプログラムは、全体を1つの単位として組み立てるので、今の Lyren では大きさに上限があります。harpish はその約99%を使っています。越えると、`Separate compilation failed` や `limit steps` というエラーになります。コードを足すときは、次のことが効きます。
 
 - 添字をたどる補助関数は、`loop` で書く。
 - 複数の節を持つ関数と、文字列で分ける `match` を減らす。

@@ -101,9 +101,9 @@ let escape : bool -> str -> u32 -> mut printing -> u32 / work :=
             | _ ->
               // A byte above 127 is no character by itself, and octets makes it one of these.
               add_char (
-                match n < 128 with
-                  | true  -> n
-                  | false -> 0x10ff00 + (n & 255)
+                match n & 255 with
+                  | n when n < 128 -> n
+                  | n              -> 0x10ff00 + n
               ) p.out
               i
       | 0 ->
@@ -162,7 +162,7 @@ let convert :
             shape.other := true;
           )
           | c when c = 43 ∨ c = 32 -> (
-            shape.sign := c;
+            shape.sign := shape.sign | c;
           )
           | _                      -> ()
         match c with
@@ -260,7 +260,7 @@ let number_of :
           | false -> ()
         match over with
           | true  -> (minus, most)
-          | false -> (minus, n)
+          | false -> (minus ∧ 0 < n, n)
 
 // Widths and precisions count bytes.
 let put_text : str -> ref shape -> mut printing -> () / work :=

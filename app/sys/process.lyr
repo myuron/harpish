@@ -141,6 +141,8 @@ let {pub} respond : u32 -> response -> () / act :=
     with unsafe
       let at := blank ()
       store at handler
+      // No other signal comes before the handler is back.
+      store (at + 8) 0xffffffff
       match is_child with
         | false -> ()
         // SA_RESTART
@@ -211,6 +213,25 @@ let {pub} take : u64 -> u32 / act :=
     let got := load_u32 (at + 128)
     release at
     got
+
+// Makes a call that may wait for long, as for the other end of a FIFO, and that INT ends with
+// the error 4.
+let {pub} breakable : (() -> a / act) -> a / act :=
+  | call ->
+    let before := blocked ()
+    let at     := blank ()
+    let old    := blank ()
+    store at (os.symbol "getpid")
+    let _ := with unsafe
+      sigaction 2 at old
+    block (before & 0xfffffffffffffffd)
+    let given := call ()
+    block before
+    let _ := with unsafe
+      sigaction 2 old 0
+    release at
+    release old
+    given
 
 // Waits until the descriptor has something to read, while only the signals of the set are
 // blocked. The answer is whether a signal came instead, which is among the arrived ones

@@ -161,6 +161,36 @@ let main : () -> () / act :=
       "ulimit -S -n 50; ulimit -n; ulimit -n x 2>/dev/null; echo $?" "50\n2\n" wrong
     // an empty set of jobs is no process
     expect "ulimit -n 20; echo $((1+1)) | cat" "2\n" wrong
+    // goes on when a signal comes while another one is handled
+    expect
+      "d=$(mktemp -d); mkfifo $d/f; trap 'echo got' INT TERM\n(exec 3>$d/f; sleep 0.1; kill -INT $$; kill -TERM $$; sleep 0.1; echo x >&3) & read x <$d/f; echo $x; rm -r $d"
+      "got\ngot\nx\n" wrong
+    // leaves read when a trap leaves the function
+    expect
+      "d=$(mktemp -d); mkfifo $d/f; trap 'return 3' ALRM\nf() { (exec 3>$d/f; sleep 0.1; kill -ALRM $$; sleep 0.3) & read x <$d/f; }; f; echo $?; rm -r $d"
+      "3\n" wrong
+    // goes on behind a signal that comes all the time
+    expect
+      "n=0; trap 'n=1' USR1; while kill -s USR1 $$; do :; done & sleep 0.1\ntrap '' USR1; echo $n; kill $!"
+      "1\n" wrong
+    // refuses a sum with a word that is no number
+    expect "x=5; y=x; (echo $((y))) 2>/dev/null; echo $?" "2\n" wrong
+    // printf: signs and bytes
+    expect "printf '%d|%+ d|' -0 5; printf '\\501\\n'" "0|+5|A\n" wrong
+    // joins a continued number of a descriptor
+    expect "echo a 1\\\n2>/dev/null" "a\n" wrong
+    // ends a here-document at a word in $'…'
+    expect "cat <<$'E'\na\nE\necho b" "a\nb\n" wrong
+    // test: parentheses and the smallest number
+    expect
+      "[ '(' -n = ')' ]; echo $?; [ -9223372036854775808 -lt 0 ]; echo $?" "0\n0\n"
+      wrong
+    // ulimit refuses what is too large
+    expect
+      "ulimit -f 36028797018963968 2>/dev/null; echo $?; ulimit -a | grep -c ." "2\n7\n"
+      wrong
+    // umask: X asks about the rights from before
+    expect "umask 245; umask =+wX,go+wx=r; umask" "0433\n" wrong
     match u32 wrong with
       | 0 -> ()
       | _ -> process.leave 1

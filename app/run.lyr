@@ -615,11 +615,25 @@ let {pub} execute : mut (vec string) -> mut shell -> () / run :=
       | some path ->
         let around := mut (no_names ())
         script.environment around s
+        let calm := s.calm
         ready s
         let why := process.execute (view path) words around
         match why with
           | 8 -> script.instead (view path) words around s
           | _ -> ()
+        // A shell that lives on has its signals again.
+        match s.subshell with
+          | true  -> ()
+          | false ->
+            s.stale := false
+            trap.calm true calm s
+            loop 1 with
+              | 65 -> ()
+              | n  ->
+                match trap.command_of n s with
+                  | none    -> ()
+                  | command -> trap.set n command s
+                next (n + 1)
         let text := os.message why
         complain "${name}: ${text}" s
         fail (
@@ -666,6 +680,9 @@ let {pub} output_of : str -> mut shell -> string / run :=
       | process.ended (_, status) -> status
       | process.nobody            -> 127
       | _                         -> next (process.wait true pid)
+    match trap.command_of 2 s with
+      | none   -> trap.check s
+      | some _ -> ()
     s.inner := some status
     loop vec.len data with
       | n when 0 < n ∧ n ≤ vec.len data -> match data[n - 1] with
