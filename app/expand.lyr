@@ -241,7 +241,7 @@ let value : how -> str -> mut out -> () / work :=
       loop 0 with
         | i when i < str.len text ->
           let (c, size) := char_at text i
-          let blank := among " \t\n" c
+          let blank := c ≤ 32 ∧ among " \t\n" c
           match (holds (view gaps) c, blank) with
             | (false, _) ->
               add_one c false o.field
@@ -626,7 +626,7 @@ let choice : str -> mut u32 -> bool -> mut shell -> operand / run :=
         let (operator, size) := operator_at text (u32 at)
         let size := match operator with
           | 61 -> u32 1
-          | _ when assigns operator = true ∧ code_at text (u32 at + size) = 61 ->
+          | _ when code_at text (u32 at + size) = 61 ∧ assigns operator = true ->
             size + 1
           | _                                                                  -> 0
         match size with
@@ -653,8 +653,8 @@ let operator_at : str -> u32 -> (u32, u32) :=
     let c := code_at text at
     let d := code_at text (at + 1)
     match c with
-      | c when among "|&=<>" c ∧ decide_bool (d = c)  -> (c * 257, 2)
-      | c when among "!<>"   c ∧ decide_bool (d = 61) -> (c * 256 + d, 2)
+      | c when decide_bool (d = c)  ∧ among "|&=<>" c -> (c * 257, 2)
+      | c when decide_bool (d = 61) ∧ among "!<>"   c -> (c * 256 + d, 2)
       | c -> (c, 1)
 
 // How tight the operator binds, from 1 on, or 0 if it does not stand between two operands.
@@ -695,7 +695,7 @@ let binary : str -> u32 -> mut u32 -> bool -> mut shell -> operand / run :=
         let (operator, size) := operator_at text (u32 at)
         let tight := tightness operator
         match tight < least ∨ (
-          assigns operator ∧ decide_bool (code_at text (at + size) = 61)
+          decide_bool (code_at text (at + size) = 61) ∧ assigns operator
         ) with
           | true  -> left
           | false ->

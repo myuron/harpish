@@ -616,7 +616,7 @@ let unit : u32 -> bool -> str -> (u32, u32) :=
     | found -> found
 
 let is_blank_gap : u32 -> str -> bool / work :=
-  | c gaps when among " \t\n" c -> holds gaps c
+  | c gaps when c ≤ 32 ∧ among " \t\n" c -> holds gaps c
   | _ _ -> false
 
 let past_blanks : u32 -> bool -> str -> str -> u32 / work :=
