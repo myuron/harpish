@@ -28,18 +28,14 @@ jobs:
       - run: nix flake check --all-systems --no-build --no-update-lock-file
       - name: Build the dev shell
         run: nix develop -c lyr --help
-      # まだソースがないので、雛形のプロジェクトで Lyren が動くことを確かめる。
-      # harpish のソースができたら、そのチェックに置き換える。
-      - name: Try Lyren on a new project
-        working-directory: ${{ runner.temp }}
+      - name: Check, build and test harpish
         run: |
-          nix develop "$GITHUB_WORKSPACE" -c bash -euo pipefail -c '
-            lyr new smoke
-            cd smoke
+          nix develop -c bash -euo pipefail -c '
             lyr check
             lyr build
-            # 代入にすると、プログラムが失敗で終わったときもここで止まる。
-            output=$(.work/dev/app/main)
-            test "$output" = "Hello, smoke!"
             lyr test
+            # まだ何もできないので、どんな入力でも終了コード 2 で断る。
+            status=0
+            echo : | .work/dev/app/harpish || status=$?
+            test "$status" -eq 2
           '

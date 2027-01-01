@@ -1,0 +1,5 @@
+let env.core.text.(str, string)
+
+// What a shell says while it can run nothing.
+let {pub} refusal : str -> string :=
+  | shell -> "${shell}: no shell feature is implemented yet"

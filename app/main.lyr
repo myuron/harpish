@@ -1,0 +1,9 @@
+let env.package.refusal.(refusal)
+let env.std.host.(failure, warn)
+
+// No input can be handled yet, so every run fails.
+let main :=
+  | () -> (
+    warn (refusal "harpish");
+    failure 2
+  )
