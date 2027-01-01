@@ -104,7 +104,7 @@ let at_place : u32 -> ref (vec u32) -> u32 :=
   | _ _ -> protected
 
 let is_gap : u32 -> str -> bool / work :=
-  | c gaps when c < 0x110000 -> expand.holds gaps 0 c
+  | c gaps when c < 0x110000 -> expand.holds gaps c
   | _ _ -> false
 
 let is_blank_gap : u32 -> str -> bool / work :=

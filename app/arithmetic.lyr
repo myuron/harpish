@@ -41,13 +41,12 @@ let peek : str -> ref u32 -> u32 :=
     c
 
 let skip : str -> mut u32 -> () / state, diverge :=
-  | text at ->
-    let c := peek text at
-    match decide_bool (c = 32 ∨ (9 ≤ c ∧ c ≤ 13)) with
-      | true  ->
+  | text at -> loop () with
+    | () -> match peek text at with
+      | c when c = 32 ∨ (9 ≤ c ∧ c ≤ 13) ->
         at := at + 1
-        skip text at
-      | false -> ()
+        next ()
+      | _                                -> ()
 
 // a ? b : c, and assignments.
 let choice : str -> mut u32 -> bool -> mut shell -> operand / run :=
@@ -139,30 +138,28 @@ let assigns : u32 -> bool :=
 let binary : str -> u32 -> mut u32 -> bool -> mut shell -> operand / run :=
   | text least at live s ->
     let left := single text at live s
-    further text least left at live s
-
-let further : str -> u32 -> operand -> mut u32 -> bool -> mut shell -> operand / run :=
-  | text least left at live s ->
-    skip text at
-    let (operator, size) := operator_at text (u32 at)
-    let tight := tightness operator
-    match tight < least ∨ (
-      assigns operator ∧ decide_bool (code_at text (at + size) = 61)
-    ) with
-      | true  -> left
-      | false ->
-        at := at + size
-        let x       := value_of left live s
-        let goes_on := match operator with
-          | 0x7c7c -> live ∧ decide_bool (x = 0)
-          | 0x2626 -> live ∧ decide_bool (¬(x = 0))
-          | _      -> live
-        let right := binary text (tight + 1) at goes_on s
-        let y     := value_of right goes_on s
-        let given := match live with
-          | true  -> applied operator x y s
-          | false -> i64 0
-        further text least (number given) at live s
+    loop left with
+      | left ->
+        skip text at
+        let (operator, size) := operator_at text (u32 at)
+        let tight := tightness operator
+        match tight < least ∨ (
+          assigns operator ∧ decide_bool (code_at text (at + size) = 61)
+        ) with
+          | true  -> left
+          | false ->
+            at := at + size
+            let x       := value_of left live s
+            let goes_on := match operator with
+              | 0x7c7c -> live ∧ decide_bool (x = 0)
+              | 0x2626 -> live ∧ decide_bool (¬(x = 0))
+              | _      -> live
+            let right := binary text (tight + 1) at goes_on s
+            let y     := value_of right goes_on s
+            let given := match live with
+              | true  -> applied operator x y s
+              | false -> i64 0
+            next (number given)
 
 let truth : bool -> i64 :=
   | true  -> 1
@@ -225,7 +222,10 @@ let single : str -> mut u32 -> bool -> mut shell -> operand / run :=
           | _  -> bad text s
       | c when in_name c = true ->
         let from := u32 at
-        let to   := word_end text from
+        let to   := loop from with
+          | i -> match in_name (code_at text i) with
+            | true  -> next (i + 1)
+            | false -> i
         at := to
         let word := between text from to
         match is_digit c with
@@ -234,13 +234,6 @@ let single : str -> mut u32 -> bool -> mut shell -> operand / run :=
             | none   -> bad text s
           | false -> named word
       | _                       -> bad text s
-
-let word_end : str -> u32 -> u32 / diverge :=
-  | text at ->
-    let c := code_at text at
-    match in_name c with
-      | true  -> word_end text (at + 1)
-      | false -> at
 
 let value_of : operand -> bool -> mut shell -> i64 / run :=
   | (number n) _ _       -> n
@@ -275,17 +268,14 @@ let constant : str -> option i64 / diverge :=
     let c := code_at text 0
     let d := code_at text 1
     match c with
-      | 48 when d = 120 ∨ d = 88 -> digits text 2 16 0
-      | 48 -> digits text 0 8  0
+      | 48 when (d = 120 ∨ d = 88) ∧ 2 < str.len text -> digits text 2 16
+      | 48 -> digits text 0 8
       | 0  -> none
-      | _  -> digits text 0 10 0
+      | _  -> digits text 0 10
 
-let digits : str -> u32 -> u32 -> i64 -> option i64 / diverge :=
-  | data i base n when i < str.len data ->
-    let value := letters.digit_value (code_at data i)
-    match value < base with
-      | true  -> digits data (i + 1) base (n * i64 base + i64 value)
-      | false -> none
-  | _ i base n -> match decide_bool (base = 16 ∧ i = 2) with
-    | true  -> none
-    | false -> some n
+let digits : str -> u32 -> u32 -> option i64 / diverge :=
+  | text from base -> loop (from, i64 0) with
+    | (i, n) when i < str.len text -> match letters.digit_value (code_at text i) with
+      | value when value < base -> next (i + 1, n * i64 base + i64 value)
+      | _                       -> none
+    | (_, n) -> some n

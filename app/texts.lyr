@@ -1,6 +1,6 @@
 // Small pieces of texts, which the library would only give with much around them.
 let env.package.(
-  letters.(between),
+  letters.(between, code_at),
   rows.(
     bool, bytes, cons, decide_bool, diverge, err, false, list, nil, none, ok, option,
     slice, some, str, string, true, u32, work
@@ -41,15 +41,14 @@ let stands : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ -> false
 
 // Whether the part stands anywhere in the text.
-let {pub} within : str -> str -> bool :=
-  | part text -> within_from (str.bytes part) (str.bytes text) (str.len text)
-
-let within_from : bytes -> bytes -> u32 -> bool :=
-  | part data at -> match stands part data at (slice.len part) with
-    | true  -> true
-    | false -> match at with
-      | 0 -> false
-      | _ -> within_from part data (at - 1)
+let {pub} within : str -> str -> bool / diverge :=
+  | part text -> loop str.len text with
+    | at ->
+      let found := stands (str.bytes part) (str.bytes text) at (str.len part)
+      match at with
+        | _ when found = true -> true
+        | 0 -> false
+        | _ -> next (at - 1)
 
 // The name and the value of name=value.
 let {pub} pair : str -> option (string, string) / work :=
@@ -59,28 +58,23 @@ let {pub} pair : str -> option (string, string) / work :=
 
 // What stands between the bytes.
 let {pub} pieces : u32 -> str -> list string / work :=
-  | byte text -> list.reverse (pieces_from byte 0 text nil)
-
-let pieces_from : u32 -> u32 -> str -> list string -> list string / work :=
-  | byte from text done -> match seek byte from text with
-    | some at -> pieces_from byte (at + 1) text (cons (between text from at, done))
-    | none    -> cons (between text from (str.len text), done)
+  | byte text ->
+    let empty : list string := nil
+    loop (0, empty) with
+      | (from, done) -> match seek byte from text with
+        | some at -> next (at + 1, cons (between text from at, done))
+        | none    -> list.reverse (cons (between text from (str.len text), done))
 
 // The text without the blanks around it.
 let {pub} trimmed : str -> string / work :=
   | text ->
-    let from := past_blanks (str.bytes text) 0
-    let to   := before_blanks (str.bytes text) from (str.len text)
+    let from := loop 0 with
+      | i when i < str.len text ∧ code_at text i ≤ 32 -> next (i + 1)
+      | i -> i
+    let to := loop str.len text with
+      | n when from < n ∧ code_at text (n - 1) ≤ 32 -> next (n - 1)
+      | n -> n
     between text from to
-
-let past_blanks : bytes -> u32 -> u32 / diverge :=
-  | data i when i < slice.len data ∧ data[i] ≤ 32 -> past_blanks data (i + 1)
-  | _ i -> i
-
-let before_blanks : bytes -> u32 -> u32 -> u32 / diverge :=
-  | data from n when from < n ∧ n - 1 < slice.len data ∧ data[n - 1] ≤ 32 ->
-    before_blanks data from (n - 1)
-  | _ _ n -> n
 
 // Which of the texts is this one, from 0 on.
 let {pub} place_in : str -> u32 -> list string -> option u32 :=

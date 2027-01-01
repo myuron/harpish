@@ -15,7 +15,7 @@ let env.package.(
     plain
   ),
   sys.os,
-  texts.(pair),
+  texts.(pair, seek),
 )
 let env.package.builder
 let env.package.glob
@@ -64,16 +64,15 @@ let {pub} add_fields : ref (list part) -> mut (vec string) -> mut shell -> () / 
     parts outside word true o s
     end_field o
     let plainly := shell.has shell.no_glob s
-    names 0 plainly o.done into
-
-let names : u32 -> bool -> ref (vec string) -> mut (vec string) -> () / act :=
-  | i plainly from into when i < vec.len from ->
-    let wild := pattern.is_wild (nth i from)
-    match wild ∧ ¬plainly with
-      | true  -> glob.add (nth i from) into
-      | false -> push (pattern.plain (nth i from)) into
-    names (i + 1) plainly from into
-  | _ _ _ _ -> ()
+    loop 0 with
+      | i when i < vec.len o.done ->
+        let field := nth i o.done
+        let wild  := pattern.is_wild field
+        match wild ∧ ¬plainly with
+          | true  -> glob.add field into
+          | false -> push (pattern.plain field) into
+        next (i + 1)
+      | _                         -> ()
 
 let {pub} all_fields :
   ref (list (list part)) -> mut (vec string) -> mut shell -> () / run :=
@@ -184,57 +183,55 @@ let value : how -> str -> mut out -> () / work :=
     pattern.add_expanded text o.field
   | _ text o ->
     let gaps := "${view o.gaps}"
-    split text 0 (view gaps) o
+    loop 0 with
+      | i when i < str.len text ->
+        let (c, size) := char_at text i
+        let blank := decide_bool (c = 32 ∨ c = 9 ∨ c = 10)
+        match (holds (view gaps) c, blank) with
+          | (false, _) ->
+            pattern.add_one c false o.field
+            o.begun := true
+            (
+              o.soft := false;
+            )
+          | (_, true)  -> match o.begun with
+            | true  ->
+              end_field o
+              (
+                o.soft := true;
+              )
+            | false -> ()
+          | _ -> match o.soft ∧ ¬o.begun with
+            | true  -> (
+              o.soft := false;
+            )
+            | false ->
+              o.begun := true
+              end_field o
+              (
+                o.soft := false;
+              )
+        next (i + size)
+      | _                       -> ()
 
-let split : str -> u32 -> str -> mut out -> () / work :=
-  | data i gaps o when i < str.len data ->
-    let (c, size) := char_at data i
-    match holds gaps 0 c with
-      | false ->
-        pattern.add_one c false o.field
-        o.begun := true
-        (
-          o.soft := false;
-        )
-      | true when c = 32 ∨ c = 9 ∨ c = 10 -> match o.begun with
-        | true  ->
-          end_field o
-          (
-            o.soft := true;
-          )
-        | false -> ()
-      | true -> match o.soft ∧ ¬o.begun with
-        | true  -> (
-          o.soft := false;
-        )
-        | false ->
-          o.begun := true
-          end_field o
-          (
-            o.soft := false;
-          )
-    split data (i + size) gaps o
-  | _ _ _ _ -> ()
-
-let {pub} holds : str -> u32 -> u32 -> bool / diverge :=
-  | data i c when i < str.len data ->
-    let (d, size) := char_at data i
-    match decide_bool (d = c) with
-      | true  -> true
-      | false -> holds data (i + size) c
-  | _ _ _ -> false
+let {pub} holds : str -> u32 -> bool / diverge :=
+  | text c -> loop 0 with
+    | i when i < str.len text -> match char_at text i with
+      | (d, _) when d = c -> true
+      | (_, size)         -> next (i + size)
+    | _                       -> false
 
 // Text of the script from place i on, which may have a tilde.
 let literal : how -> str -> u32 -> bool -> bool -> mut out -> mut shell -> () / run :=
   | at text i opens is_last o s when i < str.len text ->
     let c    := code_at text i
     let stop := match o.homes with
-      | true  -> next_colon text i
+      | true  -> until 58 i (str.len text) text
       | false -> str.len text
     match decide_bool (c = 126 ∧ opens = true) with
       | false -> written at text i stop o
       | true  ->
-        let end_of := name_end text (i + 1) stop
+        let end_of := until 47 (i + 1) stop text
         match decide_bool (end_of < str.len text ∨ is_last = true) with
           | false -> written at text i stop o
           | true  ->
@@ -260,6 +257,12 @@ let literal : how -> str -> u32 -> bool -> bool -> mut out -> mut shell -> () / 
       | false -> ()
   | _ _ _ _ _ _ _ -> ()
 
+// Where the byte stands in front of the end, or the end.
+let until : u32 -> u32 -> u32 -> str -> u32 / diverge :=
+  | byte from stop text -> match seek byte from text with
+    | some i when i < stop -> i
+    | _                    -> stop
+
 let written : how -> str -> u32 -> u32 -> mut out -> () / work :=
   | at text from to o when from < to ->
     let part := between text from to
@@ -270,18 +273,6 @@ let written : how -> str -> u32 -> u32 -> mut out -> () / work :=
         pattern.add_expanded (view part) o.field
   | _ _ _ _ _ -> ()
 
-let next_colon : str -> u32 -> u32 / diverge :=
-  | data i when i < str.len data -> match code_at data i with
-    | 58 -> i
-    | _  -> next_colon data (i + 1)
-  | _ i -> i
-
-let name_end : str -> u32 -> u32 -> u32 / diverge :=
-  | data i stop when i < stop ∧ i < str.len data -> match code_at data i with
-    | 47 -> i
-    | _  -> name_end data (i + 1) stop
-  | _ i _ -> i
-
 let home : str -> ref shell -> option string / act :=
   | "" s   -> shell.find "HOME" s
   | user _ -> os.home_of user
@@ -291,7 +282,7 @@ let home : str -> ref shell -> option string / act :=
 // The value of one parameter.
 let lookup : str -> ref shell -> option string / work :=
   | "#" s -> some "${vec.len s.parameters}"
-  | "?" s -> some "${shown_status s.status}"
+  | "?" s -> some "${s.status}"
   | "$" s -> some "${s.pid}"
   | "0" s -> some "${view s.name}"
   | "-" s ->
@@ -314,9 +305,6 @@ let lookup : str -> ref shell -> option string / work :=
           | 0 -> some "${view s.name}"
           | _ -> none
   | _ _ -> none
-
-let shown_status : u32 -> u32 :=
-  | n -> n
 
 let parameter :
   how -> str -> ref tree.use -> bool -> ref (list part) -> mut out -> mut shell ->
@@ -344,8 +332,13 @@ let used :
         value at (view text) o
       | length ->
         known has name s
-        let count := "${letters_in (view text) 0 0}"
-        value at (view count) o
+        let count := loop (0, u32 0) with
+          | (i, n) when i < str.len (view text) ->
+            let (_, size) := char_at (view text) i
+            next (i + size, n + 1)
+          | (_, n) -> n
+        let shown := "${count}"
+        value at (view shown) o
       | or_default -> match has with
         | true  -> value at (view text) o
         | false -> nested at word o s
@@ -408,12 +401,6 @@ let known : bool -> str -> mut shell -> () / run :=
   | false name s when shell.has shell.no_unset s = true ->
     refuse "${name}: the parameter is not set" s
   | _ _ _ -> ()
-
-let letters_in : str -> u32 -> u32 -> u32 / diverge :=
-  | data i n when i < str.len data ->
-    let (_, size) := char_at data i
-    letters_in data (i + size) (n + 1)
-  | _ _ n -> n
 
 // $@ and $*.
 let every :
