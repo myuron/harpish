@@ -34,10 +34,7 @@ jobs:
             lyr check
             lyr build
             lyr test
-            # まだ何もできないので、どんな入力でも終了コード 2 で断る。
-            status=0
-            echo : | .work/dev/app/harpish || status=$?
-            test "$status" -eq 2
+            test "$(.work/dev/app/harpish -c "echo \"\$((6 * 7))\" | cat")" = 42
           '
       # passing.txt に記録したテストが通らなくなると落ちる。
       - name: Run the POSIX tests

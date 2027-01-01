@@ -1,0 +1,354 @@
+// Child processes, alone and as jobs.
+let env.package.(
+  sys.os.(signal_text),
+  sys.process.(ended, ignored, nobody, respond, wait),
+  book.(push, take_at),
+  letters.(view),
+  rows.(
+    act, bool, decide_bool, err, false, i32, mem, mut, none, ok, ref, some, state, str,
+    string, true, u32, vec, work
+  ),
+  shell.(halted, has, interactive, job, member, over, running, shell, state_of, tell),
+  sys.files, sys.process,
+)
+let env.package.shell
+let env.package.trap
+
+// Starts a copy of the shell, in which the answer is 0. With job control it goes to the
+// group, or begins one for 0, and the terminal listens to it if it is in front.
+let {pub} split : bool -> i32 -> mut shell -> i32 / act :=
+  | front group s ->
+    let pid := process.fork ()
+    match pid with
+      | 0 ->
+        enter_group front group (process.itself ()) s
+        enter_subshell s
+        0
+      | pid when pid < 0 ->
+        shell.complain "no new process" s
+        -1
+      | pid ->
+        enter_group front group pid s
+        pid
+
+// Both processes do this, as neither knows which one is first.
+let enter_group : bool -> i32 -> i32 -> ref shell -> () / act :=
+  | front group pid s when s.controls = true ->
+    let own := match group with
+      | 0 -> pid
+      | g -> g
+    process.join pid own
+    match front with
+      | true  -> to_front own s
+      | false -> ()
+  | _ _ _ _ -> ()
+
+// Gives the terminal to a group, if there is one.
+let {pub} to_front : i32 -> ref shell -> () / act :=
+  | group s when s.controls = true ∧ 0 ≤ s.terminal -> process.to_front s.terminal group
+  | _ _ -> ()
+
+// Starts or ends job control, for which the shell leads the group in front of its terminal.
+let {pub} control : bool -> mut shell -> () / act :=
+  | false s ->
+    s.controls := false
+    trap.calm false (trap.stoppers ()) s
+  | true s  ->
+    s.controls := true
+    s.group := process.group ()
+    match has interactive s with
+      | true  -> trap.calm true (trap.stoppers ()) s
+      | false -> ()
+    match s.terminal < 0 with
+      | false -> ()
+      | true  -> match files.open files.both "/dev/tty" with
+        | err _ -> ()
+        | ok fd ->
+          match files.copy_away fd with
+            | ok copy -> (
+              s.terminal := copy;
+            )
+            | err _   -> ()
+          files.close fd
+
+let enter_subshell : mut shell -> () / act :=
+  | s ->
+    trap.enter_subshell s
+    trap.calm false s.calm s
+    s.subshell := true
+    s.controls := false
+    s.lent_jobs := true
+    (
+      s.last := false;
+    )
+
+// A background command without job control does not get what is typed.
+let {pub} go_behind : mut shell -> () / act :=
+  | _ ->
+    respond 2 ignored
+    respond 3 ignored
+    match files.open files.reads "/dev/null" with
+      | ok fd ->
+        let _ := files.copy_onto fd 0
+        files.close fd
+      | err _ -> ()
+
+// One process that runs.
+let {pub} alone : i32 -> vec member / work :=
+  | pid ->
+    let members : vec member := mut (vec.empty ())
+    push (member (pid := pid, state := running)) members
+    mem.replace members (vec.empty ())
+
+// Waits for processes in front until none of them runs. The answer is the status.
+let {pub} wait_front : vec member -> str -> mut shell -> u32 / act :=
+  | members text s ->
+    let members := mut members
+    let group   := match 0 < vec.len members with
+      | true  -> members[0].pid
+      | false -> 0
+    loop 0 with
+      | i when i < vec.len members ->
+        let found := match members[i].state with
+          | over n -> over n
+          | _      -> wait_one members[i].pid s
+        members[i].state := found
+        next (i + 1)
+      | _                          -> ()
+    let pipe_fails := has shell.pipe_fails s
+    to_front s.group s
+    match state_of_all members with
+      | halted signal ->
+        let taken := mem.replace members (vec.empty ())
+        let n     := add_job false group taken text s
+        show_job (place_of n 0 s) s
+        384 + signal
+      | _ ->
+        let status := status_of pipe_fails members
+        tell_end status s
+        status
+
+let wait_one : i32 -> ref shell -> state_of / act :=
+  | pid s -> match wait true pid with
+    | ended (_, status) -> over status
+    | process.halted (_, signal) when s.controls = true -> halted signal
+    | nobody -> over 127
+    | _      -> wait_one pid s
+
+let {pub} status_of : bool -> ref (vec member) -> u32 / work :=
+  | pipe_fails members ->
+    let last := status_at (vec.len members - 1) members
+    match pipe_fails with
+      | false -> last
+      // The last one that is not 0.
+      | true  -> loop vec.len members with
+        | 0 -> 0
+        | n -> match status_at (n - 1) members with
+          | 0      -> next (n - 1)
+          | status -> status
+
+let status_at : u32 -> ref (vec member) -> u32 / work :=
+  | i members when i < vec.len members -> match members[i].state with
+    | over status -> status
+    | _           -> 0
+  | _ _ -> 0
+
+// A group runs as long as one process of it does, and is halted if one of the rest is.
+let {pub} state_of_all : ref (vec member) -> state_of / work :=
+  | members -> loop (0, over (status_at (vec.len members - 1) members)) with
+    | (i, found) when i < vec.len members -> match members[i].state with
+      | running       -> running
+      | halted signal -> next (i + 1, halted signal)
+      | over _        -> next (i + 1, found)
+    | (_, found) -> found
+
+// Says why a command ended if somebody types and a signal did it.
+let tell_end : u32 -> ref shell -> () / act :=
+  | status s
+    when 384 < status ∧ (has interactive s ∧ ¬s.subshell ∨ s.controls) = true ->
+      match (status, trap.command_of 2 s) with
+        // With job control the signal did not reach the shell, which also stops for it.
+        | (386, none) ->
+          let _ := process.send 2 (process.itself ())
+          ()
+        | (_, _) when has interactive s = false -> ()
+        | (386, _) -> tell "\n"
+        | (n, _)   -> tell "${signal_text (n - 384)}\n"
+  | _ _ -> ()
+
+// Jobs
+
+// Puts the processes among the jobs, in the background or halted. The answer is the number of the job.
+let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / act :=
+  | behind group members text s ->
+    match s.lent_jobs with
+      | true  ->
+        vec.truncate 0 s.jobs
+        (
+          s.lent_jobs := false;
+        )
+      | false -> refresh s
+    // No script asks for so many jobs that ended.
+    match (4096 < vec.len s.jobs, place_over 0 s) with
+      | (true, true) ->
+        let _ := take_at 0 s.jobs
+        ()
+      | _            -> ()
+    // One more than the greatest number in use.
+    let number := loop (0, 1) with
+      | (i, n) when i < vec.len s.jobs -> match s.jobs[i].number with
+        | m when n ≤ m -> next (i + 1, m + 1)
+        | _            -> next (i + 1, n)
+      | (_, n) -> n
+    let age   := next_age s
+    let group := match s.controls with
+      | true  -> group
+      | false -> 0
+    push (
+      job (
+        group   := group,
+        members := members,
+        text    := "${text}",
+        number  := number,
+        age     := age,
+        told    := false,
+        behind  := behind,
+      )
+    ) s.jobs
+    number
+
+let place_over : u32 -> ref shell -> bool / work :=
+  | i s when i < vec.len s.jobs -> match state_of_all s.jobs[i].members with
+    | over _ -> true
+    | _      -> false
+  | _ _ -> false
+
+let {pub} next_age : ref shell -> u32 / work :=
+  | s -> loop (0, 1) with
+    | (i, n) when i < vec.len s.jobs -> match s.jobs[i].age with
+      | m when n ≤ m -> next (i + 1, m + 1)
+      | _            -> next (i + 1, n)
+    | (_, n) -> n
+
+// Looks at all children without waiting.
+let {pub} refresh : mut shell -> () / act :=
+  | s when s.lent_jobs = true -> ()
+  | s -> loop 0 with
+    | i when i < vec.len s.jobs ->
+      refresh_members s.jobs[i].members
+      next (i + 1)
+    | _                         -> ()
+
+let refresh_members : mut (vec member) -> () / act :=
+  | members -> loop 0 with
+    | i when i < vec.len members ->
+      let now := match members[i].state with
+        | over n -> over n
+        | old    -> match wait false members[i].pid with
+          | ended (_, status)          -> over status
+          | process.halted (_, signal) -> halted signal
+          | nobody          -> over 127
+          | process.nothing -> old
+      members[i].state := now
+      next (i + 1)
+    | _                          -> ()
+
+// A job as a line: [1] + Running sleep 1, and with the process in the long form.
+let {pub} line_of : bool -> u32 -> ref shell -> string / act :=
+  | long i s when i < vec.len s.jobs ->
+    let sign  := sign_of i s
+    let state := state_text (state_of_all s.jobs[i].members)
+    let pid   := match long with
+      | true  -> "${pid_of s.jobs[i].members 0} "
+      | false -> ""
+    "[${s.jobs[i].number}] ${sign} ${pid}${state} ${view s.jobs[i].text}"
+  | _ _ _ -> ""
+
+// The process at the place, or 0.
+let {pub} pid_of : ref (vec member) -> u32 -> i32 :=
+  | members i when i < vec.len members -> members[i].pid
+  | _ _ -> 0
+
+// + for the current job and - for the one before.
+let sign_of : u32 -> ref shell -> string / work :=
+  | i s ->
+    let (first, second) := leading s
+    match i with
+      | i when i = first  -> "+"
+      | i when i = second -> "-"
+      | _                 -> " "
+
+// The places of the current job and the one before. Halted jobs come first.
+let {pub} leading : ref shell -> (u32, u32) / work :=
+  | s ->
+    let first  := best 0xffffffff s
+    let second := best first s
+    (first, second)
+
+let best : u32 -> ref shell -> u32 / work :=
+  | without s -> loop (0, u32 0xffffffff, u32 0) with
+    | (i, found, most) when i < vec.len s.jobs ->
+      let more := match state_of_all s.jobs[i].members with
+        | halted _ -> u32 0x40000000
+        | _        -> 0
+      let worth := s.jobs[i].age + more
+      match decide_bool (most < worth ∧ ¬(i = without)) with
+        | true  -> next (i + 1, i,     worth)
+        | false -> next (i + 1, found, most)
+    | (_, found, _) -> found
+
+let state_text : state_of -> string / act :=
+  | running               -> "Running"
+  | (over 0)              -> "Done"
+  | (over n) when 384 < n -> signal_text (n - 384)
+  | (over n)              -> "Done(${n})"
+  | (halted signal) -> match process.name_of signal with
+    | some name -> "Stopped(SIG${name})"
+    | none      -> "Stopped"
+
+let show_job : u32 -> mut shell -> () / act :=
+  | i s ->
+    let line := line_of false i s
+    tell "${line}\n"
+    set_told i s
+
+// The user has seen how the job is.
+let {pub} set_told : u32 -> mut shell -> () / state :=
+  | i s when i < vec.len s.jobs -> (
+    s.jobs[i].told := true;
+  )
+  | _ _ -> ()
+
+let {pub} place_of : u32 -> u32 -> ref shell -> u32 / work :=
+  | n i s -> loop i with
+    | i when i < vec.len s.jobs -> match s.jobs[i].number with
+      | m when m = n -> i
+      | _            -> next (i + 1)
+    | _                         -> 0xffffffff
+
+// Tells about the jobs that ended or halted since the last time, and forgets those that
+// ended.
+let {pub} report : mut shell -> () / act :=
+  | s ->
+    refresh s
+    loop 0 with
+      | i when i < vec.len s.jobs ->
+        match (s.jobs[i].told, state_of_all s.jobs[i].members) with
+          | (true, _)        -> ()
+          | (false, running) -> ()
+          | _                -> show_job i s
+        next (i + 1)
+      | _                         -> ()
+    clean 0 s
+
+// Forgets jobs that ended and that the user has seen.
+let {pub} clean : u32 -> mut shell -> () / act :=
+  | i s -> loop i with
+    | i when i < vec.len s.jobs ->
+      let gone := s.jobs[i].told ∧ ¬s.jobs[i].behind
+      match (gone, state_of_all s.jobs[i].members) with
+        | (true, over _) ->
+          let _ := take_at i s.jobs
+          next i
+        | _              -> next (i + 1)
+    | _                         -> ()
