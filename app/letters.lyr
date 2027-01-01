@@ -85,11 +85,13 @@ let last_bits : bytes -> u32 -> u32 :=
 
 // The part of a text between two places, or nothing if they cut a character.
 let {pub} between : str -> u32 -> u32 -> string / work :=
-  | text from to when from ≤ to ∧ to ≤ slice.len (str.bytes text) ->
-    match str.from_utf8 (str.bytes text)[from..to] with
-      | ok part -> "${part}"
-      | err _   -> ""
-  | _ _ _ -> ""
+  | text from to ->
+    let data := str.bytes text
+    match from ≤ to ∧ to ≤ slice.len data with
+      | true  -> match str.from_utf8 data[from..to] with
+        | ok part -> "${part}"
+        | err _   -> ""
+      | false -> ""
 
 // The value of a digit in any base up to 16, and 99 for other bytes.
 let {pub} digit_value : u32 -> u32 :=

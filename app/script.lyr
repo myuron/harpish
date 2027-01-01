@@ -1,6 +1,6 @@
 // Whole scripts: files, the input, and the texts of eval, sh -c and traps.
 let env.package.(
-  book.(no_names, push),
+  book.(no_names, nth, push),
   letters.(view),
   rows.(
     act, attempt, bool, decide_bool, err, false, i32, list, mem, mut, nil, none, ok,
@@ -106,8 +106,8 @@ let {pub} environment : mut (vec string) -> ref shell -> () / work :=
 
 let values : u32 -> ref (vec string) -> mut (vec string) -> ref shell -> () / work :=
   | i names into s when i < vec.len names ->
-    match shell.find (view names[i]) s with
-      | some value -> push "${view names[i]}=${value}" into
+    match shell.find (nth i names) s with
+      | some value -> push "${nth i names}=${value}" into
       | none       -> ()
     values (i + 1) names into s
   | _ _ _ _ -> ()
@@ -122,7 +122,7 @@ let names_from : bool -> bool -> u32 -> mut (vec string) -> ref shell -> () / wo
       match (
         s.variables.values[i].exported ∨ ¬exported
       ) ∧ (s.variables.values[i].fixed ∨ ¬fixed) with
-        | true  -> push "${view s.variables.names[i]}" into
+        | true  -> push "${nth i s.variables.names}" into
         | false -> ()
       names_from exported fixed (i + 1) into s
   | _ _ _ _ _ -> ()
@@ -191,13 +191,13 @@ let {pub} instead :
 
 let take_words : u32 -> ref (vec string) -> mut shell -> () / work :=
   | i words s when i < vec.len words ->
-    push "${view words[i]}" s.parameters
+    push "${nth i words}" s.parameters
     take_words (i + 1) words s
   | _ _ _ -> ()
 
 let take_around : u32 -> ref (vec string) -> mut shell -> () / work :=
   | i around s when i < vec.len around ->
-    match texts.pair (view around[i]) with
+    match texts.pair (nth i around) with
       | some (name, value) ->
         shell.put (view name) value s
         shell.mark true false (view name) s

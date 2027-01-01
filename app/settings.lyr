@@ -1,7 +1,7 @@
 // Variables, options, parameters and aliases: export, readonly, unset, set, alias, unalias.
 let env.package.book
 let env.package.(
-  book.(no_names),
+  book.(no_names, nth),
   letters.(view),
   operands.(each_word, holds, options, quote, say),
   rows.(
@@ -22,7 +22,7 @@ let {pub} mark : ref (vec string) -> mut shell -> () / run :=
   | words s -> match options "p" words s with
     | none -> ()
     | some (_, at) ->
-      let name  := view words[0]
+      let name  := nth 0 words
       let fixed := decide_bool (name = "readonly")
       match at < vec.len words with
         | true  -> each_word at words (| word s -> mark_one fixed word s) s
@@ -88,7 +88,7 @@ let {pub} set : ref (vec string) -> mut shell -> () / run :=
 let {pub} flags :
   bool -> u32 -> ref (vec string) -> mut shell -> option (u32, bool) / run :=
   | starting i words s when i < vec.len words ->
-    let word := view words[i]
+    let word := nth i words
     let c    := letters.code_at word 0
     match (word, c) with
       | ("--", _) -> some (i + 1, true)
@@ -110,13 +110,13 @@ let each_flag :
     let c      := letters.code_at word k
     match (c, shell.by_letter c) with
       | (111, _) when i + 1 < vec.len words ->
-        match shell.by_name (view words[i + 1]) with
+        match shell.by_name (nth (i + 1) words) with
           | some flag ->
             turn flag on s
             let next := each_flag starting on word (k + 1) (i + 1) words s
             next
           | none ->
-            fault 2 "${view words[i + 1]}: no such option" s
+            fault 2 "${nth (i + 1) words}: no such option" s
             none
       | (111, _) ->
         show_options on (pieces 32 shell.names_in_order) s

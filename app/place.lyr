@@ -1,6 +1,7 @@
 // cd, pwd and umask.
 let env.package.letters
 let env.package.(
+  book.(nth),
   letters.(code_at, view),
   operands.(holds, options, say),
   rows.(
@@ -53,7 +54,7 @@ let {pub} cd : ref (vec string) -> mut shell -> () / run :=
     | none -> ()
     | some (found, at) ->
       let (wanted, shows) := match at < vec.len words with
-        | true  -> match view words[at] with
+        | true  -> match nth at words with
           | "-"  -> (shell.find "OLDPWD" s, true)
           | path -> (some "${path}", false)
         | false -> (shell.find "HOME" s, false)
@@ -175,7 +176,7 @@ let {pub} umask : ref (vec string) -> mut shell -> () / run :=
             say "u=${u},g=${g},o=${o}\n" s
           | false -> say "0${mask >> 6 & 7}${mask >> 3 & 7}${mask & 7}\n" s
         | true  ->
-          let text  := view words[at]
+          let text  := nth at words
           let d     := letters.code_at text 0
           let given := match letters.is_digit d with
             | true  -> octal text 0 0

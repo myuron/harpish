@@ -7,7 +7,7 @@ let env.package.book
 let env.package.(
   book.(book),
   builder.(builder),
-  letters.(code_at, view),
+  letters.(between, code_at, view),
   rows.(
     act, alloc, arena, bool, bytes, decide_bool, effect, err, fail, false, i32, mut,
     none, ok, oom, ref, slice, some, str, string, true, u32, u64, u8, vec, work
@@ -205,11 +205,7 @@ let leave_splices : mut source -> () / act :=
 
 // The text from one place to another.
 let {pub} piece : u32 -> u32 -> ref source -> string / work :=
-  | from to s when from ≤ to ∧ to ≤ vec.len s.text.octets ->
-    match str.from_utf8 (vec.view s.text.octets)[from..to] with
-      | ok text -> "${text}"
-      | err _   -> ""
-  | _ _ _ -> ""
+  | from to s -> between (builder.view s.text) from to
 
 // Forgets the text in front of the place, which has run.
 let {pub} forget : mut source -> () / act :=

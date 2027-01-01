@@ -1,7 +1,7 @@
 // harpish, a strictly conforming POSIX shell.
 let env.core.num.(i32)
 let env.package.(
-  book.(no_names, push),
+  book.(no_names, nth, push),
   letters.(view),
   rows.(
     act, attempt, bool, err, fail, false, mut, none, ok, ref, some, str, string, true,
@@ -28,7 +28,7 @@ let main : () -> () / act :=
     take_arguments (argument_list ()) words
     let name := match vec.len words with
       | 0 -> "harpish"
-      | _ -> "${view words[0]}"
+      | _ -> "${nth 0 words}"
     let s := mut (shell.fresh name)
     s.mask := process.blocked ()
     process.respond (process.child_signal ()) process.caught
@@ -117,22 +117,22 @@ let start : ref (vec string) -> mut shell -> () / run :=
         rename (at + 1) words s
         greet types s
         match at < vec.len words with
-          | true  -> script.text (view words[at]) s
+          | true  -> script.text (nth at words) s
           | false -> ()
       | (_, true, true)  ->
         take_parameters (at + 1) words s
         rename at words s
-        match files.open files.reads (view words[at]) with
+        match files.open files.reads (nth at words) with
           | ok fd   ->
             files.close fd
-            match script.open (view words[at]) s with
+            match script.open (nth at words) s with
               | some fd ->
                 let from := mut (source.of_file fd)
                 script.all from s
               | none    -> ()
           | err why ->
             let why := os.message why
-            shell.complain "${view words[at]}: ${why}" s
+            shell.complain "${nth at words}: ${why}" s
             fail (stop (ends := true, status := 127))
       | _ ->
         shell.set_flag shell.from_input true s
@@ -145,7 +145,7 @@ let start : ref (vec string) -> mut shell -> () / run :=
 
 // Whether +m is among the options.
 let turned_off : u32 -> ref (vec string) -> bool / work :=
-  | i words when i < vec.len words -> match view words[i] with
+  | i words when i < vec.len words -> match nth i words with
     | word when begins "+" word = true ∧ begins "+o" word = false ->
       match seek 109 0 word with
         | some _ -> true
@@ -158,7 +158,7 @@ let take_parameters : u32 -> ref (vec string) -> mut shell -> () / work :=
 
 let rename : u32 -> ref (vec string) -> mut shell -> () / work :=
   | at words s when at < vec.len words -> (
-    s.name := "${view words[at]}";
+    s.name := "${nth at words}";
   )
   | _ _ _ -> ()
 

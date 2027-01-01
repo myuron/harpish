@@ -2,6 +2,7 @@
 let env.package.arithmetic
 let env.package.builder
 let env.package.(
+  book.(nth),
   builder.(builder),
   letters.(between, char_at, code_at, digit_value, view),
   operands.(say),
@@ -19,8 +20,8 @@ let env.package.texts
 let {pub} echo : ref (vec string) -> mut shell -> () / run :=
   | words s ->
     let bare := match words with
-      | words when 1 < vec.len words ∧ view words[1] = "-n" -> true
-      | _                                                   -> false
+      | words when 1 < vec.len words ∧ nth 1 words = "-n" -> true
+      | _                                                 -> false
     let from : u32 := match bare with
       | true  -> 2
       | false -> 1
@@ -44,7 +45,7 @@ let {pub} printf : ref (vec string) -> mut shell -> () / run :=
       | false -> shell.fault 2 "printf: no format" s
       | true  ->
         let p := mut (printing (out := builder.fresh (), next := at + 1, ends := false))
-        rounds (view words[at]) words p s
+        rounds (nth at words) words p s
         say (builder.text p.out) s
 
 // The format again and again as long as it takes operands.
@@ -128,7 +129,7 @@ let operand : ref (vec string) -> mut printing -> string / work :=
   | words p when p.next < vec.len words ->
     p.next := p.next + 1
     match p.next - 1 < vec.len words with
-      | true  -> "${view words[p.next - 1]}"
+      | true  -> "${nth (p.next - 1) words}"
       | false -> ""
   | _ _ -> ""
 

@@ -3,8 +3,8 @@ let env.package.(
   book.(push, take_at),
   letters.(view),
   rows.(
-    act, bool, decide_bool, err, false, i32, mem, mut, none, ok, ref, some, str, string,
-    true, u32, vec, work
+    act, bool, decide_bool, err, false, i32, mem, mut, none, ok, ref, some, state, str,
+    string, true, u32, vec, work
   ),
   shell.(halted, job, member, over, running, shell, state_of),
   sys.files, sys.os, sys.process,
@@ -111,7 +111,7 @@ let {pub} wait_front : vec member -> str -> mut shell -> u32 / act :=
     match state_of_all members with
       | halted signal ->
         let taken := mem.replace members (vec.empty ())
-        let n     := add_job group taken text s
+        let n     := add_job false group taken text s
         show_job (place_of n 0 s) s
         384 + signal
       | _ ->
@@ -141,9 +141,10 @@ let {pub} status_of : bool -> ref (vec member) -> u32 / work :=
       | false -> last
 
 let status_at : u32 -> ref (vec member) -> u32 / work :=
-  | i members -> match members[i].state with
+  | i members when i < vec.len members -> match members[i].state with
     | over status -> status
     | _           -> 0
+  | _ _ -> 0
 
 // The last status that is not 0.
 let worst : u32 -> ref (vec member) -> u32 / work :=
@@ -175,9 +176,9 @@ let tell_end : u32 -> ref shell -> () / act :=
 
 // Jobs
 
-// Puts the processes among the jobs. The answer is the number of the job.
-let {pub} add_job : i32 -> vec member -> str -> mut shell -> u32 / work :=
-  | group members text s ->
+// Puts the processes among the jobs, in the background or halted. The answer is the number of the job.
+let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / work :=
+  | behind group members text s ->
     match s.lent_jobs with
       | true  ->
         vec.truncate 0 s.jobs
@@ -198,7 +199,7 @@ let {pub} add_job : i32 -> vec member -> str -> mut shell -> u32 / work :=
         number  := number,
         age     := age,
         told    := false,
-        behind  := false,
+        behind  := behind,
       )
     ) s.jobs
     number
@@ -254,13 +255,19 @@ let refresh_member : u32 -> mut (vec member) -> () / act :=
 
 // A job as a line: [1] + Running sleep 1, and with the process in the long form.
 let {pub} line_of : bool -> u32 -> ref shell -> string / act :=
-  | long i s ->
+  | long i s when i < vec.len s.jobs ->
     let sign  := sign_of i s
     let state := state_text (state_of_all s.jobs[i].members)
     let pid   := match long with
-      | true  -> "${s.jobs[i].members[0].pid} "
+      | true  -> "${pid_of s.jobs[i].members 0} "
       | false -> ""
     "[${s.jobs[i].number}] ${sign} ${pid}${state} ${view s.jobs[i].text}"
+  | _ _ _ -> ""
+
+// The process at the place, or 0.
+let {pub} pid_of : ref (vec member) -> u32 -> i32 :=
+  | members i when i < vec.len members -> members[i].pid
+  | _ _ -> 0
 
 // + for the current job and - for the one before.
 let sign_of : u32 -> ref shell -> string / work :=
@@ -302,9 +309,14 @@ let show_job : u32 -> mut shell -> () / act :=
   | i s ->
     let line := line_of false i s
     shell.tell "${line}\n"
-    (
-      s.jobs[i].told := true;
-    )
+    set_told i s
+
+// The user has seen how the job is.
+let {pub} set_told : u32 -> mut shell -> () / state :=
+  | i s when i < vec.len s.jobs -> (
+    s.jobs[i].told := true;
+  )
+  | _ _ -> ()
 
 let {pub} place_of : u32 -> u32 -> ref shell -> u32 / work :=
   | n i s when i < vec.len s.jobs ->

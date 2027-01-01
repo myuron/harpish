@@ -57,6 +57,11 @@ let {pub} drop_name : str -> mut (book v) -> bool / work :=
       true
     | none    -> false
 
+// The text at the place, and an empty one where none is.
+let {pub} nth : u32 -> ref (vec string) -> str :=
+  | i texts when i < vec.len texts -> view texts[i]
+  | _ _ -> ""
+
 let {pub} push : a -> mut (vec a) -> () / work :=
   | x into -> match vec.push x into with
     | ok _  -> ()

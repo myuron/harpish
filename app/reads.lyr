@@ -1,6 +1,6 @@
 // read.
 let env.package.(
-  book.(push),
+  book.(nth, push),
   builder.(builder),
   letters.(view),
   rows.(act, bool, err, false, mut, ok, ref, str, string, true, u32, u8, vec, work),
@@ -35,11 +35,11 @@ let {pub} read : ref (vec string) -> mut shell -> () / run :=
           )
 
 let flags : u32 -> bool -> u8 -> ref (vec string) -> (bool, u8, u32) / work :=
-  | i raw until words when i < vec.len words -> match view words[i] with
+  | i raw until words when i < vec.len words -> match nth i words with
     | "-r" -> flags (i + 1) true until words
     | "--" -> (raw, until, i + 1)
     | "-d" when i + 1 < vec.len words ->
-      let c := letters.code_at (view words[i + 1]) 0
+      let c := letters.code_at (nth (i + 1) words) 0
       flags (i + 2) raw (u8 (c & 255)) words
     | _                               -> (raw, until, i)
   | i raw until _ -> (raw, until, i)
@@ -136,7 +136,7 @@ let each :
       | true  -> stop
       | false -> without_blanks (vec.len found) found gaps
     let value := text_between from stop found
-    shell.assign (view words[n]) value s
+    shell.assign (nth n words) value s
     each (n + 1) next words found gaps s
   | _ _ _ _ _ _ -> ()
 

@@ -1,6 +1,6 @@
 // What the commands that the shell runs by itself share.
 let env.package.(
-  book.(no_names, push),
+  book.(no_names, nth, push),
   builder.(builder),
   letters.(code_at, view),
   rows.(
@@ -57,7 +57,7 @@ let {pub} say : string -> mut shell -> () / act :=
 let {pub} each_word :
   u32 -> ref (vec string) -> (str -> mut shell -> () / run) -> mut shell -> () / run :=
   | i words act s when i < vec.len words ->
-    act (view words[i]) s
+    act (nth i words) s
     each_word (i + 1) words act s
   | _ _ _ _ -> ()
 
@@ -69,7 +69,7 @@ let {pub} options :
 
 let options_from :
   str -> u32 -> string -> ref (vec string) -> mut shell -> option (string, u32) / run :=
-  | allowed i found words s when i < vec.len words -> match view words[i] with
+  | allowed i found words s when i < vec.len words -> match nth i words with
     | "--" -> some (found, i + 1)
     | "-"  -> some (found, i)
     | word -> match behind "-" word with
@@ -77,7 +77,7 @@ let options_from :
       | some letters -> match all_in allowed 0 letters with
         | true  -> options_from allowed (i + 1) "${found}${letters}" words s
         | false ->
-          fault 2 "${view words[0]}: ${word}: no such option" s
+          fault 2 "${nth 0 words}: ${word}: no such option" s
           none
   | _ i found _ _ -> some (found, i)
 
@@ -98,8 +98,8 @@ let {pub} holds : str -> str -> bool / work :=
 
 // Where the operands begin if there are no options: behind a "--".
 let {pub} first_operand : ref (vec string) -> u32 :=
-  | words when 1 < vec.len words ∧ view words[1] = "--" -> 2
-  | _                                                   -> 1
+  | words when 1 < vec.len words ∧ nth 1 words = "--" -> 2
+  | _                                                 -> 1
 
 // The words from a place on.
 let {pub} rest_of : u32 -> ref (vec string) -> vec string / work :=
@@ -110,10 +110,10 @@ let {pub} rest_of : u32 -> ref (vec string) -> vec string / work :=
 
 // The number that stands at the place, or the usual one.
 let {pub} count_of : u32 -> u32 -> ref (vec string) -> mut shell -> u32 / run :=
-  | at usual words s when at < vec.len words -> match shell.number (view words[at]) with
+  | at usual words s when at < vec.len words -> match shell.number (nth at words) with
     | some n -> n
     | none   ->
-      fault 2 "${view words[0]}: ${view words[at]}: no number" s
+      fault 2 "${nth 0 words}: ${nth at words}: no number" s
       2
   | _ usual _ _ -> usual
 
@@ -149,7 +149,7 @@ let is_plain : str -> u32 -> bool :=
 
 let {pub} copy_all : u32 -> ref (vec string) -> mut (vec string) -> () / work :=
   | i from into when i < vec.len from ->
-    push "${view from[i]}" into
+    push "${nth i from}" into
     copy_all (i + 1) from into
   | _ _ _ -> ()
 
@@ -159,7 +159,7 @@ let {pub} join : str -> ref (vec string) -> string / work :=
 let join_from : str -> u32 -> string -> ref (vec string) -> string / work :=
   | gap i found words when i < vec.len words ->
     let found := match i with
-      | 0 -> "${view words[i]}"
-      | _ -> "${found}${gap}${view words[i]}"
+      | 0 -> "${nth i words}"
+      | _ -> "${found}${gap}${nth i words}"
     join_from gap (i + 1) found words
   | _ _ found _ -> found

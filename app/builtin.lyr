@@ -1,6 +1,6 @@
 // The commands that the shell runs by itself, and the special ones among them.
 let env.package.(
-  book.(take_at),
+  book.(nth, take_at),
   letters.(view),
   rows.(
     attempt, err, fail, false, mut, none, ok, ref, some, str, string, true, u32, vec,
@@ -183,7 +183,7 @@ let dot : ref (vec string) -> mut shell -> () / run :=
     match at < vec.len words with
       | false -> fault 2 ".: no file" s
       | true  ->
-        let name  := "${view words[at]}"
+        let name  := "${nth at words}"
         let slash := search.holds_slash (view name)
         let path  := match slash with
           | true  -> some "${name}"

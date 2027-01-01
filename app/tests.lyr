@@ -2,6 +2,7 @@
 let env.package.arithmetic
 let env.package.letters
 let env.package.(
+  book.(nth),
   letters.(view),
   rows.(
     act, bool, decide_bool, false, i32, i64, mut, none, option, ref, some, str, string,
@@ -29,7 +30,7 @@ let {pub} test : ref (vec string) -> mut shell -> () / run :=
         | none -> fault 2 "test: a bad condition" s
 
 let word : u32 -> ref (vec string) -> str :=
-  | i words when i < vec.len words -> view words[i]
+  | i words when i < vec.len words -> nth i words
   | _ _ -> ""
 
 // The truth of the words between two places. Their number says how to read them, and none

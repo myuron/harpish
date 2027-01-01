@@ -15,7 +15,7 @@ let {pub} env.core.(
 let {pub} env.std.list.(cons, list, nil)
 
 // Work in memory alone.
-let {pub} work : effect := (alloc, diverge, fail bounds, fail oom, state)
+let {pub} work : effect := (alloc, diverge, fail oom, state)
 
 // The same, and calls of the system.
 let {pub} act : effect := (work, io)

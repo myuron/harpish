@@ -1,7 +1,7 @@
 // How commands run.
 let env.package.book
 let env.package.(
-  book.(no_names, push),
+  book.(no_names, nth, push),
   letters.(view),
   rows.(
     act, attempt, bool, cons, decide_bool, diverge, err, fail, false, i32, list, mem,
@@ -53,8 +53,7 @@ let one_item : ref item -> mut shell -> () / run :=
             chain links (view text) true s
           )
         ) s
-        let number := job.add_job pid (job.alone pid) (view text) s
-        s.jobs[job.place_of number 0 s].behind := true
+        let number := job.add_job true pid (job.alone pid) (view text) s
         s.background := pid
         s.status := 0
         match shell.has shell.interactive s ∧ ¬s.subshell with
@@ -172,10 +171,8 @@ let piped :
       | false -> match files.pipe () with
         | ok both -> both
         | err _   -> (-1, -1)
-    let group := match vec.len members with
-      | 0 -> 0
-      | _ -> members[0].pid
-    let pid := child true group (
+    let group := job.pid_of members 0
+    let pid   := child true group (
       | s -> (
         connect input 0;
         close_one from;
@@ -225,11 +222,12 @@ let command : ref tree.command -> mut shell -> () / run :=
         (assigned := assigned, words := words, redirects := redirects, line := line) ->
           s.line := line
           simple assigned words redirects last s
-      | tree.definition (name, number) ->
+      | tree.definition (name, number) when number < vec.len s.store.bodies ->
         book.put (view name) (book.shared s.store.bodies[number]) s.functions
         (
           s.status := 0;
         )
+      | tree.definition _ -> ()
       | tree.compound (body := body, redirects := nil, line := line) ->
         s.line := line
         compound body s
@@ -349,7 +347,7 @@ let next_round : mut shell -> bool / state :=
 
 let each : str -> u32 -> ref (vec string) -> ref (list item) -> mut shell -> () / run :=
   | name i values body s when i < vec.len values ->
-    shell.assign name "${view values[i]}" s
+    shell.assign name "${nth i values}" s
     items body s
     match next_round s with
       | true  -> each name (i + 1) values body s
@@ -400,7 +398,7 @@ let simple :
         let old  : vec kept             := mut (vec.empty ())
         let bare : list tree.assignment := nil
         let over := with attempt stop
-          match operands.kind_of (view fields[0]) with
+          match operands.kind_of (nth 0 fields) with
             | operands.special ->
               assign_all assigned s
               s.special := true
@@ -426,10 +424,10 @@ let is_declaring : ref (vec string) -> bool / work :=
   | words -> match vec.len words with
     | 0 -> false
     | n ->
-      let plain := match view words[0] with
+      let plain := match nth 0 words with
         | "command" -> true
         | _         -> decide_bool (n = 1)
-      match view words[n - 1] with
+      match nth (n - 1) words with
         | "export"   -> plain
         | "readonly" -> plain
         | _          -> false
@@ -525,23 +523,23 @@ let with_redirects :
 // Whether the descriptors may change for good, since nothing comes behind a program.
 let is_program : ref (vec string) -> ref shell -> bool / work :=
   | words s ->
-    match (operands.kind_of (view words[0]), book.get (view words[0]) s.functions) with
+    match (operands.kind_of (nth 0 words), book.get (nth 0 words) s.functions) with
       | (operands.unknown, none) -> true
       | _                        -> false
 
 let keeps_redirects : ref (vec string) -> bool / work :=
-  | words -> match view words[0] with
+  | words -> match nth 0 words with
     | "exec"    -> true
     | "command" -> match words with
-      | words when 1 < vec.len words ∧ view words[1] = "exec" -> true
-      | _                                                     -> false
+      | words when 1 < vec.len words ∧ nth 1 words = "exec" -> true
+      | _                                                   -> false
     | _         -> false
 
 // Runs a command whose words are ready: a special builtin, a function, another builtin or a
 // program, in this order.
 let {pub} invoke : bool -> bool -> mut (vec string) -> mut shell -> () / run :=
   | functions last words s ->
-    let name := "${view words[0]}"
+    let name := "${nth 0 words}"
     let kind := operands.kind_of (view name)
     match kind with
       | operands.special -> builtin.call (view name) words s
@@ -590,7 +588,7 @@ let program : bool -> mut (vec string) -> mut shell -> () / run :=
 // Runs the program in place of the shell, or says why not and gives the status.
 let {pub} execute : mut (vec string) -> mut shell -> () / run :=
   | words s ->
-    let name := "${view words[0]}"
+    let name := "${nth 0 words}"
     let path := match search.holds_slash (view name) with
       | true  -> some "${name}"
       | false -> match search.find (view name) s with
@@ -683,7 +681,7 @@ let trace : ref (vec string) -> mut shell -> () / run :=
 
 let quote_all : u32 -> ref (vec string) -> mut (vec string) -> () / work :=
   | i from into when i < vec.len from ->
-    push (operands.quote (view from[i])) into
+    push (operands.quote (nth i from)) into
     quote_all (i + 1) from into
   | _ _ _ -> ()
 

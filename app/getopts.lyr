@@ -1,6 +1,6 @@
 // getopts.
 let env.package.(
-  book.(no_names),
+  book.(no_names, nth),
   letters.(between, view),
   rows.(
     decide_bool, false, mut, none, option, ref, some, str, string, true, u32, vec, work
@@ -39,7 +39,7 @@ let {pub} getopts : ref (vec string) -> mut shell -> () / run :=
   | _ s -> fault 2 "getopts: too few operands" s
 
 let text_at : u32 -> ref (vec string) -> string / work :=
-  | i words when i < vec.len words -> "${view words[i]}"
+  | i words when i < vec.len words -> "${nth i words}"
   | _ _ -> ""
 
 let over : u32 -> ref (vec string) -> mut shell -> () / run :=

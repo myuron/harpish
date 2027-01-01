@@ -81,10 +81,10 @@ let {pub} bytes_of : str -> mut (vec u8) -> () / work :=
 
 let put_from : bytes -> u32 -> mut (vec u8) -> () / work :=
   | data i into when i < slice.len data -> match is_private data i with
-    | true  ->
+    | true when 4 ≤ slice.len data - i ->
       put (data[i + 2] - 190 << 6 | data[i + 3] & 63 | 128) into
       put_from data (i + 4) into
-    | false ->
+    | _ ->
       put data[i] into
       put_from data (i + 1) into
   | _ _ _ -> ()

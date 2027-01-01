@@ -3,8 +3,8 @@ let env.package.(
   book.(push),
   letters.(view),
   rows.(
-    act, bool, decide_bool, false, mem, mut, none, option, ref, some, str, string, true,
-    u32, u64, vec, work
+    act, bool, decide_bool, false, mem, mut, none, option, ref, some, state, str,
+    string, true, u32, u64, vec, work
   ),
   shell.(run, shell, stop),
   sys.process,
@@ -64,7 +64,7 @@ let {pub} set : u32 -> option string -> mut shell -> () / act :=
     s.heard := match how with
       | process.caught -> (s.heard | bit)
       | _              -> s.heard & (bit ^ 0xffffffffffffffff)
-    s.traps[signal] := command
+    put signal command s
     match signal with
       | 0 -> ()
       | _ ->
@@ -76,6 +76,12 @@ let usual_of : u32 -> ref shell -> process.response / act :=
   | signal s -> match decide_bool (¬((s.deaf | s.calm) & process.bit signal = 0)) with
     | true  -> process.ignored
     | false -> process.usual
+
+let put : u32 -> option string -> mut shell -> () / state :=
+  | n command s when n < vec.len s.traps -> (
+    s.traps[n] := command;
+  )
+  | _ _ _ -> ()
 
 let grow : u32 -> mut shell -> () / work :=
   | n s when n < vec.len s.traps -> ()

@@ -1,7 +1,7 @@
 // What words become: expansions, fields and the names of files.
 let env.package.arithmetic
 let env.package.(
-  book.(push),
+  book.(nth, push),
   builder.(builder),
   letters.(between, char_at, code_at, is_digit, is_name, view),
   rows.(
@@ -65,10 +65,10 @@ let {pub} add_fields : ref (list part) -> mut (vec string) -> mut shell -> () / 
 
 let names : u32 -> bool -> ref (vec string) -> mut (vec string) -> () / act :=
   | i plainly from into when i < vec.len from ->
-    let wild := pattern.is_wild (view from[i])
+    let wild := pattern.is_wild (nth i from)
     match wild ∧ ¬plainly with
-      | true  -> glob.add (view from[i]) into
-      | false -> push (pattern.plain (view from[i])) into
+      | true  -> glob.add (nth i from) into
+      | false -> push (pattern.plain (nth i from)) into
     names (i + 1) plainly from into
   | _ _ _ _ -> ()
 
