@@ -1,9 +1,9 @@
 {
   description = "harpish の開発環境";
 
-  # Lyren は毎日変わるので、コミットで固定する(nightly-2026-12-31.244)。
+  # Lyren は毎日変わるので、コミットで固定する(2027-01-01 の main)。
   # 上げるときは、コミット ID を書き換えて `nix flake lock` を実行する。
-  inputs.lyren.url = "tarball+https://github.com/lyren-lang/lyren/archive/f77d4f5e14caac7ca4b54f7575b47b1267affd494c3089a07c9d167af5bb1850.tar.gz";
+  inputs.lyren.url = "tarball+https://github.com/lyren-lang/lyren/archive/2b68f04acddb76b87b3536c943f3ecdaab74064a279dc2d2ca4a732233f7055b.tar.gz";
 
   # POSIX テストの取り込み元(yash 2.62 の3コミット後)。上げ方は tests/posix/README.md。
   inputs.yash = {
@@ -29,8 +29,9 @@
           posix-tests = pkgs.callPackage ./nix/posix-tests.nix { src = yash; };
         in
         {
-          # C コンパイラは要らない。Mac では、Lyren が Xcode の
-          # Command Line Tools でリンクする。
+          # C の関数を呼ぶプログラムを、Lyren は Linux では /usr/bin/cc で、Mac では
+          # Xcode の Command Line Tools でリンクする。ここに Nix の cc を足すと、
+          # /usr/bin/cc が Nix の ld を拾い、起動しないプログラムができる。
           default = pkgs.mkShellNoCC {
             packages = [
               lyren.packages.${system}.lyren

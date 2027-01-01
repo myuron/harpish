@@ -29,7 +29,12 @@ let env.package.trap
 let main : () -> () / act :=
   | () ->
     let words := mut (no_names ())
-    take_arguments (argument_list ()) words
+    loop argument_list () with
+      | at -> match memory.load at with
+        | 0    -> ()
+        | text ->
+          push (os.string_at text) words
+          next (at + 8)
     let name := match vec.len words with
       | 0 -> "harpish"
       | _ -> "${nth 0 words}"
@@ -54,19 +59,10 @@ let argument_list : () -> u64 / act :=
         memory.load (memory.load place)
       | false ->
         let around := memory.load (os.symbol "environ")
-        before (around - 8) 0
-
-let before : u64 -> u64 -> u64 / act :=
-  | at n -> match memory.load (at - 8) with
-    | size when size = n -> at
-    | _                  -> before (at - 8) (n + 1)
-
-let take_arguments : u64 -> mut (vec string) -> () / act :=
-  | at into -> match memory.load at with
-    | 0    -> ()
-    | word ->
-      push (os.string_at word) into
-      take_arguments (at + 8) into
+        loop (around - 8, 0) with
+          | (at, n) -> match memory.load (at - 8) with
+            | size when size = n -> at
+            | _                  -> next (at - 8, n + 1)
 
 let set_up : mut shell -> () / act :=
   | s ->
@@ -104,7 +100,13 @@ let start : ref (vec string) -> mut shell -> () / run :=
       | true  -> set_flag interactive true s
       | false -> ()
     let types := has interactive s
-    match types ∧ ¬(turned_off 1 words) with
+    // Whether +m is among the options.
+    let turned_off := loop 1 with
+      | i when i < vec.len words -> match (nth i words, seek 109 0 (nth i words)) with
+        | (word, some _) when begins "+" word = true ∧ begins "+o" word = false -> true
+        | _ -> next (i + 1)
+      | _                        -> false
+    match types ∧ ¬turned_off with
       | true  -> set_flag monitors true s
       | false -> ()
     trap.find_deaf s
@@ -126,36 +128,38 @@ let start : ref (vec string) -> mut shell -> () / run :=
       | (_, true, true)  ->
         take_parameters (at + 1) words s
         rename at words s
-        match files.open files.reads (nth at words) with
-          | ok fd   ->
-            files.close fd
-            match script.open (nth at words) s with
-              | some fd ->
-                let from := mut (source.of_file fd)
-                script.all from s
-              | none    -> ()
-          | err why ->
-            let why := os.message why
-            shell.complain "${nth at words}: ${why}" s
-            fail (stop (ends := true, status := 127))
+        match script.open (nth at words) s with
+          | none    -> fail (stop (ends := true, status := 127))
+          | some fd ->
+            let from := mut (source.of_file fd)
+            script.all from s
       | _ ->
         set_flag from_input true s
         take_parameters at words s
         greet types s
         let from := mut (source.of_file 0)
         match types with
-          | true  -> talk from s
           | false -> script.all from s
-
-// Whether +m is among the options.
-let turned_off : u32 -> ref (vec string) -> bool / work :=
-  | i words when i < vec.len words -> match nth i words with
-    | word when begins "+" word = true ∧ begins "+o" word = false ->
-      match seek 109 0 word with
-        | some _ -> true
-        | none   -> turned_off (i + 1) words
-    | _ -> turned_off (i + 1) words
-  | _ _ -> false
+          // Reads what somebody types. An error ends only the commands that had it.
+          | true  -> loop () with
+            | () ->
+              job.report s
+              let prompt := script.prompt "PS1" "$ " s
+              shell.tell prompt
+              from.prompt := script.prompt "PS2" "> " s
+              let over := with attempt stop
+                script.step from s
+              match over with
+                | ok true  -> next ()
+                | ok false -> ()
+                | err why when why.ends = true -> fail why
+                | err _ ->
+                  source.drop_text from
+                  s.tested := 0
+                  s.loops := 0
+                  s.calls := 0
+                  s.leave := shell.staying
+                  next ()
 
 let take_parameters : u32 -> ref (vec string) -> mut shell -> () / work :=
   | from words s -> operands.copy_all from words s.parameters
@@ -188,24 +192,3 @@ let greet_from : i32 -> mut shell -> () / run :=
     match over with
       | err why when why.ends = true -> fail why
       | _                            -> ()
-
-// Reads what somebody types. An error ends only the commands that had it.
-let talk : mut source -> mut shell -> () / run :=
-  | from s ->
-    job.report s
-    let prompt := script.prompt "PS1" "$ " s
-    shell.tell prompt
-    from.prompt := script.prompt "PS2" "> " s
-    let over := with attempt stop
-      script.step from s
-    match over with
-      | ok true  -> talk from s
-      | ok false -> ()
-      | err why when why.ends = true -> fail why
-      | err _ ->
-        source.drop_text from
-        s.tested := 0
-        s.loops := 0
-        s.calls := 0
-        s.leave := shell.staying
-        talk from s
