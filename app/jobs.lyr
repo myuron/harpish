@@ -56,17 +56,15 @@ let {pub} jobs : ref (vec string) -> mut shell -> () / run :=
       let pids := holds "p" (view found)
       match at < vec.len words with
         | true  -> each_word at words (| word s -> show_named long pids word s) s
-        | false -> show_all long pids 0 s
+        // Jobs that are over and that the user has seen are only there for wait.
+        | false -> loop 0 with
+          | i when i < vec.len s.jobs ->
+            match (job.state_of_all s.jobs[i].members, s.jobs[i].told) with
+              | (over _, true) -> ()
+              | _              -> show long pids i s
+            next (i + 1)
+          | _                         -> ()
       job.clean 0 s
-
-// Jobs that are over and that the user has seen are only there for wait.
-let show_all : bool -> bool -> u32 -> mut shell -> () / act :=
-  | long pids i s when i < vec.len s.jobs ->
-    match (job.state_of_all s.jobs[i].members, s.jobs[i].told) with
-      | (over _, true) -> ()
-      | _              -> show long pids i s
-    show_all long pids (i + 1) s
-  | _ _ _ _ -> ()
 
 let show_named : bool -> bool -> str -> mut shell -> () / run :=
   | long pids word s -> match find word s with
@@ -134,25 +132,25 @@ let bg_from : u32 -> ref (vec string) -> mut shell -> () / run :=
         s.jobs[i].age := job.next_age s
         s.jobs[i].told := false
         s.jobs[i].behind := true
-        running_again 0 s.jobs[i].members
+        let line    := "[${s.jobs[i].number}] ${view s.jobs[i].text}\n"
+        let group   := s.jobs[i].group
+        let members := mut s.jobs[i].members
+        loop 0 with
+          | k when k < vec.len members ->
+            match members[k].state with
+              | halted _ -> (
+                members[k].state := running;
+              )
+              | _        -> ()
+            next (k + 1)
+          | _                          -> ()
         s.background := last_pid i s
-        let group := s.jobs[i].group
-        say "[${s.jobs[i].number}] ${view s.jobs[i].text}\n" s
+        say line s
         go_on group
       | some _ -> ()
     match at + 1 < vec.len words with
       | true  -> bg_from (at + 1) words s
       | false -> ()
-
-let running_again : u32 -> mut (vec shell.member) -> () / work :=
-  | i members when i < vec.len members ->
-    match members[i].state with
-      | halted _ -> (
-        members[i].state := running;
-      )
-      | _        -> ()
-    running_again (i + 1) members
-  | _ _ -> ()
 
 let {pub} wait : ref (vec string) -> mut shell -> () / run :=
   | words s ->
@@ -161,7 +159,7 @@ let {pub} wait : ref (vec string) -> mut shell -> () / run :=
     block (s.mask | s.heard | child)
     let signal := match at < vec.len words with
       | true  -> wait_named at words s
-      | false -> wait_all 0 s
+      | false -> wait_all s
     block (s.mask | s.heard)
     match signal with
       | none   -> ()
@@ -170,16 +168,17 @@ let {pub} wait : ref (vec string) -> mut shell -> () / run :=
         trap.fire n s
 
 // The answer is the signal that ended the wait, if one did.
-let wait_all : u32 -> mut shell -> option u32 / act :=
-  | i s when i < vec.len s.jobs ∧ s.lent_jobs = false -> match until_over i s with
-    | some n -> some n
-    | none   -> wait_all (i + 1) s
-  | _ s ->
-    match s.lent_jobs with
-      | true  -> ()
-      | false -> vec.truncate 0 s.jobs
-    s.status := 0
-    none
+let wait_all : mut shell -> option u32 / act :=
+  | s -> loop 0 with
+    | i when i < vec.len s.jobs ∧ s.lent_jobs = false -> match until_over i s with
+      | none   -> next (i + 1)
+      | some n -> some n
+    | _ ->
+      match s.lent_jobs with
+        | true  -> ()
+        | false -> vec.truncate 0 s.jobs
+      s.status := 0
+      none
 
 let wait_named : u32 -> ref (vec string) -> mut shell -> option u32 / run :=
   | at words s when at < vec.len words ->
@@ -187,7 +186,11 @@ let wait_named : u32 -> ref (vec string) -> mut shell -> option u32 / run :=
     let place := match begins "%" word with
       | true  -> find word s
       | false -> match number word with
-        | some n -> of_pid (i32 (n & 0x7fffffff)) 0 s
+        | some n -> loop 0 with
+          | i when i < vec.len s.jobs -> match last_pid i s with
+            | pid when pid = i32 (n & 0x7fffffff) -> some i
+            | _                                   -> next (i + 1)
+          | _                         -> none
         | none   -> none
     match place with
       | some i when i < vec.len s.jobs ∧ s.lent_jobs = false ->
@@ -204,12 +207,6 @@ let wait_named : u32 -> ref (vec string) -> mut shell -> option u32 / run :=
       | _ ->
         s.status := 127
         wait_named (at + 1) words s
-  | _ _ _ -> none
-
-let of_pid : i32 -> u32 -> ref shell -> option u32 / work :=
-  | pid i s when i < vec.len s.jobs -> match last_pid i s with
-    | n when n = pid -> some i
-    | _              -> of_pid pid (i + 1) s
   | _ _ _ -> none
 
 let until_over : u32 -> mut shell -> option u32 / act :=
@@ -243,19 +240,18 @@ let {pub} kill : ref (vec string) -> mut shell -> () / run :=
     match word with
       | "-l" -> match 2 < vec.len words with
         | true  -> each_word 2 words (| word s -> name_signal word s) s
-        | false -> say_names (process.names ()) s
+        | false -> loop 1 with
+          | n -> match process.name_of n with
+            | some name ->
+              say "${name}\n" s
+              next (n + 1)
+            | none -> ()
       | "-s" when 2 < vec.len words -> send_all (nth 2 words) 3 words s
       | "--" -> send_all "TERM" 2 words s
       | _    -> match behind "-" word with
         | some name -> send_all name   2 words s
         | none      -> send_all "TERM" 1 words s
   | _ s -> fault 2 "kill: no process" s
-
-let say_names : list string -> mut shell -> () / act :=
-  | nil _ -> ()
-  | (cons (name, rest)) s ->
-    say "${name}\n" s
-    say_names rest s
 
 let name_signal : str -> mut shell -> () / run :=
   | word s ->
@@ -321,7 +317,11 @@ let {pub} trap_words : ref (vec string) -> mut shell -> () / run :=
       | some (found, at) ->
         let prints := holds "p" (view found)
         match at < vec.len words with
-          | false -> show_traps prints 0 s
+          | false -> loop 0 with
+            | 65 -> ()
+            | n  ->
+              show_trap prints n s
+              next (n + 1)
           | true  -> match prints with
             | true  -> each_word at words (| word s -> show_named_trap word s) s
             | false -> match number (nth at words) with
@@ -352,12 +352,6 @@ let show_named_trap : str -> mut shell -> () / run :=
   | word s -> match signal_of word with
     | some n -> show_trap true n s
     | none   -> bad_signal word s
-
-let show_traps : bool -> u32 -> mut shell -> () / act :=
-  | _ 65 _  -> ()
-  | all n s ->
-    show_trap all n s
-    show_traps all (n + 1) s
 
 let show_trap : bool -> u32 -> mut shell -> () / act :=
   | all n s -> match name_of n with

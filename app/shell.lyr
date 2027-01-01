@@ -2,7 +2,7 @@
 let env.package.book
 let env.package.(
   book.(book),
-  letters.(code_at, view),
+  letters.(between, code_at, view),
   rows.(
     act, arena, bool, bytes, decide_bool, diverge, effect, err, fail, false, i32, mut,
     none, ok, oom, option, ref, slice, some, state, str, string, true, u32, u64, unsafe,
@@ -188,19 +188,13 @@ let {pub} set_flag : u32 -> bool -> mut shell -> () / state :=
 
 // The letters of the options that are on, as $- gives them.
 let {pub} letters_of : ref shell -> string / work :=
-  | s -> letters_from letters_in_order 0 "" s
-
-let letters_from : str -> u32 -> string -> ref shell -> string / work :=
-  | data i found s when i < str.len data ->
-    let letter := code_at data i
-    let is_on  := match by_letter letter with
-      | some flag -> has flag s
-      | none      -> false
-    let found := match is_on with
-      | true  -> "${found}${letters.between letters_in_order i (i + 1)}"
-      | false -> found
-    letters_from data (i + 1) found s
-  | _ _ found _ -> found
+  | s -> loop (0, "") with
+    | (i, found) when i < str.len letters_in_order ->
+      match by_letter (code_at letters_in_order i) with
+        | some flag when has flag s = true ->
+          next (i + 1, "${found}${between letters_in_order i (i + 1)}")
+        | _                                -> next (i + 1, found)
+    | (_, found) -> found
 
 // Messages
 
@@ -323,15 +317,13 @@ let {pub} separators : ref shell -> string / work :=
 // The number that the digits make, or none if they are none or too large.
 let {pub} number : str -> option u32 / work :=
   | ""   -> none
-  | text -> number_from text 0 0
-
-let number_from : str -> u32 -> u32 -> option u32 / work :=
-  | data i n when i < str.len data ->
-    let c := code_at data i
-    match letters.is_digit c with
-      | true when n < 214748364 -> number_from data (i + 1) (n * 10 + (c - 48))
-      | _                       -> none
-  | _ _ n -> some n
+  | text -> loop (0, 0) with
+    | (i, n) when i < str.len text ->
+      let c := code_at text i
+      match letters.is_digit c with
+        | true when n < 214748364 -> next (i + 1, n * 10 + (c - 48))
+        | _                       -> none
+    | (_, n) -> some n
 
 // The start
 
@@ -379,19 +371,20 @@ let {pub} fresh : string -> shell / act :=
 let {pub} take_environment : mut shell -> () / act :=
   | s ->
     let place := os.symbol "environ"
-    take_from (memory.load place) s
+    loop memory.load place with
+      | at -> match memory.load at with
+        | 0     -> ()
+        | entry ->
+          let text := os.string_at entry
+          take_variable (view text) s
+          next (at + 8)
 
-let take_from : u64 -> mut shell -> () / act :=
-  | 0 _  -> ()
-  | at s -> match memory.load at with
-    | 0     -> ()
-    | entry ->
-      let text := os.string_at entry
-      match texts.pair (view text) with
-        | some (name, value) -> match letters.is_name (view name) with
-          | true  ->
-            put (view name) value s
-            mark true false (view name) s
-          | false -> ()
-        | none -> ()
-      take_from (at + 8) s
+// A variable from the environment, as name=value.
+let {pub} take_variable : str -> mut shell -> () / work :=
+  | text s -> match texts.pair text with
+    | some (name, value) -> match letters.is_name (view name) with
+      | true  ->
+        put (view name) value s
+        mark true false (view name) s
+      | false -> ()
+    | none -> ()

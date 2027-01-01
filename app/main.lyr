@@ -107,7 +107,7 @@ let start : ref (vec string) -> mut shell -> () / run :=
     match types ∧ ¬(turned_off 1 words) with
       | true  -> set_flag monitors true s
       | false -> ()
-    trap.find_deaf 1 s
+    trap.find_deaf s
     match has monitors s with
       | true  -> job.control true s
       | false -> ()

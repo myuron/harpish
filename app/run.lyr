@@ -268,7 +268,20 @@ let compound : ref tree.body -> mut shell -> () / run :=
         | list -> items list s
   | (tree.repeat (until := until, test := test, body := body)) s   ->
     s.loops := s.loops + 1
-    repeat until test body 0 s
+    loop 0 with
+      | status ->
+        let more := match holds test s with
+          | none     -> next_round s
+          | some yes -> match decide_bool (yes = until) with
+            | true  ->
+              s.status := status
+              false
+            | false ->
+              items body s
+              next_round s
+        match more with
+          | true  -> next s.status
+          | false -> ()
     (
       s.loops := s.loops - 1;
     )
@@ -279,7 +292,14 @@ let compound : ref tree.body -> mut shell -> () / run :=
       | none       -> operands.copy_all 0 s.parameters values
     s.status := 0
     s.loops := s.loops + 1
-    each (view name) 0 values body s
+    loop 0 with
+      | i when i < vec.len values ->
+        assign (view name) "${nth i values}" s
+        items body s
+        match next_round s with
+          | true  -> next (i + 1)
+          | false -> ()
+      | _                         -> ()
     (
       s.loops := s.loops - 1;
     )
@@ -289,7 +309,15 @@ let compound : ref tree.body -> mut shell -> () / run :=
     s.status := match s.inner with
       | some n -> n
       | none   -> s.status
-    choose (view subject) arms s
+    loop arms with
+      | here -> match here with
+        | nil -> (
+          s.status := 0;
+        )
+        | (cons (arm_of (patterns := patterns, body := _, falls := _), rest)) ->
+          match fits (view subject) patterns s with
+            | true  -> fall here s
+            | false -> next rest
 
 let wait_for : i32 -> str -> mut shell -> () / act :=
   | pid text s ->
@@ -307,24 +335,6 @@ let holds : ref (list item) -> mut shell -> option bool / run :=
     match stays s with
       | true  -> some (decide_bool (s.status = 0))
       | false -> none
-
-let repeat :
-  bool -> ref (list item) -> ref (list item) -> u32 -> mut shell -> () / run :=
-  | until test body status s ->
-    let yes := holds test s
-    match yes with
-      | none     -> match next_round s with
-        | true  -> repeat until test body s.status s
-        | false -> ()
-      | some yes -> match decide_bool (yes = until) with
-        | true  -> (
-          s.status := status;
-        )
-        | false ->
-          items body s
-          match next_round s with
-            | true  -> repeat until test body s.status s
-            | false -> ()
 
 // Whether the loop goes on behind its body, which may have met a break or a continue.
 let next_round : mut shell -> bool / state :=
@@ -347,32 +357,14 @@ let next_round : mut shell -> bool / state :=
           s.leave := going_on (n - 1)
           false
 
-let each : str -> u32 -> ref (vec string) -> ref (list item) -> mut shell -> () / run :=
-  | name i values body s when i < vec.len values ->
-    assign name "${nth i values}" s
-    items body s
-    match next_round s with
-      | true  -> each name (i + 1) values body s
-      | false -> ()
-  | _ _ _ _ _ -> ()
-
-let choose : str -> ref (list arm) -> mut shell -> () / run :=
-  | subject arms s -> match arms with
-    | (cons (arm_of (patterns := patterns, body := _, falls := _), rest)) ->
-      match one_fits subject patterns s with
-        | true  -> fall arms s
-        | false -> choose subject rest s
-    | nil -> (
-      s.status := 0;
-    )
-
-let one_fits : str -> ref (list (list part)) -> mut shell -> bool / run :=
-  | _ nil _ -> false
-  | subject (cons (word, rest)) s ->
-    let pattern := expand.pattern_of word s
-    match pattern.matches (view pattern) subject with
-      | true  -> true
-      | false -> one_fits subject rest s
+let fits : str -> ref (list (list part)) -> mut shell -> bool / run :=
+  | subject patterns s -> loop patterns with
+    | nil -> false
+    | (cons (word, rest)) ->
+      let pattern := expand.pattern_of word s
+      match pattern.matches (view pattern) subject with
+        | true  -> true
+        | false -> next rest
 
 // The body of the arm, and with ;& the next one, too.
 let fall : ref (list arm) -> mut shell -> () / run :=
@@ -393,7 +385,14 @@ let simple :
   | assigned words redirects last s ->
     s.inner := none
     let fields := mut (no_names ())
-    command_words words false fields s
+    loop (words, false) with
+      | (nil, _) -> ()
+      | (cons (word, rest), declares) ->
+        match declares with
+          | true  -> expand.add_declaration word fields s
+          | false -> expand.add_fields word fields s
+        // The words of export and readonly may be assignments.
+        next (rest, declares ∨ is_declaring fields)
     match vec.len fields with
       | 0 -> nameless assigned redirects s
       | _ ->
@@ -408,19 +407,12 @@ let simple :
             | _ ->
               s.special := false
               with_redirects assigned redirects last fields old s
-        give_back old s
+        loop vec.pop old with
+          | none   -> ()
+          | some k ->
+            shell.restore (view k.name) k.old s
+            next (vec.pop old)
         again over
-
-// The words of a command. Those of export and readonly may be assignments.
-let command_words :
-  ref (list (list part)) -> bool -> mut (vec string) -> mut shell -> () / run :=
-  | nil _ _ _ -> ()
-  | (cons (word, rest)) declares into s ->
-    match declares with
-      | true  -> expand.add_declaration word into s
-      | false -> expand.add_fields word into s
-    let declares := declares ∨ is_declaring into
-    command_words rest declares into s
 
 let is_declaring : ref (vec string) -> bool / work :=
   | words -> match vec.len words with
@@ -490,13 +482,6 @@ let lend : ref (list assignment) -> mut (vec kept) -> mut shell -> () / run :=
     assign (view name) made s
     shell.mark true false (view name) s
     lend rest old s
-
-let give_back : mut (vec kept) -> mut shell -> () / act :=
-  | old s -> match vec.pop old with
-    | none   -> ()
-    | some k ->
-      shell.restore (view k.name) k.old s
-      give_back old s
 
 // Redirections come before the assignments that only the command sees.
 let with_redirects :
@@ -646,46 +631,37 @@ let {pub} output_of : str -> mut shell -> string / run :=
       s.controls := controls
       files.close to
       let data : vec u8 := mut (vec.empty ())
-      read_all from data
+      loop os.read_some from 65536 data with
+        | ok 0 -> ()
+        | err n when 4 < n ∨ n < 4 -> ()
+        | _                        -> next (os.read_some from 65536 data)
       files.close from
-      let status := end_of pid
+      let status := loop process.wait true pid with
+        | process.ended (_, status) -> status
+        | process.nobody            -> 127
+        | _                         -> next (process.wait true pid)
       s.inner := some status
-      strip data
+      loop vec.len data with
+        | n when 0 < n ∧ n ≤ vec.len data -> match data[n - 1] with
+          | 10 ->
+            vec.truncate (n - 1) data
+            next (n - 1)
+          | _  -> ()
+        | _                               -> ()
       octets.text_of (vec.view data)
-
-let end_of : i32 -> u32 / act :=
-  | pid -> match process.wait true pid with
-    | process.ended (_, status) -> status
-    | process.nobody            -> 127
-    | _                         -> end_of pid
-
-let read_all : i32 -> mut (vec u8) -> () / act :=
-  | fd into -> match os.read_some fd 65536 into with
-    | ok 0  -> ()
-    | err 4 -> read_all fd into
-    | err _ -> ()
-    | ok _  -> read_all fd into
-
-let strip : mut (vec u8) -> () / work :=
-  | data when 0 < vec.len data ∧ data[vec.len data - 1] = 10 ->
-    vec.truncate (vec.len data - 1) data
-    strip data
-  | _                                                        -> ()
 
 // Traces
 
 let trace : ref (vec string) -> mut shell -> () / run :=
   | words s when has traces s = true ->
     let quoted := mut (no_names ())
-    quote_all 0 words quoted
+    loop 0 with
+      | i when i < vec.len words ->
+        push (operands.quote (nth i words)) quoted
+        next (i + 1)
+      | _                        -> ()
     trace_text (operands.join " " quoted) s
   | _ _ -> ()
-
-let quote_all : u32 -> ref (vec string) -> mut (vec string) -> () / work :=
-  | i from into when i < vec.len from ->
-    push (operands.quote (nth i from)) into
-    quote_all (i + 1) from into
-  | _ _ _ -> ()
 
 let trace_text : string -> mut shell -> () / run :=
   | text s when has traces s = true ->

@@ -1,5 +1,6 @@
 // Whole scripts: files, the input, and the texts of eval, sh -c and traps.
 let env.package.(
+  operands.(copy_all),
   sys.process.(leave),
   book.(no_names, nth, push),
   letters.(view),
@@ -103,30 +104,25 @@ let {pub} environment : mut (vec string) -> ref shell -> () / work :=
   | into s ->
     let names := mut (no_names ())
     names_of true false names s
-    values 0 names into s
-
-let values : u32 -> ref (vec string) -> mut (vec string) -> ref shell -> () / work :=
-  | i names into s when i < vec.len names ->
-    match shell.find (nth i names) s with
-      | some value -> push "${nth i names}=${value}" into
-      | none       -> ()
-    values (i + 1) names into s
-  | _ _ _ _ -> ()
+    loop 0 with
+      | i when i < vec.len names ->
+        match shell.find (nth i names) s with
+          | some value -> push "${nth i names}=${value}" into
+          | none       -> ()
+        next (i + 1)
+      | _                        -> ()
 
 // The names of the variables that are exported, or read-only, or all.
 let {pub} names_of : bool -> bool -> mut (vec string) -> ref shell -> () / work :=
-  | exported fixed into s -> names_from exported fixed 0 into s
-
-let names_from : bool -> bool -> u32 -> mut (vec string) -> ref shell -> () / work :=
-  | exported fixed i into s
-    when i < vec.len s.variables.names ∧ i < vec.len s.variables.values ->
-      match (
-        s.variables.values[i].exported ∨ ¬exported
-      ) ∧ (s.variables.values[i].fixed ∨ ¬fixed) with
+  | exported fixed into s -> loop 0 with
+    | i when i < vec.len s.variables.values ->
+      let fits := (s.variables.values[i].exported ∨ ¬exported)
+        ∧ (s.variables.values[i].fixed ∨ ¬fixed)
+      match fits with
         | true  -> push "${nth i s.variables.names}" into
         | false -> ()
-      names_from exported fixed (i + 1) into s
-  | _ _ _ _ _ -> ()
+      next (i + 1)
+    | _                                     -> ()
 
 // Runs the commands of a trap for the end and leaves the process.
 let {pub} finish : mut shell -> () / act :=
@@ -179,9 +175,13 @@ let {pub} instead :
   | path words around old ->
     let s := mut (shell.fresh "${path}")
     s.mask := old.mask
-    trap.find_deaf 1 s
-    take_around 0 around s
-    take_words  1 words  s
+    trap.find_deaf s
+    loop 0 with
+      | i when i < vec.len around ->
+        shell.take_variable (nth i around) s
+        next (i + 1)
+      | _                         -> ()
+    copy_all 1 words s.parameters
     match open path s with
       | none    -> leave 126
       | some fd ->
@@ -189,22 +189,6 @@ let {pub} instead :
         let over := with attempt stop
           all from s
         run.close_down over s
-
-let take_words : u32 -> ref (vec string) -> mut shell -> () / work :=
-  | i words s when i < vec.len words ->
-    push "${nth i words}" s.parameters
-    take_words (i + 1) words s
-  | _ _ _ -> ()
-
-let take_around : u32 -> ref (vec string) -> mut shell -> () / work :=
-  | i around s when i < vec.len around ->
-    match texts.pair (nth i around) with
-      | some (name, value) ->
-        shell.put (view name) value s
-        shell.mark true false (view name) s
-      | none -> ()
-    take_around (i + 1) around s
-  | _ _ _ -> ()
 
 // Opens a script at a descriptor that no redirection names.
 let {pub} open : str -> mut shell -> option i32 / act :=

@@ -107,7 +107,12 @@ let {pub} wait_front : vec member -> str -> mut shell -> u32 / act :=
     let group   := match 0 < vec.len members with
       | true  -> members[0].pid
       | false -> 0
-    wait_each 0 members s
+    loop 0 with
+      | i when i < vec.len members ->
+        let found := wait_one members[i].pid s
+        members[i].state := found
+        next (i + 1)
+      | _                          -> ()
     let pipe_fails := has shell.pipe_fails s
     to_front s.group s
     match state_of_all members with
@@ -121,13 +126,6 @@ let {pub} wait_front : vec member -> str -> mut shell -> u32 / act :=
         tell_end status s
         status
 
-let wait_each : u32 -> mut (vec member) -> ref shell -> () / act :=
-  | i members s when i < vec.len members ->
-    let found := wait_one members[i].pid s
-    members[i].state := found
-    wait_each (i + 1) members s
-  | _ _ _ -> ()
-
 let wait_one : i32 -> ref shell -> state_of / act :=
   | pid s -> match wait true pid with
     | ended (_, status) -> over status
@@ -139,8 +137,13 @@ let {pub} status_of : bool -> ref (vec member) -> u32 / work :=
   | pipe_fails members ->
     let last := status_at (vec.len members - 1) members
     match pipe_fails with
-      | true  -> worst (vec.len members) members
       | false -> last
+      // The last one that is not 0.
+      | true  -> loop vec.len members with
+        | 0 -> 0
+        | n -> match status_at (n - 1) members with
+          | 0      -> next (n - 1)
+          | status -> status
 
 let status_at : u32 -> ref (vec member) -> u32 / work :=
   | i members when i < vec.len members -> match members[i].state with
@@ -148,23 +151,14 @@ let status_at : u32 -> ref (vec member) -> u32 / work :=
     | _           -> 0
   | _ _ -> 0
 
-// The last status that is not 0.
-let worst : u32 -> ref (vec member) -> u32 / work :=
-  | 0 _ -> 0
-  | n members -> match status_at (n - 1) members with
-    | 0 -> worst (n - 1) members
-    | x -> x
-
 // A group runs as long as one process of it does, and is halted if one of the rest is.
 let {pub} state_of_all : ref (vec member) -> state_of / work :=
-  | members -> state_from 0 (over (status_at (vec.len members - 1) members)) members
-
-let state_from : u32 -> state_of -> ref (vec member) -> state_of / work :=
-  | i found members when i < vec.len members -> match members[i].state with
-    | running       -> running
-    | halted signal -> state_from (i + 1) (halted signal) members
-    | over _        -> state_from (i + 1) found members
-  | _ found _ -> found
+  | members -> loop (0, over (status_at (vec.len members - 1) members)) with
+    | (i, found) when i < vec.len members -> match members[i].state with
+      | running       -> running
+      | halted signal -> next (i + 1, halted signal)
+      | over _        -> next (i + 1, found)
+    | (_, found) -> found
 
 // Says why a command ended if somebody types and a signal did it.
 let tell_end : u32 -> ref shell -> () / act :=
@@ -187,9 +181,14 @@ let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / work 
           s.lent_jobs := false;
         )
       | false -> ()
-    let number := free_number 0 1 s
-    let age    := next_age s
-    let group  := match s.controls with
+    // One more than the greatest number in use.
+    let number := loop (0, 1) with
+      | (i, n) when i < vec.len s.jobs -> match s.jobs[i].number with
+        | m when n ≤ m -> next (i + 1, m + 1)
+        | _            -> next (i + 1, n)
+      | (_, n) -> n
+    let age   := next_age s
+    let group := match s.controls with
       | true  -> group
       | false -> 0
     push (
@@ -205,54 +204,35 @@ let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / work 
     ) s.jobs
     number
 
-// One more than the greatest number in use.
-let free_number : u32 -> u32 -> ref shell -> u32 / work :=
-  | i n s when i < vec.len s.jobs ->
-    let m := s.jobs[i].number
-    match n ≤ m with
-      | true  -> free_number (i + 1) (m + 1) s
-      | false -> free_number (i + 1) n s
-  | _ n _ -> n
-
 let {pub} next_age : ref shell -> u32 / work :=
-  | s -> oldest 0 0 s + 1
-
-let oldest : u32 -> u32 -> ref shell -> u32 / work :=
-  | i n s when i < vec.len s.jobs ->
-    let m := s.jobs[i].age
-    match n < m with
-      | true  -> oldest (i + 1) m s
-      | false -> oldest (i + 1) n s
-  | _ n _ -> n
+  | s -> loop (0, 1) with
+    | (i, n) when i < vec.len s.jobs -> match s.jobs[i].age with
+      | m when n ≤ m -> next (i + 1, m + 1)
+      | _            -> next (i + 1, n)
+    | (_, n) -> n
 
 // Looks at all children without waiting.
 let {pub} refresh : mut shell -> () / act :=
   | s when s.lent_jobs = true -> ()
-  | s -> refresh_job 0 s
+  | s -> loop 0 with
+    | i when i < vec.len s.jobs ->
+      refresh_members s.jobs[i].members
+      next (i + 1)
+    | _                         -> ()
 
-let refresh_job : u32 -> mut shell -> () / act :=
-  | i s when i < vec.len s.jobs ->
-    refresh_member 0 s.jobs[i].members
-    refresh_job (i + 1) s
-  | _ _ -> ()
-
-let refresh_member : u32 -> mut (vec member) -> () / act :=
-  | i members when i < vec.len members ->
-    match members[i].state with
-      | over _ -> ()
-      | _ -> match wait false members[i].pid with
-        | ended (_, status) -> (
-          members[i].state := over status;
-        )
-        | process.halted (_, signal) -> (
-          members[i].state := halted signal;
-        )
-        | nobody -> (
-          members[i].state := over 127;
-        )
-        | process.nothing -> ()
-    refresh_member (i + 1) members
-  | _ _ -> ()
+let refresh_members : mut (vec member) -> () / act :=
+  | members -> loop 0 with
+    | i when i < vec.len members ->
+      let now := match members[i].state with
+        | over n -> over n
+        | old    -> match wait false members[i].pid with
+          | ended (_, status)          -> over status
+          | process.halted (_, signal) -> halted signal
+          | nobody          -> over 127
+          | process.nothing -> old
+      members[i].state := now
+      next (i + 1)
+    | _                          -> ()
 
 // A job as a line: [1] + Running sleep 1, and with the process in the long form.
 let {pub} line_of : bool -> u32 -> ref shell -> string / act :=
@@ -332,17 +312,15 @@ let {pub} place_of : u32 -> u32 -> ref shell -> u32 / work :=
 let {pub} report : mut shell -> () / act :=
   | s ->
     refresh s
-    report_from 0 s
+    loop 0 with
+      | i when i < vec.len s.jobs ->
+        match (s.jobs[i].told, state_of_all s.jobs[i].members) with
+          | (true, _)        -> ()
+          | (false, running) -> ()
+          | _                -> show_job i s
+        next (i + 1)
+      | _                         -> ()
     clean 0 s
-
-let report_from : u32 -> mut shell -> () / act :=
-  | i s when i < vec.len s.jobs ->
-    match (s.jobs[i].told, state_of_all s.jobs[i].members) with
-      | (true, _)        -> ()
-      | (false, running) -> ()
-      | _                -> show_job i s
-    report_from (i + 1) s
-  | _ _ -> ()
 
 // Forgets jobs that ended and that the user has seen.
 let {pub} clean : u32 -> mut shell -> () / act :=

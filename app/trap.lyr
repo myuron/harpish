@@ -54,7 +54,11 @@ let {pub} command_of : u32 -> ref shell -> option string / work :=
 let {pub} set : u32 -> option string -> mut shell -> () / act :=
   | signal command s ->
     own s
-    grow signal s
+    loop () with
+      | () when vec.len s.traps ≤ signal ->
+        push none s.traps
+        next ()
+      | () -> ()
     let bit := process.bit signal
     s.deaf := s.deaf & (bit ^ 0xffffffffffffffff)
     let how := match ref command with
@@ -64,7 +68,11 @@ let {pub} set : u32 -> option string -> mut shell -> () / act :=
     s.heard := match how with
       | caught -> (s.heard | bit)
       | _      -> s.heard & (bit ^ 0xffffffffffffffff)
-    put signal command s
+    match signal < vec.len s.traps with
+      | true  -> (
+        s.traps[signal] := command;
+      )
+      | false -> ()
     match signal with
       | 0 -> ()
       | _ ->
@@ -77,75 +85,56 @@ let usual_of : u32 -> ref shell -> process.response / act :=
     | true  -> ignored
     | false -> usual
 
-let put : u32 -> option string -> mut shell -> () / state :=
-  | n command s when n < vec.len s.traps -> (
-    s.traps[n] := command;
-  )
-  | _ _ _ -> ()
-
-let grow : u32 -> mut shell -> () / work :=
-  | n s when n < vec.len s.traps -> ()
-  | n s ->
-    push none s.traps
-    grow n s
-
 // The first trap of a subshell makes it forget those of the shell around it.
 let own : mut shell -> () / work :=
   | s when s.stale = true ->
     s.stale := false
-    forget 0 s
+    loop 0 with
+      | i when i < vec.len s.traps ->
+        let is_command := match ref s.traps[i] with
+          | some text -> 0 < str.len (view text)
+          | none      -> false
+        match is_command with
+          | true  -> (
+            s.traps[i] := none;
+          )
+          | false -> ()
+        next (i + 1)
+      | _                          -> ()
   | _                     -> ()
-
-let forget : u32 -> mut shell -> () / work :=
-  | i s when i < vec.len s.traps ->
-    let is_command := match ref s.traps[i] with
-      | some text -> 0 < str.len (view text)
-      | none      -> false
-    match is_command with
-      | true  -> (
-        s.traps[i] := none;
-      )
-      | false -> ()
-    forget (i + 1) s
-  | _ _ -> ()
 
 // In a subshell signals with a command do again what they usually do.
 let {pub} enter_subshell : mut shell -> () / act :=
   | s ->
-    reset 1 s
+    loop 1 with
+      | 65 -> ()
+      | n  ->
+        match s.heard & process.bit n with
+          | 0 -> ()
+          | _ -> respond n usual
+        next (n + 1)
     s.heard := 0
     s.stale := true
     s.in_trap := none
     block s.mask
 
-let reset : u32 -> mut shell -> () / act :=
-  | 65 _ -> ()
-  | n s  ->
-    let bit := process.bit n
-    match decide_bool (¬(s.heard & bit = 0)) with
-      | true  -> respond n usual
-      | false -> ()
-    reset (n + 1) s
-
 // An interactive shell lives on when a terminal sends its signals, and programs that it
 // starts do not. This goes for the signals of the set from now on, or no longer.
 let {pub} calm : bool -> u64 -> mut shell -> () / act :=
-  | on set s -> each_calm on set 1 s
-
-let each_calm : bool -> u64 -> u32 -> mut shell -> () / act :=
-  | _ _ 32 _ -> ()
-  | on set signal s ->
-    let bit := process.bit signal
-    match (set & bit, on) with
-      | (0, _)  -> ()
-      | (_, on) ->
-        s.calm := match on with
-          | true  -> (s.calm | bit)
-          | false -> s.calm & (bit ^ 0xffffffffffffffff)
-        match command_of signal s with
-          | some _ -> ()
-          | none   -> respond signal (usual_of signal s)
-    each_calm on set (signal + 1) s
+  | on set s -> loop 1 with
+    | 32     -> ()
+    | signal ->
+      let bit := process.bit signal
+      match set & bit with
+        | 0 -> ()
+        | _ ->
+          s.calm := match on with
+            | true  -> (s.calm | bit)
+            | false -> s.calm & (bit ^ 0xffffffffffffffff)
+          match command_of signal s with
+            | some _ -> ()
+            | none   -> respond signal (usual_of signal s)
+      next (signal + 1)
 
 // TERM, INT and QUIT.
 let {pub} enders : u64 := 0x4006
@@ -159,12 +148,13 @@ let {pub} stoppers : () -> u64 / act :=
     process.bit stop | process.bit 21 | process.bit 22
 
 // Remembers the signals that are ignored at the start of the shell.
-let {pub} find_deaf : u32 -> mut shell -> () / act :=
-  | 32 _ -> ()
-  | n s  ->
-    match process.is_ignored n with
-      | true  -> (
-        s.deaf := s.deaf | process.bit n;
-      )
-      | false -> ()
-    find_deaf (n + 1) s
+let {pub} find_deaf : mut shell -> () / act :=
+  | s -> loop 1 with
+    | 32 -> ()
+    | n  ->
+      match process.is_ignored n with
+        | true  -> (
+          s.deaf := s.deaf | process.bit n;
+        )
+        | false -> ()
+      next (n + 1)
