@@ -1,16 +1,17 @@
-// cd, pwd and umask.
+// What programs get from the shell: cd, pwd, umask and ulimit.
+let env.package.arithmetic
 let env.package.letters
 let env.package.(
   sys.files.(is_directory, look),
   book.(nth),
-  letters.(code_at, view),
+  letters.(between, code_at, view),
   operands.(holds, options, say),
   rows.(
-    act, bool, cons, decide_bool, diverge, err, false, list, mut, nil, none, ok, option,
-    ref, some, str, string, true, u32, unsafe, vec, work
+    act, bool, cons, decide_bool, div, diverge, err, false, i32, list, mut, nil, none,
+    ok, option, ref, some, str, string, true, u32, u64, unsafe, vec, work
   ),
   shell.(fault, run, shell),
-  sys.c, sys.files, sys.os,
+  sys.c, sys.files, sys.memory, sys.os,
   texts.(begins, pieces, within),
 )
 let env.package.pattern
@@ -248,3 +249,80 @@ let permissions : str -> u32 -> u32 -> (u32, u32) / diverge :=
       match more with
         | 8 -> (found, i)
         | _ -> next (found | more, i + 1)
+
+// Limits of the process
+
+// The letters of the limits, and their numbers on Linux and on macOS.
+let kinds : str := "cdfnstv"
+
+let {pub} ulimit : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "HSacdfnstv" words s with
+    | none -> ()
+    | some (found, at) ->
+      let all := holds "a" (view found)
+      loop (0, false) with
+        | (i, given) when i < 7 ->
+          let letter := between kinds i (i + 1)
+          match all ∨ holds (view letter) (view found) with
+            | true  ->
+              one i (view found) (nth at words) s
+              next (i + 1, true)
+            | false -> next (i + 1, given)
+        | (_, true) -> ()
+        | _         -> one 2 (view found) (nth at words) s
+
+// Shows one limit, or sets it if there is a new one.
+let one : u32 -> str -> str -> mut shell -> () / run :=
+  | i found wanted s ->
+    let kind   := code_at (os.choose "4217309" "4218305") i
+    let number := i32 (kind & 15)
+    let unit   := match i with
+      | 0 -> u64 512
+      | 2 -> 512
+      | 3 -> 1
+      | 5 -> 1
+      | _ -> 1024
+    let none_at_all := os.choose (u64 0xffffffffffffffff) 0x7fffffffffffffff
+    let hard        := holds "H" found
+    let soft        := holds "S" found
+    let at          := memory.room 16
+    let _           := with unsafe
+      c.getrlimit number at
+    match wanted with
+      | ""     ->
+        let now := memory.load (
+          match hard with
+            | true  -> at + 8
+            | false -> at
+        )
+        let name := between kinds i (i + 1)
+        let text := match now with
+          | now when now = none_at_all -> "unlimited"
+          | now -> "${div now unit}"
+        match holds "a" found with
+          | true  -> say "-${name} ${text}\n" s
+          | false -> say "${text}\n" s
+      | wanted ->
+        let (n, to, _) := arithmetic.digits wanted 0 10
+        let free  := decide_bool (wanted = "unlimited")
+        let fits  := free ∨ decide_bool (to = str.len wanted)
+        let limit := match free with
+          | true  -> none_at_all
+          | false -> n * unit
+        match hard ∧ ¬soft with
+          | true  -> ()
+          | false -> memory.store at limit
+        match soft ∧ ¬hard with
+          | true  -> ()
+          | false -> memory.store (at + 8) limit
+        match fits with
+          | false -> fault 2 "ulimit: ${wanted}: no number" s
+          | true  ->
+            let set := with unsafe
+              os.answer (c.setrlimit number at)
+            match set with
+              | ok _    -> ()
+              | err why ->
+                let why := os.message why
+                fault 1 "ulimit: ${why}" s
+    memory.release at

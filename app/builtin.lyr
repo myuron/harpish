@@ -76,6 +76,8 @@ let {pub} call : str -> ref (vec string) -> mut shell -> () / run :=
       | 24 -> jobs.kill words s
       // times
       | 13 -> jobs.times s
+      // ulimit
+      | 37 -> place.ulimit words s
       // trap
       | 14 -> jobs.trap_words words s
       | _  -> special_one number before words s

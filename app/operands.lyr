@@ -29,8 +29,8 @@ let {pub} kind_of : str -> kind / work :=
   | name -> match number_of name with
     | 0             -> unknown
     | n when n < 16 -> special
-    | n when n < 30 -> regular
-    | _             -> replacing
+    | n when n < 30 ∨ n = 37 -> regular
+    | _                      -> replacing
 
 // A number for each name, from 1 on, or 0 for a name that the shell does not run by itself.
 let {pub} number_of : str -> u32 / work :=
@@ -40,7 +40,7 @@ let {pub} number_of : str -> u32 / work :=
 
 let names :
   str :=
-  ": . break continue eval exec exit export readonly return set shift times trap unset alias bg cd command fg getopts hash jobs kill read type umask unalias wait [ echo false printf pwd test true"
+  ": . break continue eval exec exit export readonly return set shift times trap unset alias bg cd command fg getopts hash jobs kill read type umask unalias wait [ echo false printf pwd test true ulimit"
 
 // Writes to the output. An error there is one of the command.
 let {pub} say : string -> mut shell -> () / act :=

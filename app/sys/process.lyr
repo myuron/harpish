@@ -109,8 +109,11 @@ let {pub} die_of : u32 -> () / act :=
     block 0
     with unsafe
       let at := blank ()
-      let _  := c.limit 4 (choose 0 at)
-      let _  := c.kill (c.getpid ()) (number signal)
+      // A limit of 1 on the picture is Linux's word for none, even if a program takes it.
+      store at 1
+      store (at + 8) 1
+      let _ := c.setrlimit 4 at
+      let _ := c.kill (c.getpid ()) (number signal)
       leave (128 + signal)
 
 // Signals
