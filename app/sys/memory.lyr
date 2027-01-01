@@ -1,0 +1,86 @@
+// The memory of C: numbers and texts at addresses that a C function gave or takes.
+//
+// No C function gives the byte at an address back as a number, and a program that points
+// into its own memory for memcpy takes the compiler too long. So memcmp compares the byte
+// with a second one that is known, and eight comparisons tell which it is.
+let env.package.(
+  sys.c.(memset),
+  rows.(
+    alloc, bytes, decide_bool, diverge, effect, err, fail, false, i32, mut, ok, oom,
+    slice, state, true, u32, u64, u8, unsafe, vec
+  ),
+  sys.c,
+)
+
+let {pub} room : u64 -> u64 / io :=
+  | size -> with unsafe
+    c.malloc size
+
+let {pub} release : u64 -> () / io :=
+  | at -> with unsafe
+    c.free at
+
+// The number of 8 bytes at the address.
+let {pub} load : u64 -> u64 / diverge, io :=
+  | at -> part at 8
+
+// The int of 4 bytes at the address, without its sign.
+let {pub} load_u32 : u64 -> u32 / diverge, io :=
+  | at -> u32 (part at 4 & 0xffffffff)
+
+let part : u64 -> u64 -> u64 / diverge, io :=
+  | at size ->
+    let known := room 1
+    // The bytes in front of the place, the last one first, behind those of the word.
+    let word := loop (size, u64 0) with
+      | (0, word) -> word
+      | (n, word) -> next (n - 1, word << 8 | u64 (byte (at + n - 1) known 128 0))
+    release known
+    word
+
+// The byte, of which the bits above the step are found already.
+let byte : u64 -> u64 -> u32 -> u32 -> u32 / diverge, io :=
+  | _ _ 0 found -> found
+  | at known step found -> with unsafe
+    let _     := memset known (i32 (found + step & 255)) 1
+    let order := c.memcmp at known 1
+    match order < 0 with
+      | true  -> byte at known (step >> 1) found
+      | false -> byte at known (step >> 1) (found + step)
+
+let {pub} store : u64 -> u64 -> () / diverge, io :=
+  | at word -> loop (at, word, u32 8) with
+    | (_, _, 0)     -> ()
+    | (at, word, n) ->
+      put_byte at (u32 (word & 255))
+      next (at + 1, word >> 8, n - 1)
+
+let put_byte : u64 -> u32 -> () / io :=
+  | at byte -> with unsafe
+    let _ := memset at (i32 (byte & 255)) 1
+    ()
+
+// A copy of the bytes with a zero behind them. release gives it back.
+let {pub} copied : bytes -> u64 / diverge, io :=
+  | data ->
+    let at := room (u64 (slice.len data) + 1)
+    loop (0, at) with
+      | (i, at) when i < slice.len data ->
+        put_byte at (u32 data[i])
+        next (i + 1, at + 1)
+      | (_, at) -> put_byte at 0
+    at
+
+// Appends count bytes of C.
+let {pub} gather :
+  u64 -> u64 -> mut (vec u8) -> () / alloc, diverge, fail oom, io, state :=
+  | at count into ->
+    let known := room 1
+    loop (at, count) with
+      | (_, 0)  -> ()
+      | (at, n) ->
+        match vec.push (u8 (byte at known 128 0 & 255)) into with
+          | ok _  -> ()
+          | err _ -> fail (oom ())
+        next (at + 1, n - 1)
+    release known
