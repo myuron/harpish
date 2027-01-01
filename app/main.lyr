@@ -154,9 +154,11 @@ let converse : mut source -> mut shell -> () / run :=
     let over := with attempt stop
       step from s
     match over with
-      | ok true               -> converse from s
-      | ok false              -> ()
-      | err why when why.ends -> fail why
+      | ok true  -> converse from s
+      | ok false -> ()
+      | err why when why.ends ->
+        settle s
+        fail why
       | err _ ->
         drop_text from
         s.tested := 0

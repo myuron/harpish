@@ -1,7 +1,7 @@
 // The commands that the shell runs by itself, and the special ones among them.
 let env.package.(
   expand.(digits),
-  history.(fc),
+  history.(fc, settle),
   job.(bg, control, fg, jobs, kill, times, trap_words, wait),
   rows.(
     act, attempt, bool, bytes, cons, decide_bool, div, diverge, drop_name, err, fail,
@@ -160,7 +160,10 @@ let exec : ref (vec string) -> mut shell -> () / run :=
       )
       | true  ->
         let words := mut (rest_of from words)
-        let over  := with attempt stop
+        match s.subshell with
+          | true  -> ()
+          | false -> settle s
+        let over := with attempt stop
           execute words s
         match over with
           | ok _    -> ()
@@ -220,7 +223,7 @@ let {pub} run_file : source.source -> mut shell -> () / run :=
 
 // -b, which yash has for built-ins alone, makes no difference here.
 let run_plain : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "bpvV" words s with
+  | words s -> match options "bpvV" "" words s with
     | none -> ()
     | some (found, _, from) ->
       let rest  := mut (rest_of from words)
@@ -240,7 +243,7 @@ let run_plain : ref (vec string) -> mut shell -> () / run :=
 let hash : ref (vec string) -> mut shell -> () / run :=
   | words s ->
     s.places := fresh ()
-    match options "r" words s with
+    match options "r" "" words s with
       | none -> ()
       | some (_, _, from) -> each_word from words (
         | name s -> (
@@ -303,7 +306,7 @@ let told : bool -> str -> str -> str -> option string / act :=
 
 // export and readonly.
 let mark : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "p" words s with
+  | words s -> match options "p" "" words s with
     | none -> ()
     | some (_, _, at) ->
       let name  := nth 0 words
@@ -336,7 +339,7 @@ let show : string -> str -> mut shell -> () / act :=
     | _               -> say "${start}${name}\n" s
 
 let unset : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "fv" words s with
+  | words s -> match options "fv" "" words s with
     | none -> ()
     | some (found, _, at) ->
       each_word at words (| name s -> unset_one (holds "f" found) name s) s
@@ -447,7 +450,7 @@ let alias_one : str -> mut shell -> () / run :=
         | _  -> say known s
 
 let unalias : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "a" words s with
+  | words s -> match options "a" "" words s with
     | none -> ()
     | some (found, _, at) -> match holds "a" found with
       | true  -> (
@@ -471,7 +474,7 @@ let physical : ref string -> bool / diverge :=
       | _  -> next (i + 1, so_far)
 
 let pwd : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "LP" words s with
+  | words s -> match options "LP" "" words s with
     | none -> ()
     | some (found, _, _) ->
       let path := match physical found with
@@ -494,7 +497,7 @@ let {pub} logical : ref shell -> option string / act :=
       | _ -> os.here ()
 
 let cd : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "LPe" words s with
+  | words s -> match options "LPe" "" words s with
     | none -> ()
     | some (found, _, at) ->
       let (wanted, shows) := match at < vec.len words with
@@ -589,7 +592,7 @@ let clean : string -> list string -> option string / act :=
 // The bits of new files that umask takes away
 
 let umask : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "S" words s with
+  | words s -> match options "S" "" words s with
     | none -> ()
     | some (found, _, at) ->
       let mask := with unsafe
@@ -693,7 +696,7 @@ let phrases :
   "core file, 512 bytes    data segment, KiB       file size, 512 bytes    open files              stack size, KiB         processor time, seconds address space, KiB      "
 
 let ulimit : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "HSacdfnstv" words s with
+  | words s -> match options "HSacdfnstv" "" words s with
     | none -> ()
     | some (found, _, at) ->
       let all := holds "a" found
@@ -795,9 +798,11 @@ let {pub} number_of : str -> u32 :=
     let from := (octet name 0 + octet name (size - 1) + 8 * octet name 1 + size & 127)
       * 10
     match stands (str.bytes name) (str.bytes names) from size with
-      | true when octet names (from + size) = 32 ∧ ¬(octet name (size - 1) = 32) ->
-        octet names (from + 9) - 48
-      | _                                                                        -> 0
+      | true
+        when size < 9
+          ∧ ¬(octet name (size - 1) = 32)
+          ∧ octet names (from + size) = 32 -> octet names (from + 9) - 48
+      | _ -> 0
 
 // A row of 10 letters for each sum: the name, blanks, and its number behind the letter 0.
 // The numbers go in the order : . break continue eval exec exit export readonly return set
@@ -830,11 +835,12 @@ let {pub} each_word :
   | _ _ _ _ -> ()
 
 // The letters of the options in front of the operands, what the one with an operand of its own
-// got, and where the operands begin, or none after a message. The options with a letter of the
-// text are allowed, and a colon stands behind the one that takes an operand.
+// got, and where the operands begin, or none after a message. The first text has the letters
+// that are allowed, with a 0 if a word such as -5 is an operand, and the second one the letter
+// that takes an operand.
 let {pub} options :
-  str -> ref (vec string) -> mut shell -> option (string, string, u32) / run :=
-  | allowed words s ->
+  str -> str -> ref (vec string) -> mut shell -> option (string, string, u32) / run :=
+  | allowed taking words s ->
     let empty   : string := ""
     let nothing : string := ""
     loop (1, empty, nothing) with
@@ -843,24 +849,28 @@ let {pub} options :
         let size := str.len word
         match word with
           | "--" -> some (found, given, i + 1)
-          // A number is an operand, which fc counts from the end.
-          | _ when ¬(begins "-" word) ∨ size < 2 ∨ is_digit (octet word 1) ->
-            some (found, given, i)
+          | _
+            when ¬(begins "-" word)
+              ∨ size < 2
+              ∨ (among allowed 48 ∧ is_digit (octet word 1)) -> some (found, given, i)
           | _ ->
-            // Where a letter is not allowed, or takes an operand, or the end.
+            // Where a letter takes an operand or is not allowed, or the end.
             let k := loop 1 with
-              | k when k < size -> match seek (octet word k) 0 allowed with
-                | some at when ¬(octet allowed (at + 1) = 58) -> next (k + 1)
-                | _                                           -> k
+              | k when k < size ∧ among allowed (octet word k) -> next (k + 1)
               | k -> k
             let found := "${found}${cut word 1 k}${cut word k (k + 1)}"
-            match (k < size, among allowed (octet word k)) with
+            match (k < size, among taking (octet word k)) with
               | (false, _) -> next (i + 1, found, given)
-              | (_, false) ->
-                fault 2 "${nth 0 words}: ${word}: no such option" s
+              | (_, true) when k + 1 < size ->
+                next (i + 1, found, between word (k + 1) size)
+              | (_, true) when i + 1 < vec.len words ->
+                next (i + 2, found, "${nth (i + 1) words}")
+              | (_, takes) ->
+                let what := match takes with
+                  | true  -> "no operand"
+                  | false -> "no such option"
+                fault 2 "${nth 0 words}: ${word}: ${what}" s
                 none
-              | _ when k + 1 < size -> next (i + 1, found, between word (k + 1) size)
-              | _                   -> next (i + 2, found, "${nth (i + 1) words}")
 
 let {pub} holds : str -> ref string -> bool / work :=
   | letter found -> among (view found) (octet letter 0)

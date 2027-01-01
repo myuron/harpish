@@ -515,12 +515,12 @@ let newer : str -> str -> option bool / act :=
 
 let {pub} read : ref (vec string) -> mut shell -> () / run :=
   | words s ->
-    let (found, given, at) := match options "rd:" words s with
+    let (found, given, at) := match options "r" "d" words s with
       | some found -> found
       | none       -> ("", "", vec.len words)
     let raw   := builtin.holds "r" found
     let until := match builtin.holds "d" found with
-      | true  -> u8 (octet (view given) 0 & 255)
+      | true  -> u8 (code_at (view given) 0 & 255)
       | false -> 10
     match at < vec.len words with
       | false -> match s.status with

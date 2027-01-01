@@ -512,8 +512,8 @@ let {pub} calm : bool -> u64 -> mut shell -> () / act :=
             | none   -> answer (usual_of signal s) signal s
       next (signal + 1)
 
-// TERM, INT and QUIT.
-let {pub} enders : u64 := 0x4006
+// TERM, INT and QUIT, and XFSZ, as a file of the history that is too large ends no shell.
+let {pub} enders : u64 := 0x1004006
 
 // TSTP, TTIN and TTOU, with which a terminal halts programs.
 let stoppers : () -> u64 / act :=
@@ -571,7 +571,7 @@ let by_text : bool -> str -> ref shell -> u32 / work :=
 // The builtins: jobs, fg, bg, wait, kill, trap and times
 
 let {pub} jobs : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "lp" words s with
+  | words s -> match options "lp" "" words s with
     | none -> ()
     | some (found, _, at) ->
       refresh s
@@ -830,7 +830,7 @@ let {pub} trap_words : ref (vec string) -> mut shell -> () / run :=
   | words s ->
     // A bad signal does not end the shell.
     s.special := false
-    match options "p" words s with
+    match options "p" "" words s with
       | none -> ()
       | some (found, _, at) ->
         let prints := holds "p" found

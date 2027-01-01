@@ -292,6 +292,14 @@ let main : () -> () / act :=
       "2\n2\n" wrong
     // read takes a delimiter next to another option
     expect "printf 'a\\\\b:c' | { read -rd : x; echo \"$x\"; }" "a\\b\n" wrong
+    // read ends at a byte that is no character, and takes no operand of its own for an option
+    expect
+      "printf 'a\\377b\\n' | { read -r -d \"$(printf '\\377')\" x; echo \"$? $x\"; cat; }; echo a | { read -: x || echo bad; } 2>/dev/null; : | read -d 2>/dev/null; echo $?"
+      "0 a\nb\nbad\n2\n" wrong
+    // knows a builtin by its whole name alone
+    expect
+      "':        1' 2>/dev/null; echo $?; (trap -5 INT) 2>/dev/null; echo $?" "127\n2\n"
+      wrong
     // numbers what was typed and shows it, each command as a whole
     typed
       "echo a\nfor i in 1 2\ndo echo $i\ndone\n\nfc -l\nfc -ln 1 1\nfc -lr for -1"
@@ -312,7 +320,7 @@ let main : () -> () / act :=
       wrong
     // gives commands to an editor and runs what it makes of them
     typed
-      "echo a\necho b\ne() { cat \"$1\"; echo \"echo c\" >\"$1\"; echo \"echo d\" >>\"$1\"; }\nFCEDIT=e\nfc 1 2\nfc -e \"false e\" 1 || echo no\nfc -ln 5 6\nls \${TMPDIR:-/tmp}/fc.$$ 2>/dev/null || echo clean"
+      "echo a\necho b\ne() { cat \"$1\"; echo \"echo c\" >\"$1\"; echo \"echo d\" >>\"$1\"; }\nFCEDIT=e\nfc 1 2\nfc -e \"false e\" 1 || echo no\nfc -ln 5 6\nls \${TMPDIR:-/tmp}/fc.$$.* 2>/dev/null || echo clean"
       "a\nb\necho a\necho b\necho c\nc\necho d\nd\nno\n\techo c\n\techo d\nclean\n"
       wrong
     // does not run fc by itself without an end
@@ -335,6 +343,25 @@ let main : () -> () / act :=
     typed
       "$sh -c \"fc -l; fc -s 2>/dev/null || echo none\"\ngrep -c fc .harpish_history"
       "none\n1\n" wrong
+    // keeps descriptors of what it edits apart
+    typed
+      "echo a\ne() { printf 'exec 3</dev/null\\necho b >&2\\nread x <&3 || echo c\\n' >\"$1\"; }\nfc -e e 2>/dev/null"
+      "a\nc\n" wrong
+    // writes a command with an fc at the end of the shell, too, and behind a line without an end
+    typed
+      "printf 'echo x' >h2\nHISTFILE=h2 $sh -ic 'exit 3 # fc'\nprintf 'exit 3 # fc' | HISTFILE=h2 $sh -i\nprintf 'exec echo fc' | HISTFILE=h2 $sh -i\ncat h2"
+      "fc\necho x\nexit 3 # fc\nexec echo fc\n" wrong
+    // leaves an fc that edits out of the history, and fails without commands
+    typed
+      "fc 5 6 2>/dev/null || echo none\nfc -e 2>/dev/null || echo bad\necho a\nfc -e false 3 || echo no\nfc -ln"
+      "none\nbad\na\nno\n\tfc 5 6 2>/dev/null || echo none\n\tfc -e 2>/dev/null || echo bad\n\techo a\n"
+      wrong
+    // runs the same command twice from a function
+    typed "echo a\nf() { fc -s; fc -s; }\necho b\nf 2>/dev/null" "a\nb\nb\nb\n" wrong
+    // finds another name for what it edits
+    typed
+      "echo a\n: >\${TMPDIR:-/tmp}/fc.$$.0\nfc -e : 1\nrm \${TMPDIR:-/tmp}/fc.$$.0 && ls \${TMPDIR:-/tmp}/fc.$$.* 2>/dev/null || echo clean"
+      "a\necho a\na\nclean\n" wrong
     match u32 wrong with
       | 0 -> ()
       | _ -> os.leave 1
