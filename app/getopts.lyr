@@ -5,7 +5,7 @@ let env.package.(
   rows.(
     decide_bool, false, mut, none, option, ref, some, str, string, true, u32, vec, work
   ),
-  shell.(fault, run, shell),
+  shell.(assign, complain, fault, run, shell),
   texts.(begins, seek),
 )
 let env.package.letters
@@ -53,11 +53,11 @@ let answer :
   str -> option string -> u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
   | found value index at words s ->
     let name := text_at 2 words
-    shell.assign (view name) "${found}" s
+    assign (view name) "${found}" s
     match value with
-      | some value -> shell.assign "OPTARG" value s
+      | some value -> assign "OPTARG" value s
       | none       -> shell.forget "OPTARG" s
-    shell.assign "OPTIND" "${index}" s
+    assign "OPTIND" "${index}" s
     s.option_ind := "${index}"
     (
       s.option_at := at;
@@ -86,7 +86,7 @@ let one_option :
       | none -> match silent with
         | true  -> answer "?" (some "${letter}") next next_at words s
         | false ->
-          shell.complain "getopts: -${letter}: no such option" s
+          complain "getopts: -${letter}: no such option" s
           answer "?" none next next_at words s
       | some place ->
         let sign := between (view allowed) (place + size) (place + size + 1)
@@ -98,7 +98,7 @@ let one_option :
           | (":", "")   -> match silent with
             | true  -> answer ":" (some "${letter}") next 0 words s
             | false ->
-              shell.complain "getopts: -${letter}: no argument" s
+              complain "getopts: -${letter}: no argument" s
               answer "?" none next 0 words s
           | (":", rest) -> answer (view letter) (some "${rest}") (index + 1) 0 words s
           | _           -> answer (view letter) none next next_at words s

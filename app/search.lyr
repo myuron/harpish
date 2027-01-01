@@ -1,5 +1,6 @@
 // Where the path has a program.
 let env.package.(
+  sys.files.(may),
   letters.(view),
   rows.(
     act, bool, cons, diverge, false, list, nil, none, option, ref, some, str, string,
@@ -24,7 +25,7 @@ let {pub} on_path : bool -> str -> ref (list string) -> option string / act :=
     let path := in_place (view place) name
     let good := match program with
       | true  -> runs (view path)
-      | false -> files.may 4 (view path)
+      | false -> may 4 (view path)
     match good with
       | true  -> some path
       | false -> on_path program name rest
@@ -35,7 +36,7 @@ let {pub} in_place : str -> str -> string / work :=
 
 let {pub} runs : str -> bool / act :=
   | path -> match files.look true path with
-    | some f when files.is_regular f = true -> files.may 1 path
+    | some f when files.is_regular f = true -> may 1 path
     | _                                     -> false
 
 let {pub} holds_slash : str -> bool / diverge :=

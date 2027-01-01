@@ -3,6 +3,9 @@
 // A call that fails gives the number of the error, and message says what it means.
 let env.package.octets
 let env.package.(
+  sys.c.(lseek),
+  octets.(bytes_of),
+  sys.memory.(copied, gather, release),
   rows.(
     act, bool, bytes, decide_bool, diverge, err, false, i32, i64, mut, none, ok, option,
     ref, result, slice, some, str, string, true, u32, u64, u8, unsafe, vec, work
@@ -33,23 +36,23 @@ let {pub} message : u32 -> string / act :=
 let {pub} string_at : u64 -> string / act :=
   | at -> with unsafe
     let into : vec u8 := mut (vec.empty ())
-    memory.gather at (c.strlen at) into
+    gather at (c.strlen at) into
     octets.text_of (vec.view into)
 
-// A copy for C. memory.release gives it back, and a child that runs another program leaves
+// A copy for C. release gives it back, and a child that runs another program leaves
 // that to the system.
 let {pub} lent : str -> u64 / act :=
   | text ->
     let into : vec u8 := mut (vec.empty ())
-    octets.bytes_of text into
-    memory.copied (vec.view into)
+    bytes_of text into
+    copied (vec.view into)
 
 // Calls a function of C with a path.
 let {pub} with_path : str -> (u64 -> a / (act, unsafe)) -> a / act :=
   | path call -> with unsafe
     let at    := lent path
     let given := call at
-    memory.release at
+    release at
     given
 
 let {pub} answer : i32 -> result i32 u32 / (diverge, io) :=
@@ -71,8 +74,8 @@ let {pub} read_some : i32 -> u64 -> mut (vec u8) -> result u64 u32 / act :=
     let given := match count < 0 with
       | true  -> err (errno ())
       | false -> ok (size_of count)
-    memory.gather at (size_of count) into
-    memory.release at
+    gather at (size_of count) into
+    release at
     given
 
 // A count of C, where -1 was an error.
@@ -83,7 +86,7 @@ let size_of : i64 -> u64 :=
 // Whether the place in the file can move, so that bytes which were read can go back.
 let {pub} can_seek : i32 -> bool / io :=
   | fd -> with unsafe
-    let at := c.lseek fd 0 1
+    let at := lseek fd 0 1
     decide_bool (0 ≤ at)
 
 // Puts the next line with its line feed into the vec and takes no byte behind it, since a
@@ -103,14 +106,14 @@ let line_back : i32 -> mut (vec u8) -> bool -> bool / act :=
     let taken := match feed with
       | 0 -> count
       | _ -> feed - at + 1
-    memory.gather at taken into
-    memory.release at
+    gather at taken into
+    release at
     match count with
       | 0               -> found
       | _ when feed = 0 -> line_back fd into true
       | _ ->
         let back := i64 (taken & 0xffff) - i64 (count & 0xffff)
-        let _    := c.lseek fd back 1
+        let _    := lseek fd back 1
         true
 
 let line_slowly : i32 -> mut (vec u8) -> bool -> bool / act :=
@@ -128,9 +131,9 @@ let ends_line : ref (vec u8) -> bool :=
 // Writes all bytes, or gives the error that stopped it.
 let {pub} write : i32 -> bytes -> result () u32 / act :=
   | fd data -> with unsafe
-    let at    := memory.copied data
+    let at    := copied data
     let given := write_from fd at (u64 (slice.len data))
-    memory.release at
+    release at
     given
 
 let write_from : i32 -> u64 -> u64 -> result () u32 / act :=
@@ -148,7 +151,7 @@ let write_from : i32 -> u64 -> u64 -> result () u32 / act :=
 let {pub} write_text : i32 -> str -> result () u32 / act :=
   | fd text ->
     let data : vec u8 := mut (vec.empty ())
-    octets.bytes_of text data
+    bytes_of text data
     write fd (vec.view data)
 
 // The home directory of a user.

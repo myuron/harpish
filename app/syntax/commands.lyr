@@ -8,9 +8,14 @@ let env.package.(
     ok, oom, option, ref, some, str, string, true, u32, u8, vec, work
   ),
   syntax.source,
-  syntax.source.(advance, broken, next, reading, source, step),
+  syntax.source.(
+    advance, ahead, broken, glance, next, next_raw, piece, reading, source, step
+  ),
   syntax.tree,
-  syntax.tree.(command, item, part, redirect),
+  syntax.tree.(
+    always, arm, arm_of, assignment, command, compound, condition, double, for_each,
+    item, item_of, link, link_of, literal, part, redirect, redirect_of
+  ),
   syntax.word,
 )
 let env.package.builder
@@ -77,7 +82,7 @@ let unexpected : mut source -> a / reading :=
     | _   -> match bare_word s with
       | some (name, _) when 0 < str.len (view name) -> broken "unexpected \"${name}\"" s
       | _ ->
-        let sign := source.piece s.at (s.at + 1) s
+        let sign := piece s.at (s.at + 1) s
         broken "unexpected \"${sign}\"" s
 
 // Commands up to a word or a sign that ends the list, which stays.
@@ -157,7 +162,7 @@ let skip_blanks : mut source -> () / act :=
     | _  -> ()
 
 let skip_comment : mut source -> () / act :=
-  | s -> match source.ahead 0 s with
+  | s -> match ahead 0 s with
     | 256 -> ()
     | 10  -> ()
     | _   ->
@@ -175,7 +180,7 @@ let bare_word : mut source -> option (string, u32) / act :=
 let bare_letters : u32 -> mut builder -> mut source -> option u32 / act :=
   | n letters s ->
     let continued := source.continued n s
-    match source.ahead n s with
+    match ahead n s with
       | 92 when continued = true -> bare_letters (n + 2) letters s
       | 92 -> none
       | 39 -> none
@@ -251,7 +256,7 @@ let document_lines : str -> bool -> bool -> mut builder -> mut source -> () / re
     match tabs with
       | true  -> skip_tabs s
       | false -> ()
-    let c    := source.next_raw s
+    let c    := next_raw s
     let line := mut (builder.fresh ())
     match c with
       | 256 -> ()
@@ -265,7 +270,7 @@ let document_lines : str -> bool -> bool -> mut builder -> mut source -> () / re
             document_lines delimiter quoted tabs text s
 
 let skip_tabs : mut source -> () / act :=
-  | s -> match source.next_raw s with
+  | s -> match next_raw s with
     | 9 ->
       step s
       skip_tabs s
@@ -274,13 +279,13 @@ let skip_tabs : mut source -> () / act :=
 // The line without its line feed. A backslash continues it if expansions count.
 let line_into : bool -> mut builder -> mut source -> () / act :=
   | quoted text s ->
-    let c := source.next_raw s
+    let c := next_raw s
     match c with
       | 256 -> ()
       | 10  -> step s
       | 92 when quoted = false ->
         step s
-        let d := source.next_raw s
+        let d := next_raw s
         match d with
           | 10  -> step s
           | 256 -> put 92 text
@@ -300,34 +305,30 @@ let line_into : bool -> mut builder -> mut source -> () / act :=
 let next_item : mut source -> (item, bool) / reading :=
   | s ->
     let from  := s.at
-    let links := links_from tree.always s nil
-    let all   := source.piece from s.at s
+    let links := links_from always s nil
+    let all   := piece from s.at s
     let text  := texts.trimmed (view all)
     settle "" s
     match next s with
       | 38 ->
         step s
-        (tree.item_of (links := links, behind := true, text := text), true)
+        (item_of (links := links, behind := true, text := text), true)
       | 59 ->
-        let d := source.glance 1 s
+        let d := glance 1 s
         match decide_bool (d = 59 ∨ d = 38) with
-          | true  -> (
-            tree.item_of (links := links, behind := false, text := text),
-            false
-          )
+          | true  -> (item_of (links := links, behind := false, text := text), false)
           | false ->
             step s
-            (tree.item_of (links := links, behind := false, text := text), true)
-      | _  -> (tree.item_of (links := links, behind := false, text := text), false)
+            (item_of (links := links, behind := false, text := text), true)
+      | _  -> (item_of (links := links, behind := false, text := text), false)
 
-let links_from :
-  tree.condition -> mut source -> list tree.link -> list tree.link / reading :=
+let links_from : condition -> mut source -> list link -> list link / reading :=
   | runs s done ->
     settle first s
     let negated  := accept "!" s
     let commands := pipeline s nil
     let links    := cons (
-      tree.link_of (runs := runs, negated := negated, commands := commands),
+      link_of (runs := runs, negated := negated, commands := commands),
       done
     )
     settle "" s
@@ -343,12 +344,11 @@ let twice : u32 -> mut source -> bool / act :=
     let c := next s
     match decide_bool (c = sign) with
       | true  ->
-        let d := source.glance 1 s
+        let d := glance 1 s
         decide_bool (d = sign)
       | false -> false
 
-let further :
-  tree.condition -> mut source -> list tree.link -> list tree.link / reading :=
+let further : condition -> mut source -> list link -> list link / reading :=
   | runs s done ->
     let _ := next s
     step s
@@ -396,7 +396,7 @@ let one_command : mut source -> command / reading :=
 let finished : tree.body -> u32 -> mut source -> command / reading :=
   | body line s ->
     let redirects := redirects_from s nil
-    tree.compound (body := body, redirects := redirects, line := line)
+    compound (body := body, redirects := redirects, line := line)
 
 let redirects_from : mut source -> list redirect -> list redirect / reading :=
   | s done ->
@@ -427,16 +427,12 @@ let branches : mut source -> tree.body / reading :=
       | true  ->
         let line  := s.line
         let inner := branches s
-        let one   := tree.compound (body := inner, redirects := nil, line := line)
+        let one   := compound (body := inner, redirects := nil, line := line)
         let links := cons (
-          tree.link_of (
-            runs     := tree.always,
-            negated  := false,
-            commands := cons (one, nil)
-          ),
+          link_of (runs := always, negated := false, commands := cons (one, nil)),
           nil
         )
-        cons (tree.item_of (links := links, behind := false, text := ""), nil)
+        cons (item_of (links := links, behind := false, text := ""), nil)
       | false ->
         let has_else := accept "else" s
         let last     := match has_else with
@@ -477,18 +473,18 @@ let for_loop : mut source -> tree.body / reading :=
         step s
         line_feeds in_or_do s
         let body := do_group s
-        tree.for_each (name := name, words := none, body := body)
+        for_each (name := name, words := none, body := body)
       | _  ->
         line_feeds in_or_do s
         match accept "in" s with
           | false ->
             let body := do_group s
-            tree.for_each (name := name, words := none, body := body)
+            for_each (name := name, words := none, body := body)
           | true  ->
             let words := words_from s nil
             separator s
             let body := do_group s
-            tree.for_each (name := name, words := some words, body := body)
+            for_each (name := name, words := some words, body := body)
 
 let separator : mut source -> () / reading :=
   | s -> match next s with
@@ -518,7 +514,7 @@ let case_command : mut source -> tree.body / reading :=
     let arms := arms_from s nil
     tree.case_of (word := subject, arms := arms)
 
-let arms_from : mut source -> list tree.arm -> list tree.arm / reading :=
+let arms_from : mut source -> list arm -> list arm / reading :=
   | s done ->
     line_feeds " esac " s
     match accept "esac" s with
@@ -538,18 +534,12 @@ let arms_from : mut source -> list tree.arm -> list tree.arm / reading :=
             step s
             let falls := decide_bool (e = 38)
             arms_from s (
-              cons (
-                tree.arm_of (patterns := patterns, body := body, falls := falls),
-                done
-              )
+              cons (arm_of (patterns := patterns, body := body, falls := falls), done)
             )
           | _  ->
             expect "esac" s
             list.reverse (
-              cons (
-                tree.arm_of (patterns := patterns, body := body, falls := false),
-                done
-              )
+              cons (arm_of (patterns := patterns, body := body, falls := false), done)
             )
 
 let patterns_from : mut source -> list (list part) -> list (list part) / reading :=
@@ -571,9 +561,9 @@ let patterns_from : mut source -> list (list part) -> list (list part) / reading
 let simple_command : mut source -> command / reading :=
   | s ->
     let line := s.line
-    let assigned  : vec tree.assignment := mut (vec.empty ())
-    let words     : vec (list part)     := mut (vec.empty ())
-    let redirects : vec redirect        := mut (vec.empty ())
+    let assigned  : vec assignment  := mut (vec.empty ())
+    let words     : vec (list part) := mut (vec.empty ())
+    let redirects : vec redirect    := mut (vec.empty ())
     match simple_from assigned words redirects s with
       | some defined -> defined
       | none ->
@@ -597,8 +587,8 @@ let all_of : mut (vec a) -> list a -> list a / work :=
 
 // Reads the command into the three vecs, or gives the function that it defines.
 let simple_from :
-  mut (vec tree.assignment) -> mut (vec (list part)) -> mut (vec redirect) ->
-    mut source -> option command / reading :=
+  mut (vec assignment) -> mut (vec (list part)) -> mut (vec redirect) -> mut source ->
+    option command / reading :=
   | assigned words redirects s ->
     let at := match vec.len words with
       | 0 -> first
@@ -624,16 +614,16 @@ let simple_from :
             simple_from assigned words redirects s
 
 // name=value in front of a command.
-let assignment_of : list part -> (tree.assignment | list part) / work :=
-  | (cons (tree.literal text, rest)) ->
+let assignment_of : list part -> (assignment | list part) / work :=
+  | (cons (literal text, rest)) ->
     let size := letters.name_end (view text) 0
     match assigned_at size (view text) with
       | some (name, value) ->
         let value := match str.len (view value) with
           | 0 -> rest
-          | _ -> cons (tree.literal value, rest)
+          | _ -> cons (literal value, rest)
         inl (tree.assign (name := name, value := value))
-      | none -> inr (cons (tree.literal text, rest))
+      | none -> inr (cons (literal text, rest))
   | one -> inr one
 
 let assigned_at : u32 -> str -> option (string, string) / work :=
@@ -682,7 +672,7 @@ let redirection : mut source -> option redirect / reading :=
 // Digits directly in front of < or >.
 let number_before : u32 -> i32 -> mut source -> option (i32, u32) / act :=
   | k n s ->
-    let c := source.glance k s
+    let c := glance k s
     match c with
       | 60 -> some (n, k)
       | 62 -> some (n, k)
@@ -718,7 +708,7 @@ let to : i32 -> i32 -> tree.redirect_kind -> u32 -> mut source -> redirect / rea
   | fd usual kind more s ->
     advance more s
     let target := operand s
-    tree.redirect_of (fd := chosen fd usual, kind := kind, target := target)
+    redirect_of (fd := chosen fd usual, kind := kind, target := target)
 
 let chosen : i32 -> i32 -> i32 :=
   | fd usual when fd < 0 -> usual
@@ -753,18 +743,18 @@ let here_document : i32 -> mut source -> redirect / reading :=
         tabs      := tabs
       )
     ) s.waiting
-    tree.redirect_of (fd := chosen fd 0, kind := tree.document number, target := nil)
+    redirect_of (fd := chosen fd 0, kind := tree.document number, target := nil)
 
 let has_quotes : ref (list part) -> bool :=
   | nil -> false
   | (cons (tree.quoted _, _)) -> true
-  | (cons (tree.double _, _)) -> true
+  | (cons (double _, _))      -> true
   | (cons (_, rest))          -> has_quotes rest
 
 // The word without its quotes, as it ends a here-document.
 let plain_text : ref (list part) -> string -> string / work :=
   | nil done -> done
-  | (cons (tree.literal text,  rest)) done -> plain_text rest "${done}${text}"
-  | (cons (tree.quoted  text,  rest)) done -> plain_text rest "${done}${text}"
-  | (cons (tree.double  parts, rest)) done -> plain_text rest (plain_text parts done)
-  | (cons (_, rest)) done -> plain_text rest done
+  | (cons (literal text, rest)) done     -> plain_text rest "${done}${text}"
+  | (cons (tree.quoted text, rest)) done -> plain_text rest "${done}${text}"
+  | (cons (double parts, rest)) done     -> plain_text rest (plain_text parts done)
+  | (cons (_, rest)) done                -> plain_text rest done

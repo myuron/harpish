@@ -1,5 +1,6 @@
 // Jobs and signals: jobs, fg, bg, wait, kill, trap and times.
 let env.package.(
+  sys.process.(bit, block, by_name, child_signal, name_of),
   book.(nth, take_at),
   letters.(view),
   operands.(each_word, holds, options, quote, say),
@@ -7,7 +8,7 @@ let env.package.(
     act, bool, cons, decide_bool, div, diverge, err, false, i32, list, mod, mut, nil,
     none, ok, option, ref, result, some, str, string, true, u32, u64, unsafe, vec, work
   ),
-  shell.(fault, halted, over, run, running, shell),
+  shell.(fault, halted, has, is_deaf, number, over, run, running, shell),
   sys.c, sys.memory, sys.os, sys.process,
   texts.(begins, behind, within),
 )
@@ -27,7 +28,7 @@ let find : str -> ref shell -> option u32 / work :=
       | "%-" -> second
       | _    -> match (behind "%?" word, behind "%" word) with
         | (some part, _) -> by_text false part 0 s
-        | (_, some rest) -> match shell.number rest with
+        | (_, some rest) -> match number rest with
           | some n -> job.place_of n 0 s
           | none   -> by_text true rest 0 s
         | _              -> 0xffffffff
@@ -156,12 +157,12 @@ let running_again : u32 -> mut (vec shell.member) -> () / work :=
 let {pub} wait : ref (vec string) -> mut shell -> () / run :=
   | words s ->
     let at    := operands.first_operand words
-    let child := process.bit (process.child_signal ())
-    process.block (s.mask | s.heard | child)
+    let child := bit (child_signal ())
+    block (s.mask | s.heard | child)
     let signal := match at < vec.len words with
       | true  -> wait_named at words s
       | false -> wait_all 0 s
-    process.block (s.mask | s.heard)
+    block (s.mask | s.heard)
     match signal with
       | none   -> ()
       | some n ->
@@ -185,7 +186,7 @@ let wait_named : u32 -> ref (vec string) -> mut shell -> option u32 / run :=
     let word  := nth at words
     let place := match begins "%" word with
       | true  -> find word s
-      | false -> match shell.number word with
+      | false -> match number word with
         | some n -> of_pid (i32 (n & 0x7fffffff)) 0 s
         | none   -> none
     match place with
@@ -193,7 +194,7 @@ let wait_named : u32 -> ref (vec string) -> mut shell -> option u32 / run :=
         match until_over i s with
           | some n -> some n
           | none   ->
-            let pipe_fails := shell.has shell.pipe_fails s
+            let pipe_fails := has shell.pipe_fails s
             match take_at i s.jobs with
               | some one -> (
                 s.status := job.status_of pipe_fails one.members;
@@ -217,9 +218,9 @@ let until_over : u32 -> mut shell -> option u32 / act :=
     match state_at i s with
       | over _ -> none
       | _ ->
-        let child  := process.child_signal ()
-        let signal := process.take (s.heard | process.bit child)
-        match decide_bool (signal = child ∧ s.heard & process.bit child = 0) with
+        let child  := child_signal ()
+        let signal := process.take (s.heard | bit child)
+        match decide_bool (signal = child ∧ s.heard & bit child = 0) with
           | true  -> until_over i s
           | false -> some signal
 
@@ -229,12 +230,12 @@ let state_at : u32 -> ref shell -> shell.state_of / work :=
 
 // The number of a signal from its name or its number.
 let signal_of : str -> option u32 / act :=
-  | word -> match shell.number word with
+  | word -> match number word with
     | some n when n < 65 -> some n
     | some _             -> none
     | none -> match behind "SIG" word with
-      | some name -> process.by_name name
-      | none      -> process.by_name word
+      | some name -> by_name name
+      | none      -> by_name word
 
 let {pub} kill : ref (vec string) -> mut shell -> () / run :=
   | words s when 1 < vec.len words ->
@@ -258,12 +259,12 @@ let say_names : list string -> mut shell -> () / act :=
 
 let name_signal : str -> mut shell -> () / run :=
   | word s ->
-    let n := match shell.number word with
+    let n := match number word with
       | some n when 384 < n -> n - 384
       | some n when 128 < n -> n - 128
       | some n              -> n
       | none                -> 0
-    match process.name_of n with
+    match name_of n with
       | some name when 0 < n -> say "${name}\n" s
       | _                    -> fault 1 "kill: ${word}: no such signal" s
 
@@ -303,7 +304,7 @@ let target : u32 -> ref shell -> i32 / work :=
   | _ _ -> 0
 
 let to_number : bool -> i32 -> str -> result i32 u32 / act :=
-  | to_group signal word -> match shell.number word with
+  | to_group signal word -> match number word with
     | none   -> err 3
     | some n ->
       let pid := i32 (n & 0x7fffffff)
@@ -323,7 +324,7 @@ let {pub} trap_words : ref (vec string) -> mut shell -> () / run :=
           | false -> show_traps prints 0 s
           | true  -> match prints with
             | true  -> each_word at words (| word s -> show_named_trap word s) s
-            | false -> match shell.number (nth at words) with
+            | false -> match number (nth at words) with
               | some _ -> set_each false "" at words s
               | none   -> match nth at words with
                 | "-"  -> set_each false ""   (at + 1) words s
@@ -338,7 +339,7 @@ let set_each : bool -> str -> u32 -> ref (vec string) -> mut shell -> () / run :
         | false -> none;
       match signal_of word with
         | none   -> bad_signal word s
-        | some n -> match shell.is_deaf n s ∧ ¬(shell.has shell.interactive s) with
+        | some n -> match is_deaf n s ∧ ¬(has shell.interactive s) with
           | true  -> ()
           | false -> trap.set n command s
     )
@@ -359,10 +360,10 @@ let show_traps : bool -> u32 -> mut shell -> () / act :=
     show_traps all (n + 1) s
 
 let show_trap : bool -> u32 -> mut shell -> () / act :=
-  | all n s -> match process.name_of n with
+  | all n s -> match name_of n with
     | none -> ()
     | some name ->
-      let deaf := shell.is_deaf n s
+      let deaf := is_deaf n s
       match trap.command_of n s with
         | some text             -> say "trap -- ${quote (view text)} ${name}\n" s
         | none when deaf = true -> say "trap -- '' ${name}\n" s

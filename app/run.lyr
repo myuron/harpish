@@ -1,6 +1,7 @@
 // How commands run.
 let env.package.book
 let env.package.(
+  sys.files.(pipe),
   book.(no_names, nth, push),
   letters.(view),
   rows.(
@@ -8,9 +9,14 @@ let env.package.(
     mut, nil, none, ok, option, ref, result, some, state, str, string, true, u32, u8,
     vec, work
   ),
-  shell.(run, shell, stop),
+  shell.(
+    assign, breaking, complain, going_on, has, member, run, shell, staying, stop, tell,
+    traces
+  ),
   syntax.tree,
-  syntax.tree.(item, part),
+  syntax.tree.(
+    arm, arm_of, assignment, definition, item, link, link_of, part, subshell
+  ),
   sys.files, sys.os, sys.process,
 )
 let env.package.builtin
@@ -34,8 +40,8 @@ let {pub} items : ref (list item) -> mut shell -> () / run :=
     one_item x s
     trap.check s
     match ref s.leave with
-      | shell.staying -> items rest s
-      | _             -> ()
+      | staying -> items rest s
+      | _       -> ()
 
 let one_item : ref item -> mut shell -> () / run :=
   | (tree.item_of (links := links, behind := behind, text := text)) s ->
@@ -56,8 +62,8 @@ let one_item : ref item -> mut shell -> () / run :=
         let number := job.add_job true pid (job.alone pid) (view text) s
         s.background := pid
         s.status := 0
-        match shell.has shell.interactive s ∧ ¬s.subshell with
-          | true  -> shell.tell "[${number}] ${pid}\n"
+        match has shell.interactive s ∧ ¬s.subshell with
+          | true  -> tell "[${number}] ${pid}\n"
           | false -> ()
 
 // Runs commands in a copy of the shell, and gives its number to the shell.
@@ -73,24 +79,20 @@ let {pub} child : bool -> i32 -> (mut shell -> () / run) -> mut shell -> i32 / a
     pid
 
 // Whether a program may take the place of the shell that runs only these commands.
-let is_single : ref (list tree.link) -> bool :=
+let is_single : ref (list link) -> bool :=
   | (
     cons (
-      tree.link_of (
-        runs     := _,
-        negated  := false,
-        commands := (cons (tree.simple _, nil))
-      ),
+      link_of (runs := _, negated := false, commands := (cons (tree.simple _, nil))),
       nil
     )
   ) -> true
   | _ -> false
 
 // Pipelines with && and || between them.
-let chain : ref (list tree.link) -> str -> bool -> mut shell -> () / run :=
+let chain : ref (list link) -> str -> bool -> mut shell -> () / run :=
   | nil _ _ _ -> ()
-  | (cons (tree.link_of (runs := runs, negated := negated, commands := commands), rest))
-    text is_first s ->
+  | (cons (link_of (runs := runs, negated := negated, commands := commands), rest)) text
+    is_first s ->
       let is_last := match rest with
         | nil -> true
         | _   -> false
@@ -126,8 +128,8 @@ let chain : ref (list tree.link) -> str -> bool -> mut shell -> () / run :=
 
 let stays : ref shell -> bool :=
   | s -> match ref s.leave with
-    | shell.staying -> true
-    | _             -> false
+    | staying -> true
+    | _       -> false
 
 // What set -e asks for. Compound commands have tested their own commands.
 let may_exit : ref (list tree.command) -> mut shell -> () / run :=
@@ -135,23 +137,23 @@ let may_exit : ref (list tree.command) -> mut shell -> () / run :=
     let tests := match commands with
       | (cons (tree.compound (body := body, redirects := _, line := _), nil)) ->
         match body with
-          | tree.subshell _ -> true
-          | _               -> false
+          | subshell _ -> true
+          | _          -> false
       | _                                                                     -> true
     match tests ∧ stays s with
       | true  -> test_exit s
       | false -> ()
 
 let test_exit : mut shell -> () / run :=
-  | s when s.tested = 0 ∧ ¬(s.status = 0) ∧ shell.has shell.exits s = true ->
+  | s when s.tested = 0 ∧ ¬(s.status = 0) ∧ has shell.exits s = true ->
     fail (stop (ends := true, status := s.status))
-  | _                                                                      -> ()
+  | _                                                                -> ()
 
 let pipeline : ref (list tree.command) -> str -> mut shell -> () / run :=
   | commands text s -> match commands with
     | (cons (one, nil)) -> command one s
     | commands ->
-      let members : vec shell.member := mut (vec.empty ())
+      let members : vec member := mut (vec.empty ())
       piped commands (-1) members s
       let taken  := mem.replace members (vec.empty ())
       let status := job.wait_front taken text s
@@ -160,7 +162,7 @@ let pipeline : ref (list tree.command) -> str -> mut shell -> () / run :=
       )
 
 let piped :
-  ref (list tree.command) -> i32 -> mut (vec shell.member) -> mut shell -> () / run :=
+  ref (list tree.command) -> i32 -> mut (vec member) -> mut shell -> () / run :=
   | nil _ _ _ -> ()
   | (cons (one, rest)) input members s ->
     let is_last := match rest with
@@ -168,7 +170,7 @@ let piped :
       | _   -> false
     let (from, to) : (i32, i32) := match is_last with
       | true  -> (-1, -1)
-      | false -> match files.pipe () with
+      | false -> match pipe () with
         | ok both -> both
         | err _   -> (-1, -1)
     let group := job.pid_of members 0
@@ -181,7 +183,7 @@ let piped :
         command one s
       )
     ) s
-    push (shell.member (pid := pid, state := shell.running)) members
+    push (member (pid := pid, state := shell.running)) members
     close_one input
     close_one to
     piped rest from members s
@@ -222,12 +224,12 @@ let command : ref tree.command -> mut shell -> () / run :=
         (assigned := assigned, words := words, redirects := redirects, line := line) ->
           s.line := line
           simple assigned words redirects last s
-      | tree.definition (name, number) when number < vec.len s.store.bodies ->
+      | definition (name, number) when number < vec.len s.store.bodies ->
         book.put (view name) (book.shared s.store.bodies[number]) s.functions
         (
           s.status := 0;
         )
-      | tree.definition _ -> ()
+      | definition _ -> ()
       | tree.compound (body := body, redirects := nil, line := line) ->
         s.line := line
         compound body s
@@ -251,8 +253,8 @@ let again : result () stop -> () / fail stop :=
   | (err why) -> fail why
 
 let compound : ref tree.body -> mut shell -> () / run :=
-  | (tree.group    list) s -> items list s
-  | (tree.subshell list) s ->
+  | (tree.group list) s -> items list s
+  | (subshell list) s   ->
     let pid := child true 0 (| s -> items list s) s
     wait_for pid "(…)" s
   | (tree.if_then (test := test, body := body, otherwise := otherwise)) s ->
@@ -327,36 +329,36 @@ let repeat :
 // Whether the loop goes on behind its body, which may have met a break or a continue.
 let next_round : mut shell -> bool / state :=
   | s -> match ref s.leave with
-    | shell.staying    -> true
-    | shell.returning  -> false
-    | shell.breaking n ->
+    | staying         -> true
+    | shell.returning -> false
+    | breaking n ->
       let n := u32 n
       s.leave := match n < 2 with
-        | true  -> shell.staying
-        | false -> shell.breaking (n - 1)
+        | true  -> staying
+        | false -> breaking (n - 1)
       false
-    | shell.going_on n ->
+    | going_on n ->
       let n := u32 n
       match n < 2 with
         | true  ->
-          s.leave := shell.staying
+          s.leave := staying
           true
         | false ->
-          s.leave := shell.going_on (n - 1)
+          s.leave := going_on (n - 1)
           false
 
 let each : str -> u32 -> ref (vec string) -> ref (list item) -> mut shell -> () / run :=
   | name i values body s when i < vec.len values ->
-    shell.assign name "${nth i values}" s
+    assign name "${nth i values}" s
     items body s
     match next_round s with
       | true  -> each name (i + 1) values body s
       | false -> ()
   | _ _ _ _ _ -> ()
 
-let choose : str -> ref (list tree.arm) -> mut shell -> () / run :=
+let choose : str -> ref (list arm) -> mut shell -> () / run :=
   | subject arms s -> match arms with
-    | (cons (tree.arm_of (patterns := patterns, body := _, falls := _), rest)) ->
+    | (cons (arm_of (patterns := patterns, body := _, falls := _), rest)) ->
       match one_fits subject patterns s with
         | true  -> fall arms s
         | false -> choose subject rest s
@@ -373,9 +375,9 @@ let one_fits : str -> ref (list (list part)) -> mut shell -> bool / run :=
       | false -> one_fits subject rest s
 
 // The body of the arm, and with ;& the next one, too.
-let fall : ref (list tree.arm) -> mut shell -> () / run :=
+let fall : ref (list arm) -> mut shell -> () / run :=
   | nil _ -> ()
-  | (cons (tree.arm_of (patterns := _, body := body, falls := falls), rest)) s ->
+  | (cons (arm_of (patterns := _, body := body, falls := falls), rest)) s ->
     match body with
       | nil  -> ()
       | list -> items list s
@@ -386,8 +388,8 @@ let fall : ref (list tree.arm) -> mut shell -> () / run :=
 // Simple commands
 
 let simple :
-  ref (list tree.assignment) -> ref (list (list part)) -> ref (list tree.redirect) ->
-    bool -> mut shell -> () / run :=
+  ref (list assignment) -> ref (list (list part)) -> ref (list tree.redirect) -> bool ->
+    mut shell -> () / run :=
   | assigned words redirects last s ->
     s.inner := none
     let fields := mut (no_names ())
@@ -395,8 +397,8 @@ let simple :
     match vec.len fields with
       | 0 -> nameless assigned redirects s
       | _ ->
-        let old  : vec kept             := mut (vec.empty ())
-        let bare : list tree.assignment := nil
+        let old  : vec kept        := mut (vec.empty ())
+        let bare : list assignment := nil
         let over := with attempt stop
           match operands.kind_of (nth 0 fields) with
             | operands.special ->
@@ -435,7 +437,7 @@ let is_declaring : ref (vec string) -> bool / work :=
 // Redirections without a command happen in a subshell, so nothing of them stays. The
 // assignments are made even if they fail.
 let nameless :
-  ref (list tree.assignment) -> ref (list tree.redirect) -> mut shell -> () / run :=
+  ref (list assignment) -> ref (list tree.redirect) -> mut shell -> () / run :=
   | assigned redirects s ->
     let status := match redirects with
       | nil -> 0
@@ -464,12 +466,12 @@ let last_inner : ref shell -> u32 :=
     | some n -> n
     | none   -> 0
 
-let assign_all : ref (list tree.assignment) -> mut shell -> () / run :=
+let assign_all : ref (list assignment) -> mut shell -> () / run :=
   | nil _ -> ()
   | (cons (tree.assign (name := name, value := value), rest)) s ->
     let made := expand.value_of value s
     trace_text "${view name}=${operands.quote (view made)}" s
-    shell.assign (view name) made s
+    assign (view name) made s
     assign_all rest s
 
 // A variable that an assignment in front of a command hides.
@@ -478,14 +480,14 @@ let kept := (
   old  : option shell.variable
 )
 
-let lend : ref (list tree.assignment) -> mut (vec kept) -> mut shell -> () / run :=
+let lend : ref (list assignment) -> mut (vec kept) -> mut shell -> () / run :=
   | nil _ _ -> ()
   | (cons (tree.assign (name := name, value := value), rest)) old s ->
     let made := expand.value_of value s
     let here := shell.copy_of (view name) s
     trace_text "${view name}=${operands.quote (view made)}" s
     push (kept (name := "${view name}", old := here)) old
-    shell.assign (view name) made s
+    assign (view name) made s
     shell.mark true false (view name) s
     lend rest old s
 
@@ -498,7 +500,7 @@ let give_back : mut (vec kept) -> mut shell -> () / act :=
 
 // Redirections come before the assignments that only the command sees.
 let with_redirects :
-  ref (list tree.assignment) -> ref (list tree.redirect) -> bool -> mut (vec string) ->
+  ref (list assignment) -> ref (list tree.redirect) -> bool -> mut (vec string) ->
     mut (vec kept) -> mut shell -> () / run :=
   | assigned redirects last words old s ->
     let mark    := vec.len s.saved
@@ -573,7 +575,7 @@ let call : rc tree.command -> mut (vec string) -> mut shell -> () / run :=
     s.calls := s.calls - 1
     s.loops := loops
     mem.swap mine s.parameters
-    s.leave := shell.staying
+    s.leave := staying
     again over
 
 // Programs
@@ -596,7 +598,7 @@ let {pub} execute : mut (vec string) -> mut shell -> () / run :=
         | none      -> none
     match path with
       | none ->
-        shell.complain "${name}: no such command" s
+        complain "${name}: no such command" s
         fail (stop (ends := true, status := 127))
       | some path ->
         let around := mut (no_names ())
@@ -607,7 +609,7 @@ let {pub} execute : mut (vec string) -> mut shell -> () / run :=
           | 8 -> script.instead (view path) words around s
           | _ -> ()
         let text := os.message why
-        shell.complain "${name}: ${text}" s
+        complain "${name}: ${text}" s
         fail (
           stop (
             ends   := true,
@@ -629,7 +631,7 @@ let ready : mut shell -> () / act :=
 
 // What the commands write, without the line feeds at the end.
 let {pub} output_of : str -> mut shell -> string / run :=
-  | commands s -> match files.pipe () with
+  | commands s -> match pipe () with
     | err _ -> ""
     | ok (from, to) ->
       let controls := s.controls
@@ -673,7 +675,7 @@ let strip : mut (vec u8) -> () / work :=
 // Traces
 
 let trace : ref (vec string) -> mut shell -> () / run :=
-  | words s when shell.has shell.traces s = true ->
+  | words s when has traces s = true ->
     let quoted := mut (no_names ())
     quote_all 0 words quoted
     trace_text (operands.join " " quoted) s
@@ -686,7 +688,7 @@ let quote_all : u32 -> ref (vec string) -> mut (vec string) -> () / work :=
   | _ _ _ -> ()
 
 let trace_text : string -> mut shell -> () / run :=
-  | text s when shell.has shell.traces s = true ->
+  | text s when has traces s = true ->
     let prompt := script.prompt "PS4" "+ " s
-    shell.tell "${prompt}${text}\n"
+    tell "${prompt}${text}\n"
   | _ _ -> ()

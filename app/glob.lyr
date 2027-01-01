@@ -1,6 +1,8 @@
 // Patterns of paths.
 let env.package.book
 let env.package.(
+  sys.files.(look),
+  pattern.(plain),
   book.(no_names, push),
   letters.(between, code_at, view),
   rows.(
@@ -17,7 +19,7 @@ let {pub} add : str -> mut (vec string) -> () / act :=
     let found := mut (no_names ())
     walk "" pattern found
     match vec.len found with
-      | 0 -> push (pattern.plain pattern) into
+      | 0 -> push (plain pattern) into
       | _ ->
         // They come in order.
         move found into
@@ -38,11 +40,11 @@ let walk : str -> str -> mut (vec string) -> () / act :=
     let more  := between rest after size
     match pattern.is_wild (view part) with
       | false ->
-        let name := pattern.plain (view part)
+        let name := plain (view part)
         let next := "${path}${name}${gap}"
         match after < size with
           | true  -> walk (view next) (view more) found
-          | false -> match files.look false (view next) with
+          | false -> match look false (view next) with
             | some _ -> put next found
             | none   -> ()
       | true  ->
@@ -83,7 +85,7 @@ let try_names :
       match (fits, gap) with
         | (false, _) -> ()
         | (_, "")    -> put next found
-        | _ -> match files.look true (view next) with
+        | _ -> match look true (view next) with
           | some f when files.is_directory f = true ->
             let next := "${next}${gap}"
             walk (view next) more found

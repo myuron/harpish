@@ -10,7 +10,10 @@ let env.package.(
   ),
   shell.(refuse, run, shell),
   syntax.tree,
-  syntax.tree.(part),
+  syntax.tree.(
+    cut_end, cut_start, double, length, or_assign, or_default, or_error, or_other, part,
+    plain
+  ),
   sys.os,
   texts.(pair),
 )
@@ -152,11 +155,11 @@ let one : how -> ref part -> bool -> bool -> mut out -> mut shell -> () / run :=
   | quoted (tree.literal text) _ _ o _ -> add_quoted (view text) o
   | at (tree.literal text) is_first is_last o s ->
     literal at (view text) 0 is_first is_last o s
-  | _ (tree.quoted text) _ _ o _  -> add_quoted (view text) o
-  | _ (tree.double nil) _ _ o _   -> (
+  | _ (tree.quoted text) _ _ o _ -> add_quoted (view text) o
+  | _ (double nil) _ _ o _   -> (
     o.begun := true;
   )
-  | _ (tree.double inner) _ _ o s -> parts quoted inner false o s
+  | _ (double inner) _ _ o s -> parts quoted inner false o s
   | at (tree.parameter (name := name, use := use, colon := colon, word := word)) _ _ o
     s -> parameter at (view name) use colon word o s
   | at (tree.arithmetic sum) _ _ o s ->
@@ -336,20 +339,20 @@ let used :
       | some text -> text
       | none      -> ""
     match use with
-      | tree.plain  ->
+      | plain  ->
         known has name s
         value at (view text) o
-      | tree.length ->
+      | length ->
         known has name s
         let count := "${letters_in (view text) 0 0}"
         value at (view count) o
-      | tree.or_default -> match has with
+      | or_default -> match has with
         | true  -> value at (view text) o
         | false -> nested at word o s
-      | tree.or_other   -> match has with
+      | or_other   -> match has with
         | true  -> nested at word o s
         | false -> nothing at o
-      | tree.or_assign  -> match has with
+      | or_assign  -> match has with
         | true  -> value at (view text) o
         | false -> match is_name name with
           | false -> refuse "${name}: a parameter that takes no value" s
@@ -357,7 +360,7 @@ let used :
             let made := nested_text at word s
             shell.assign name "${view made}" s
             value at (view made) o
-      | tree.or_error   -> match has with
+      | or_error   -> match has with
         | true  -> value at (view text) o
         | false ->
           let made := nested_text at word s
@@ -365,12 +368,12 @@ let used :
             | "" -> "the parameter has no value"
             | x  -> x
           refuse "${name}: ${why}" s
-      | tree.cut_start longest ->
+      | cut_start longest ->
         known has name s
         let pattern := pattern_of word s
         let rest    := pattern.without true longest (view pattern) (view text)
         value at (view rest) o
-      | tree.cut_end longest   ->
+      | cut_end longest   ->
         known has name s
         let pattern := pattern_of word s
         let rest    := pattern.without false longest (view pattern) (view text)
@@ -423,16 +426,16 @@ let every :
       | 1 when 0 < vec.len s.parameters -> ¬colon ∨ 0 < str.len (view s.parameters[0])
       | _                               -> true
     match use with
-      | tree.plain       -> each at name 0 use word o s
-      | tree.cut_start _ -> each at name 0 use word o s
-      | tree.cut_end   _ -> each at name 0 use word o s
-      | tree.length ->
+      | plain       -> each at name 0 use word o s
+      | cut_start _ -> each at name 0 use word o s
+      | cut_end _   -> each at name 0 use word o s
+      | length ->
         let shown := "${count}"
         value at (view shown) o
-      | tree.or_default when has = true  -> each at name 0 tree.plain word o s
-      | tree.or_error   when has = true  -> each at name 0 tree.plain word o s
-      | tree.or_assign  when has = true  -> each at name 0 tree.plain word o s
-      | tree.or_other   when has = false -> nothing at o
+      | or_default when has = true  -> each at name 0 plain word o s
+      | or_error   when has = true  -> each at name 0 plain word o s
+      | or_assign  when has = true  -> each at name 0 plain word o s
+      | or_other   when has = false -> nothing at o
       | use -> used at name none use false word o s
 
 let each :

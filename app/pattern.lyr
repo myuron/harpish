@@ -5,8 +5,8 @@
 // in the end. So it stands there as escape_mark.
 let env.package.builder
 let env.package.(
-  builder.(builder),
-  letters.(between, char_at, code_at, view),
+  builder.(add_char, builder),
+  letters.(between, char_at, code_at, is_digit, view),
   rows.(
     arena, bool, bytes, decide_bool, diverge, false, mut, none, option, slice, some,
     str, string, true, u32, work
@@ -39,13 +39,13 @@ let add_from : str -> u32 -> bool -> mut builder -> () / work :=
 
 let {pub} add_one : u32 -> bool -> mut builder -> () / work :=
   | c true into when is_special c = true ->
-    builder.add_char 92 into
-    builder.add_char c  into
-  | 92 false into -> builder.add_char escape_mark into
+    add_char 92 into
+    add_char c  into
+  | 92 false into -> add_char escape_mark into
   | 0xfdd0 _ into ->
-    builder.add_char 92     into
-    builder.add_char 0xfdd0 into
-  | c _ into -> builder.add_char c into
+    add_char 92     into
+    add_char 0xfdd0 into
+  | c _ into -> add_char c into
 
 // The text that the pattern is if none of its characters has a meaning.
 let {pub} plain : str -> string / work :=
@@ -60,13 +60,13 @@ let plain_from : str -> u32 -> mut builder -> () / work :=
     match c with
       | 92 when i + 1 < str.len data ->
         let (d, more) := char_at data (i + 1)
-        builder.add_char d into
+        add_char d into
         plain_from data (i + 1 + more) into
       | 0xfdd0 ->
-        builder.add_char 92 into
+        add_char 92 into
         plain_from data (i + size) into
       | _ ->
-        builder.add_char c into
+        add_char c into
         plain_from data (i + size) into
   | _ _ _ -> ()
 
@@ -210,23 +210,23 @@ let named_from : str -> u32 -> u32 -> mut builder -> option u32 / work :=
       | true  -> some (i + 2)
       | false ->
         let (d, next) := letter p i
-        builder.add_char d name
+        add_char d name
         named_from p next sign name
   | _ _ _ _ -> none
 
 let in_class : str -> u32 -> bool :=
   | "alpha" c  -> is_alpha c
-  | "digit" c  -> letters.is_digit c
-  | "alnum" c  -> is_alpha c ∨ letters.is_digit c
+  | "digit" c  -> is_digit c
+  | "alnum" c  -> is_alpha c ∨ is_digit c
   | "upper" c  -> 65 ≤ c ∧ c ≤ 90
   | "lower" c  -> 97 ≤ c ∧ c ≤ 122
   | "space" c  -> decide_bool (c = 32) ∨ (9 ≤ c ∧ c ≤ 13)
   | "blank" c  -> decide_bool (c = 32) ∨ decide_bool (c = 9)
-  | "punct" c  -> 32 < c ∧ c < 127 ∧ ¬(is_alpha c ∨ letters.is_digit c)
+  | "punct" c  -> 32 < c ∧ c < 127 ∧ ¬(is_alpha c ∨ is_digit c)
   | "print" c  -> 32 ≤ c ∧ c < 127
   | "graph" c  -> 32 < c ∧ c < 127
   | "cntrl" c  -> c < 32 ∨ decide_bool (c = 127)
-  | "xdigit" c -> letters.is_digit c ∨ (97 ≤ c ∧ c ≤ 102) ∨ (65 ≤ c ∧ c ≤ 70)
+  | "xdigit" c -> is_digit c ∨ (97 ≤ c ∧ c ≤ 102) ∨ (65 ≤ c ∧ c ≤ 70)
   | _ _        -> false
 
 let is_alpha : u32 -> bool :=

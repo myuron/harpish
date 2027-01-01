@@ -2,13 +2,13 @@
 let env.package.book
 let env.package.(
   book.(no_names, nth),
-  letters.(view),
+  letters.(code_at, view),
   operands.(each_word, holds, options, quote, say),
   rows.(
     act, bool, cons, decide_bool, false, list, mut, nil, none, option, ref, some, str,
     string, true, u32, vec
   ),
-  shell.(fault, run, shell),
+  shell.(by_name, fault, run, shell),
   texts.(pair, pieces),
 )
 let env.package.job
@@ -89,7 +89,7 @@ let {pub} flags :
   bool -> u32 -> ref (vec string) -> mut shell -> option (u32, bool) / run :=
   | starting i words s when i < vec.len words ->
     let word := nth i words
-    let c    := letters.code_at word 0
+    let c    := code_at word 0
     match (word, c) with
       | ("--", _) -> some (i + 1, true)
       | ("-", _)  -> some (i + 1, starting)
@@ -107,17 +107,16 @@ let each_flag :
     option u32 / run :=
   | starting on word k i words s when k < str.len word ->
     let letter := letters.between word k (k + 1)
-    let c      := letters.code_at word k
+    let c      := code_at word k
     match (c, shell.by_letter c) with
-      | (111, _) when i + 1 < vec.len words ->
-        match shell.by_name (nth (i + 1) words) with
-          | some flag ->
-            turn flag on s
-            let next := each_flag starting on word (k + 1) (i + 1) words s
-            next
-          | none ->
-            fault 2 "${nth (i + 1) words}: no such option" s
-            none
+      | (111, _) when i + 1 < vec.len words -> match by_name (nth (i + 1) words) with
+        | some flag ->
+          turn flag on s
+          let next := each_flag starting on word (k + 1) (i + 1) words s
+          next
+        | none ->
+          fault 2 "${nth (i + 1) words}: no such option" s
+          none
       | (111, _) ->
         show_options on (pieces 32 shell.names_in_order) s
         some (i + 1)
@@ -139,7 +138,7 @@ let turn : u32 -> bool -> mut shell -> () / act :=
 let show_options : bool -> list string -> mut shell -> () / act :=
   | _ nil _ -> ()
   | plainly (cons (name, rest)) s ->
-    let is_on := match shell.by_name (view name) with
+    let is_on := match by_name (view name) with
       | some flag -> shell.has flag s
       | none      -> false
     let line := match (plainly, is_on) with

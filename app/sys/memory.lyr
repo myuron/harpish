@@ -4,6 +4,7 @@
 // into its own memory for memcpy takes the compiler too long. So memcmp compares the byte
 // with a second one that is known, and eight comparisons tell which it is.
 let env.package.(
+  sys.c.(memset),
   rows.(
     alloc, bytes, decide_bool, diverge, effect, err, fail, false, i32, mut, ok, oom,
     slice, state, true, u32, u64, u8, unsafe, vec
@@ -44,7 +45,7 @@ let join : u64 -> u64 -> u64 -> u64 -> u64 / diverge, io :=
 let byte : u64 -> u64 -> u32 -> u32 -> u32 / diverge, io :=
   | _ _ 0 found -> found
   | at known step found -> with unsafe
-    let _     := c.memset known (i32 (found + step & 255)) 1
+    let _     := memset known (i32 (found + step & 255)) 1
     let order := c.memcmp at known 1
     match order < 0 with
       | true  -> byte at known (step >> 1) found
@@ -62,7 +63,7 @@ let put : u64 -> u64 -> u32 -> () / diverge, io :=
 
 let put_byte : u64 -> u32 -> () / io :=
   | at byte -> with unsafe
-    let _ := c.memset at (i32 (byte & 255)) 1
+    let _ := memset at (i32 (byte & 255)) 1
     ()
 
 // A copy of the bytes with a zero behind them. release gives it back.

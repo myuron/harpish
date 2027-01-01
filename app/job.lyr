@@ -1,13 +1,15 @@
 // Child processes, alone and as jobs.
 let env.package.(
+  sys.os.(signal_text),
+  sys.process.(ended, ignored, nobody, respond, wait),
   book.(push, take_at),
   letters.(view),
   rows.(
     act, bool, decide_bool, err, false, i32, mem, mut, none, ok, ref, some, state, str,
     string, true, u32, vec, work
   ),
-  shell.(halted, job, member, over, running, shell, state_of),
-  sys.files, sys.os, sys.process,
+  shell.(halted, has, interactive, job, member, over, running, shell, state_of, tell),
+  sys.files, sys.process,
 )
 let env.package.shell
 let env.package.trap
@@ -54,7 +56,7 @@ let {pub} control : bool -> mut shell -> () / act :=
   | true s  ->
     s.controls := true
     s.group := process.group ()
-    match shell.has shell.interactive s with
+    match has interactive s with
       | true  -> trap.calm true (trap.stoppers ()) s
       | false -> ()
     match s.terminal < 0 with
@@ -83,8 +85,8 @@ let enter_subshell : mut shell -> () / act :=
 // A background command without job control does not get what is typed.
 let {pub} go_behind : mut shell -> () / act :=
   | _ ->
-    process.respond 2 process.ignored
-    process.respond 3 process.ignored
+    respond 2 ignored
+    respond 3 ignored
     match files.open files.reads "/dev/null" with
       | ok fd ->
         let _ := files.copy_onto fd 0
@@ -106,7 +108,7 @@ let {pub} wait_front : vec member -> str -> mut shell -> u32 / act :=
       | true  -> members[0].pid
       | false -> 0
     wait_each 0 members s
-    let pipe_fails := shell.has shell.pipe_fails s
+    let pipe_fails := has shell.pipe_fails s
     to_front s.group s
     match state_of_all members with
       | halted signal ->
@@ -127,11 +129,11 @@ let wait_each : u32 -> mut (vec member) -> ref shell -> () / act :=
   | _ _ _ -> ()
 
 let wait_one : i32 -> ref shell -> state_of / act :=
-  | pid s -> match process.wait true pid with
-    | process.ended (_, status) -> over status
+  | pid s -> match wait true pid with
+    | ended (_, status) -> over status
     | process.halted (_, signal) when s.controls = true -> halted signal
-    | process.nobody -> over 127
-    | _              -> wait_one pid s
+    | nobody -> over 127
+    | _      -> wait_one pid s
 
 let {pub} status_of : bool -> ref (vec member) -> u32 / work :=
   | pipe_fails members ->
@@ -166,12 +168,11 @@ let state_from : u32 -> state_of -> ref (vec member) -> state_of / work :=
 
 // Says why a command ended if somebody types and a signal did it.
 let tell_end : u32 -> ref shell -> () / act :=
-  | status s
-    when 384 < status ∧ shell.has shell.interactive s = true ∧ s.subshell = false ->
-      let text := match status with
-        | 386 -> "\n"
-        | n   -> "${os.signal_text (n - 384)}\n"
-      shell.tell text
+  | status s when 384 < status ∧ has interactive s = true ∧ s.subshell = false ->
+    let text := match status with
+      | 386 -> "\n"
+      | n   -> "${signal_text (n - 384)}\n"
+    tell text
   | _ _ -> ()
 
 // Jobs
@@ -239,14 +240,14 @@ let refresh_member : u32 -> mut (vec member) -> () / act :=
   | i members when i < vec.len members ->
     match members[i].state with
       | over _ -> ()
-      | _ -> match process.wait false members[i].pid with
-        | process.ended (_, status)  -> (
+      | _ -> match wait false members[i].pid with
+        | ended (_, status) -> (
           members[i].state := over status;
         )
         | process.halted (_, signal) -> (
           members[i].state := halted signal;
         )
-        | process.nobody  -> (
+        | nobody -> (
           members[i].state := over 127;
         )
         | process.nothing -> ()
@@ -299,7 +300,7 @@ let best : u32 -> u32 -> u32 -> u32 -> ref shell -> u32 / work :=
 let state_text : state_of -> string / act :=
   | running               -> "Running"
   | (over 0)              -> "Done"
-  | (over n) when 384 < n -> os.signal_text (n - 384)
+  | (over n) when 384 < n -> signal_text (n - 384)
   | (over n)              -> "Done(${n})"
   | (halted signal) -> match process.name_of signal with
     | some name -> "Stopped(SIG${name})"
@@ -308,7 +309,7 @@ let state_text : state_of -> string / act :=
 let show_job : u32 -> mut shell -> () / act :=
   | i s ->
     let line := line_of false i s
-    shell.tell "${line}\n"
+    tell "${line}\n"
     set_told i s
 
 // The user has seen how the job is.

@@ -1,14 +1,15 @@
 // Whole scripts: files, the input, and the texts of eval, sh -c and traps.
 let env.package.(
+  sys.process.(leave),
   book.(no_names, nth, push),
   letters.(view),
   rows.(
     act, attempt, bool, decide_bool, err, false, i32, list, mem, mut, nil, none, ok,
     option, ref, some, state, str, string, true, u32, vec, work
   ),
-  shell.(run, shell, stop),
+  shell.(has, run, shell, staying, stop),
   syntax.commands, syntax.source,
-  syntax.source.(source, syntax_error),
+  syntax.source.(of_text, source, syntax_error),
   syntax.word, sys.files, sys.os, sys.process,
 )
 let env.package.expand
@@ -20,7 +21,7 @@ let env.package.trap
 let {pub} text : str -> mut shell -> () / run :=
   | commands s ->
     let line := s.line
-    let from := mut (source.of_text commands line)
+    let from := mut (of_text commands line)
     all from s
     (
       s.line := line;
@@ -43,7 +44,7 @@ let {pub} step : mut source -> mut shell -> bool / run :=
     let bodies    := vec.len s.store.bodies
     let documents := vec.len s.store.documents
     lend from s
-    from.shows := shell.has shell.shows_input s
+    from.shows := has shell.shows_input s
     let next := with attempt syntax_error
       commands.next_command from
     lend from s
@@ -51,7 +52,7 @@ let {pub} step : mut source -> mut shell -> bool / run :=
       | err why -> shell.refuse "line ${why.line}: ${view why.reason}" s
       | ok none -> false
       | ok (some list) ->
-        match shell.has shell.reads_only s ∧ ¬(shell.has shell.interactive s) with
+        match has shell.reads_only s ∧ ¬(has shell.interactive s) with
           | true  -> ()
           | false ->
             match ref list with
@@ -65,8 +66,8 @@ let {pub} step : mut source -> mut shell -> bool / run :=
           | true  -> vec.truncate documents s.store.documents
           | false -> ()
         match ref s.leave with
-          | shell.staying -> true
-          | _             -> false
+          | staying -> true
+          | _       -> false
 
 let lend : mut source -> mut shell -> () / state :=
   | from s ->
@@ -81,7 +82,7 @@ let {pub} prompt : str -> str -> mut shell -> string / act :=
 
 let {pub} expanded : str -> mut shell -> string / act :=
   | text s ->
-    let from := mut (source.of_text text 1)
+    let from := mut (of_text text 1)
     lend from s
     let parts := with attempt syntax_error
       word.word word.in_document from
@@ -133,7 +134,7 @@ let {pub} finish : mut shell -> () / act :=
     match ¬s.stale with
       | true  -> match trap.command_of 0 s with
         | some _ ->
-          s.leave := shell.staying
+          s.leave := staying
           let over := with attempt stop
             trap.fire 0 s
           match over with
@@ -150,13 +151,13 @@ let die : u32 -> () / act :=
   | status when 384 < status ∧ status < 449 ->
     let signal := status - 384
     match is_deadly signal with
-      | false -> process.leave (128 + signal)
+      | false -> leave (128 + signal)
       | true  ->
         process.respond signal process.usual
         process.block 0
         let _ := process.send (i32 (signal & 127)) (process.itself ())
-        process.leave (128 + signal)
-  | status -> process.leave status
+        leave (128 + signal)
+  | status -> leave status
 
 let is_deadly : u32 -> bool / act :=
   | signal -> match process.name_of signal with
@@ -182,7 +183,7 @@ let {pub} instead :
     take_around 0 around s
     take_words  1 words  s
     match open path s with
-      | none    -> process.leave 126
+      | none    -> leave 126
       | some fd ->
         let from := mut (source.of_file fd)
         let over := with attempt stop

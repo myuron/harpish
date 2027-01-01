@@ -9,9 +9,9 @@ let env.package.(
     ok, oom, option, ref, some, state, str, string, true, u32, vec, work
   ),
   syntax.commands, syntax.source,
-  syntax.source.(broken, next, next_raw, reading, source, step, syntax_error),
+  syntax.source.(broken, glance, next, next_raw, reading, source, step, syntax_error),
   syntax.tree,
-  syntax.tree.(part, use),
+  syntax.tree.(literal, parameter, part, quoted, substitution, use),
 )
 let env.package.builder
 let env.package.letters
@@ -55,7 +55,7 @@ let flush : mut heap_of -> () / work :=
   | w when 0 < vec.len w.letters.octets ->
     let text := builder.text w.letters
     vec.truncate 0 w.letters.octets
-    add (tree.literal text) w
+    add (literal text) w
   | _                                   -> ()
 
 let add : part -> mut heap_of -> () / work :=
@@ -125,7 +125,7 @@ let read : place -> u32 -> mut source -> mut heap_of -> () / reading :=
     step s
     let text := mut (builder.fresh ())
     until_backquote (is_double at) s text
-    add_part (tree.substitution (builder.text text)) w
+    add_part (substitution (builder.text text)) w
   | in_document 34 s w -> take 34 s w
   | _ 34 s w  ->
     step s
@@ -138,7 +138,7 @@ let read : place -> u32 -> mut source -> mut heap_of -> () / reading :=
       step s
       let text := mut (builder.fresh ())
       single_quoted s text
-      add_part (tree.quoted (builder.text text)) w
+      add_part (quoted (builder.text text)) w
   | in_arithmetic 40 s w ->
     w.open := w.open + 1
     take 40 s w
@@ -171,7 +171,7 @@ let escape : place -> mut source -> mut heap_of -> () / reading :=
           let text := mut (builder.fresh ())
           take_byte c s text
           rest_of_character s text
-          add_part (tree.quoted (builder.text text)) w
+          add_part (quoted (builder.text text)) w
 
 // The letters before which a backslash goes away between double quotes: $ ` \ " }
 let is_escaped : place -> u32 -> bool :=
@@ -207,7 +207,7 @@ let dollar : place -> mut source -> mut heap_of -> () / reading :=
         step s
         let text := mut (builder.fresh ())
         escaped_quoted s text
-        add_part (tree.quoted (builder.text text)) w
+        add_part (quoted (builder.text text)) w
       | _ when starts_name c = true  ->
         let name := mut (builder.fresh ())
         name_into false s name
@@ -220,8 +220,7 @@ let dollar : place -> mut source -> mut heap_of -> () / reading :=
       | _                                              -> put 36 w.letters
 
 let plain_use : string -> part / work :=
-  | name ->
-    tree.parameter (name := name, use := tree.plain, colon := false, word := nil)
+  | name -> parameter (name := name, use := tree.plain, colon := false, word := nil)
 
 // The parameters without a name: @ * # ? - $ !
 let is_special : u32 -> bool :=
@@ -251,17 +250,17 @@ let in_braces : bool -> mut source -> part / reading :=
         step s
         let name := parameter_name s
         closed s
-        tree.parameter (name := name, use := tree.length, colon := false, word := nil)
+        parameter (name := name, use := tree.length, colon := false, word := nil)
       | false -> used double (parameter_name s) s
     | _  -> used double (parameter_name s) s
 
 // Whether # asks for a length. It does in ${#name}, and in ${#?} but not in ${#?word}.
 let counts : mut source -> bool / reading :=
   | s ->
-    let second := source.glance 1 s
+    let second := glance 1 s
     match is_special second with
       | true  ->
-        let third := source.glance 2 s
+        let third := glance 2 s
         decide_bool (third = 125)
       | false -> in_name second
 
@@ -307,7 +306,7 @@ let used : bool -> string -> mut source -> part / reading :=
           | false -> braced
         let rest := word at s
         closed s
-        tree.parameter (name := name, use := use, colon := colon, word := rest)
+        parameter (name := name, use := use, colon := colon, word := rest)
 
 let take_next : mut source -> u32 / act :=
   | s ->
@@ -364,7 +363,7 @@ let substituted : mut source -> part / reading :=
         | 41 ->
           let text := source.piece from s.at s
           step s
-          tree.substitution text
+          substitution text
         | _  -> broken "$( has no end" s
 
 // `…`, whose text loses some of its backslashes before it is read as a script.
@@ -456,5 +455,5 @@ let digits : u32 -> u32 -> u32 -> mut source -> u32 / reading :=
 
 // The text of a word without quotes and expansions, as an option.
 let {pub} bare_text : ref (list part) -> option string / work :=
-  | (cons (tree.literal text, nil)) -> some "${text}"
-  | _                               -> none
+  | (cons (literal text, nil)) -> some "${text}"
+  | _                          -> none

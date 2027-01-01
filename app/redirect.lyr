@@ -1,6 +1,8 @@
 // Redirections, and how they end.
 let env.package.book
 let env.package.(
+  sys.os.(message, write_text),
+  sys.files.(copy_onto, writes),
   book.(push),
   letters.(view),
   rows.(
@@ -36,7 +38,7 @@ let {pub} finish : bool -> u32 -> mut shell -> () / act :=
           match stays with
             | true  -> ()
             | false ->
-              let _ := files.copy_onto old.copy old.fd
+              let _ := copy_onto old.copy old.fd
               ()
           files.close old.copy
       finish stays mark s
@@ -52,7 +54,7 @@ let one : ref redirect -> bool -> mut shell -> bool / run :=
         match kind with
           | tree.read_from  -> opened fd files.reads (view word) stays s
           | tree.write_to   -> written fd (view word) stays s
-          | tree.write_over -> opened fd files.writes  (view word) stays s
+          | tree.write_over -> opened fd writes (view word) stays s
           | tree.append_to  -> opened fd files.appends (view word) stays s
           | tree.read_write -> opened fd files.both    (view word) stays s
           | tree.copy_input -> copied true  fd (view word) stays s
@@ -73,32 +75,32 @@ let opened : i32 -> files.way -> str -> bool -> mut shell -> bool / act :=
     match files.open how path with
       | ok from -> moved from fd s
       | err why ->
-        let why := os.message why
+        let why := message why
         complain "${path}: ${why}" s
         false
 
 let moved : i32 -> i32 -> mut shell -> bool / act :=
   | from to s when from = to -> true
   | from to s ->
-    let given := files.copy_onto from to
+    let given := copy_onto from to
     files.close from
     match given with
       | ok _    -> true
       | err why ->
-        let why := os.message why
+        let why := message why
         complain "${to}: ${why}" s
         false
 
 // With set -C a file that is there stays as it is.
 let written : i32 -> str -> bool -> mut shell -> bool / act :=
   | fd path stays s -> match shell.has shell.no_clobber s with
-    | false -> opened fd files.writes path stays s
+    | false -> opened fd writes path stays s
     | true  -> match files.look true path with
       | none -> opened fd files.makes path stays s
       | some f when files.is_regular f = true ->
         complain "${path}: the file exists" s
         false
-      | some _ -> opened fd files.writes path stays s
+      | some _ -> opened fd writes path stays s
 
 let copied : bool -> i32 -> str -> bool -> mut shell -> bool / act :=
   | reading fd word stays s -> match word with
@@ -114,13 +116,13 @@ let copied : bool -> i32 -> str -> bool -> mut shell -> bool / act :=
         let from := i32 (n & 0x7fffffff)
         match files.allows reading from with
           | false ->
-            let why := os.message os.bad_descriptor
+            let why := message os.bad_descriptor
             complain "${n}: ${why}" s
             false
           | true when from = fd -> true
           | true ->
             save fd stays s
-            match files.copy_onto from fd with
+            match copy_onto from fd with
               | ok _  -> true
               | err _ -> false
 
@@ -142,10 +144,10 @@ let document : i32 -> u32 -> bool -> mut shell -> bool / run :=
         match child with
           | 0    ->
             files.close from
-            let _ := os.write_text to (view text)
+            let _ := write_text to (view text)
             process.leave 0
           | (-1) ->
-            let _ := os.write_text to (view text)
+            let _ := write_text to (view text)
             ()
           | _    -> ()
         files.close to

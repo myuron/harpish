@@ -1,11 +1,11 @@
 // read.
 let env.package.(
+  sys.os.(read_some),
   book.(nth, push),
   builder.(builder),
-  letters.(view),
+  letters.(char_at, view),
   rows.(act, bool, err, false, mut, ok, ref, str, string, true, u32, u8, vec, work),
   shell.(fault, run, shell),
-  sys.os,
 )
 let env.package.builder
 let env.package.expand
@@ -46,14 +46,14 @@ let flags : u32 -> bool -> u8 -> ref (vec string) -> (bool, u8, u32) / work :=
 
 // Takes bytes up to the delimiter, and none behind it. false says that the input ended.
 let line : bool -> u8 -> mut (vec u8) -> bool / act :=
-  | raw until data -> match os.read_some 0 1 data with
+  | raw until data -> match read_some 0 1 data with
     | err 4 -> line raw until data
     | ok 1  ->
       let last := vec.len data - 1
       match last < vec.len data with
         | false -> false
         | true  -> match data[last] with
-          | 92 when raw = false -> match os.read_some 0 1 data with
+          | 92 when raw = false -> match read_some 0 1 data with
             | ok 1 when last + 1 < vec.len data ->
               // A line goes on behind a backslash.
               match data[last + 1] with
@@ -73,10 +73,10 @@ let protected : u32 := 0x80000000
 
 let characters : bool -> str -> u32 -> mut (vec u32) -> () / work :=
   | raw data i into when i < str.len data ->
-    let (c, size) := letters.char_at data i
+    let (c, size) := char_at data i
     match c with
       | 92 when raw = false ->
-        let (d, more) := letters.char_at data (i + 1)
+        let (d, more) := char_at data (i + 1)
         push (d | protected) into
         characters raw data (i + 1 + more) into
       | _ ->

@@ -1,13 +1,17 @@
 // harpish, a strictly conforming POSIX shell.
 let env.core.num.(i32)
 let env.package.(
+  sys.files.(is_terminal),
   book.(no_names, nth, push),
   letters.(view),
   rows.(
     act, attempt, bool, err, fail, false, mut, none, ok, ref, some, str, string, true,
     u32, u64, unsafe, vec, work
   ),
-  shell.(run, shell, stop),
+  shell.(
+    from_input, has, interactive, monitors, restore, run, set_flag, shell, stop,
+    variable
+  ),
   syntax.source,
   syntax.source.(source),
   sys.c, sys.files, sys.memory, sys.os, sys.process,
@@ -66,11 +70,11 @@ let take_arguments : u64 -> mut (vec string) -> () / act :=
 
 let set_up : mut shell -> () / act :=
   | s ->
-    shell.restore "IFS" (
-      some (shell.variable (value := some " \t\n", exported := false, fixed := false))
+    restore "IFS" (
+      some (variable (value := some " \t\n", exported := false, fixed := false))
     ) s
-    shell.restore "OPTIND" (
-      some (shell.variable (value := some "1", exported := false, fixed := false))
+    restore "OPTIND" (
+      some (variable (value := some "1", exported := false, fixed := false))
     ) s
     usual "PS1" "$ " s
     usual "PS2" "> " s
@@ -94,17 +98,17 @@ let start : ref (vec string) -> mut shell -> () / run :=
       | some (at, _) -> at
       | none         -> fail (stop (ends := true, status := 2))
     s.pid := pid
-    let of_text := shell.has shell.from_text s
-    let of_file := ¬of_text ∧ ¬(shell.has shell.from_input s) ∧ at < vec.len words
-    match ¬of_text ∧ ¬of_file ∧ files.is_terminal 0 ∧ files.is_terminal 2 with
-      | true  -> shell.set_flag shell.interactive true s
+    let of_text := has shell.from_text s
+    let of_file := ¬of_text ∧ ¬(has from_input s) ∧ at < vec.len words
+    match ¬of_text ∧ ¬of_file ∧ is_terminal 0 ∧ is_terminal 2 with
+      | true  -> set_flag interactive true s
       | false -> ()
-    let types := shell.has shell.interactive s
+    let types := has interactive s
     match types ∧ ¬(turned_off 1 words) with
-      | true  -> shell.set_flag shell.monitors true s
+      | true  -> set_flag monitors true s
       | false -> ()
     trap.find_deaf 1 s
-    match shell.has shell.monitors s with
+    match has monitors s with
       | true  -> job.control true s
       | false -> ()
     match types with
@@ -135,7 +139,7 @@ let start : ref (vec string) -> mut shell -> () / run :=
             shell.complain "${nth at words}: ${why}" s
             fail (stop (ends := true, status := 127))
       | _ ->
-        shell.set_flag shell.from_input true s
+        set_flag from_input true s
         take_parameters at words s
         greet types s
         let from := mut (source.of_file 0)

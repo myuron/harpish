@@ -1,11 +1,13 @@
 // Files and descriptors.
 let env.package.(
+  sys.c.(fcntl),
+  sys.memory.(load_u32, release),
   rows.(
     act, bool, decide_bool, diverge, err, fail, false, i32, mut, none, ok, oom, option,
     ref, result, some, str, string, true, u32, u64, unsafe, vec, work
   ),
   sys.c, sys.memory, sys.os,
-  sys.os.(answer, choose, errno, with_path),
+  sys.os.(answer, choose, errno, string_at, with_path),
 )
 
 // What the system says of a file. kind has the type in the bits 0o170000.
@@ -34,17 +36,17 @@ let {pub} look : bool -> str -> option file / act :=
       | true  -> c.stat  name into
       | false -> c.lstat name into
     let found := read_file given into
-    memory.release name
-    memory.release into
+    release name
+    release into
     found
 
 let read_file : i32 -> u64 -> option file / act :=
   | 0 at ->
     some (
       file (
-        mode   := memory.load_u32 (at + choose 24 4) & 0xffff,
+        mode   := load_u32 (at + choose 24 4) & 0xffff,
         size   := memory.load (at + choose 48 96),
-        device := memory.load_u32 at,
+        device := load_u32 at,
         number := memory.load (at + 8),
         time   := memory.load (at + choose 88 48),
         part   := memory.load (at + choose 96 56),
@@ -75,7 +77,7 @@ let names_from : u64 -> u64 -> mut (vec string) -> () / act, unsafe :=
   | directory place into -> match c.readdir directory with
     | 0     -> ()
     | entry ->
-      let name := os.string_at (entry + place)
+      let name := string_at (entry + place)
       match string.view name with
         | "."  -> ()
         | ".." -> ()
@@ -112,12 +114,12 @@ let {pub} open : way -> str -> result i32 u32 / act :=
 let {pub} copy_away : i32 -> result i32 u32 / act :=
   | fd -> with unsafe
     let how := choose (i32 1030) 67
-    answer (c.fcntl fd how 10 0 0 0 0 0 10)
+    answer (fcntl fd how 10 0 0 0 0 0 10)
 
 // Whether the descriptor may be read, or written.
 let {pub} allows : bool -> i32 -> bool / io :=
   | reading fd -> with unsafe
-    let flags := c.fcntl fd 3 0 0 0 0 0 0 0
+    let flags := fcntl fd 3 0 0 0 0 0 0 0
     match flags < 0 with
       | true  -> false
       | false ->
@@ -141,7 +143,7 @@ let {pub} pipe : () -> result (i32, i32) u32 / (diverge, io) :=
     let at    := memory.room 8
     let given := c.pipe at
     let both  := memory.load at
-    memory.release at
+    release at
     match given with
       | 0 -> ok (i32 (both & 0x7fffffff), i32 (both >> 32 & 0x7fffffff))
       | _ -> err (errno ())
@@ -159,8 +161,8 @@ let {pub} here : () -> option string / act :=
     let given := c.getcwd at 65536
     let found := match given with
       | 0 -> none
-      | _ -> some (os.string_at at)
-    memory.release at
+      | _ -> some (string_at at)
+    release at
     found
 
 let {pub} go : str -> result i32 u32 / act :=

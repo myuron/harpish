@@ -1,7 +1,7 @@
 // The sums of $((…)), with the numbers and operators of C.
 let env.package.letters
 let env.package.(
-  letters.(between, code_at, is_digit, view),
+  letters.(between, code_at, in_name, is_digit, view),
   rows.(
     bool, decide_bool, diverge, false, i64, mut, none, option, quot, ref, rem, some,
     state, str, string, true, u32, work
@@ -223,7 +223,7 @@ let single : str -> mut u32 -> bool -> mut shell -> operand / run :=
             at := at + 1
             inner
           | _  -> bad text s
-      | c when letters.in_name c = true ->
+      | c when in_name c = true ->
         let from := u32 at
         let to   := word_end text from
         at := to
@@ -233,12 +233,12 @@ let single : str -> mut u32 -> bool -> mut shell -> operand / run :=
             | some n -> number n
             | none   -> bad text s
           | false -> named word
-      | _                               -> bad text s
+      | _                       -> bad text s
 
 let word_end : str -> u32 -> u32 / diverge :=
   | text at ->
     let c := code_at text at
-    match letters.in_name c with
+    match in_name c with
       | true  -> word_end text (at + 1)
       | false -> at
 

@@ -6,7 +6,7 @@ let env.package.(
     attempt, err, fail, false, mut, none, ok, ref, some, str, string, true, u32, vec,
     work
   ),
-  shell.(fault, run, shell, stop),
+  shell.(fault, returning, run, shell, stop),
   syntax.source, sys.files,
   texts.(pieces),
 )
@@ -116,7 +116,7 @@ let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
       let status := operands.count_of (operands.first_operand words) usual words s
       s.status := status
       (
-        s.leave := shell.returning;
+        s.leave := returning;
       )
     // break
     | 3  ->
@@ -204,10 +204,10 @@ let dot : ref (vec string) -> mut shell -> () / run :=
               s.calls := s.calls - 1
               s.line := line
               match ref s.leave with
-                | shell.returning -> (
+                | returning -> (
                   s.leave := shell.staying;
                 )
-                | _               -> ()
+                | _         -> ()
               match over with
                 | ok _    -> ()
                 | err why -> fail why

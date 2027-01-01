@@ -2,6 +2,7 @@
 let env.package.arithmetic
 let env.package.letters
 let env.package.(
+  sys.files.(file, look, may),
   book.(nth),
   letters.(view),
   rows.(
@@ -87,30 +88,30 @@ let unary : str -> str -> option bool / act :=
   | "-t" x -> match shell.number x with
     | none   -> some false
     | some n -> some (files.is_terminal (i32 (n & 0x7fffffff)))
-  | "-r" x -> some (files.may 4 x)
-  | "-w" x -> some (files.may 2 x)
-  | "-x" x -> some (files.may 1 x)
-  | "-h" x -> has_kind 0xa000 (files.look false x)
-  | "-L" x -> has_kind 0xa000 (files.look false x)
-  | "-b" x -> has_kind 0x6000 (files.look true  x)
-  | "-c" x -> has_kind 0x2000 (files.look true  x)
-  | "-d" x -> has_kind 0x4000 (files.look true  x)
-  | "-f" x -> has_kind 0x8000 (files.look true  x)
-  | "-p" x -> has_kind 0x1000 (files.look true  x)
-  | "-S" x -> has_kind 0xc000 (files.look true  x)
-  | "-g" x -> has_bit  0x400  (files.look true  x)
-  | "-u" x -> has_bit  0x800  (files.look true  x)
-  | "-e" x -> has_bit  0xf000 (files.look true  x)
-  | "-s" x -> match files.look true x with
+  | "-r" x -> some (may 4 x)
+  | "-w" x -> some (may 2 x)
+  | "-x" x -> some (may 1 x)
+  | "-h" x -> has_kind 0xa000 (look false x)
+  | "-L" x -> has_kind 0xa000 (look false x)
+  | "-b" x -> has_kind 0x6000 (look true  x)
+  | "-c" x -> has_kind 0x2000 (look true  x)
+  | "-d" x -> has_kind 0x4000 (look true  x)
+  | "-f" x -> has_kind 0x8000 (look true  x)
+  | "-p" x -> has_kind 0x1000 (look true  x)
+  | "-S" x -> has_kind 0xc000 (look true  x)
+  | "-g" x -> has_bit  0x400  (look true  x)
+  | "-u" x -> has_bit  0x800  (look true  x)
+  | "-e" x -> has_bit  0xf000 (look true  x)
+  | "-s" x -> match look true x with
     | some f -> some (0 < f.size)
     | none   -> some false
   | _ _    -> none
 
-let has_kind : u32 -> option files.file -> option bool :=
+let has_kind : u32 -> option file -> option bool :=
   | kind (some f) -> some (decide_bool (f.mode & 0xf000 = kind))
   | _ none        -> some false
 
-let has_bit : u32 -> option files.file -> option bool :=
+let has_bit : u32 -> option file -> option bool :=
   | bit (some f) -> some (decide_bool (¬(f.mode & bit = 0)))
   | _ none       -> some false
 
@@ -141,7 +142,7 @@ let binary : str -> str -> str -> option bool / act :=
   | x "-o"  y -> some (0 < str.len x ∨ 0 < str.len y)
   | x "-nt" y -> newer x y
   | x "-ot" y -> newer y x
-  | x "-ef" y -> match (files.look true x, files.look true y) with
+  | x "-ef" y -> match (look true x, look true y) with
     | (some f, some g) -> some (decide_bool (f.device = g.device ∧ f.number = g.number))
     | _                -> some false
   | x sign y  -> match (number x, number y) with
@@ -163,7 +164,7 @@ let number : str -> option i64 / work :=
 
 // A file that is there is newer than one that is not.
 let newer : str -> str -> option bool / act :=
-  | x y -> match (files.look true x, files.look true y) with
+  | x y -> match (look true x, look true y) with
     | (some f, some g) ->
       some (g.time < f.time ∨ (decide_bool (f.time = g.time) ∧ g.part < f.part))
     | (some _, none)   -> some true

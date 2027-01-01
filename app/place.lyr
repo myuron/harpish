@@ -1,6 +1,7 @@
 // cd, pwd and umask.
 let env.package.letters
 let env.package.(
+  sys.files.(is_directory, look),
   book.(nth),
   letters.(code_at, view),
   operands.(holds, options, say),
@@ -44,7 +45,7 @@ let {pub} logical : ref shell -> option string / act :=
     let whole := "${path}/"
     let fits  := begins "/" (view path)
       ∧ ¬(within "/./" (view whole) ∨ within "/../" (view whole))
-    match (files.look true (view path), files.look true ".") with
+    match (look true (view path), look true ".") with
       | (some f, some g) when fits = true ∧ f.device = g.device ∧ f.number = g.number ->
         some path
       | _ -> files.here ()
@@ -87,9 +88,9 @@ let search : str -> list string -> (string, bool) / act :=
       | p  -> match code_at p (str.len p - 1) with
         | 47 -> "${p}${path}"
         | _  -> "${p}/${path}"
-    match files.look true (view here) with
-      | some f when files.is_directory f = true -> (here, 0 < str.len (view place))
-      | _                                       -> search path rest
+    match look true (view here) with
+      | some f when is_directory f = true -> (here, 0 < str.len (view place))
+      | _                                 -> search path rest
 
 let enter : bool -> str -> bool -> mut shell -> () / run :=
   | real path shows s ->
@@ -139,11 +140,11 @@ let clean : list string -> list string -> option string / act :=
     | "."  -> clean done rest
     | ".." ->
       let before := joined_view done
-      match files.look true (view before) with
-        | some f when files.is_directory f = true -> match done with
+      match look true (view before) with
+        | some f when is_directory f = true -> match done with
           | (cons (_, less)) -> clean less rest
           | nil              -> clean nil  rest
-        | _                                       -> none
+        | _                                 -> none
     | _    -> clean (cons (part, done)) rest
 
 let joined_view : ref (list string) -> string / work :=

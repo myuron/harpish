@@ -3,18 +3,17 @@ let env.package.arithmetic
 let env.package.builder
 let env.package.(
   book.(nth),
-  builder.(builder),
+  builder.(add_char, builder),
   letters.(between, char_at, code_at, digit_value, view),
   operands.(say),
   rows.(
     bool, decide_bool, div, diverge, false, i64, mod, mut, none, ref, some, str, string,
     true, u32, u64, vec, work
   ),
-  shell.(run, shell),
+  shell.(fault, run, shell),
 )
 let env.package.letters
 let env.package.operands
-let env.package.shell
 let env.package.texts
 
 let {pub} echo : ref (vec string) -> mut shell -> () / run :=
@@ -42,7 +41,7 @@ let {pub} printf : ref (vec string) -> mut shell -> () / run :=
   | words s ->
     let at := operands.first_operand words
     match at < vec.len words with
-      | false -> shell.fault 2 "printf: no format" s
+      | false -> fault 2 "printf: no format" s
       | true  ->
         let p := mut (printing (out := builder.fresh (), next := at + 1, ends := false))
         rounds (nth at words) words p s
@@ -69,7 +68,7 @@ let format_from :
         let next := convert format (i + 1) words p s
         format_from format next words p s
       | _  ->
-        builder.add_char c p.out
+        add_char c p.out
         format_from format (i + size) words p s
   | _ _ _ _ _ -> ()
 
@@ -81,7 +80,7 @@ let escape : bool -> str -> u32 -> mut printing -> u32 / work :=
     let plain := letters.escaped c
     match c with
       | _ when 0 < plain ->
-        builder.add_char plain p.out
+        add_char plain p.out
         i + 1
       | 99 when in_operand = true ->
         p.ends := true
@@ -92,11 +91,11 @@ let escape : bool -> str -> u32 -> mut printing -> u32 / work :=
           | false -> i
         octal text from 3 0 p
       | 0 ->
-        builder.add_char 92 p.out
+        add_char 92 p.out
         i
       | c ->
-        builder.add_char 92 p.out
-        builder.add_char c  p.out
+        add_char 92 p.out
+        add_char c  p.out
         i + size
 
 let octal : str -> u32 -> u32 -> u32 -> mut printing -> u32 / work :=
@@ -109,7 +108,7 @@ let octal : str -> u32 -> u32 -> u32 -> mut printing -> u32 / work :=
         let c := match n < 128 with
           | true  -> n
           | false -> 0x10ff00 + (n & 255)
-        builder.add_char c p.out
+        add_char c p.out
         i
 
 // How a conversion fills its place.
@@ -161,7 +160,7 @@ let convert :
       | false -> u32 (most & 0xffffff)
     let (c, size) := char_at format i
     match c with
-      | 37  -> builder.add_char 37 p.out
+      | 37  -> add_char 37 p.out
       | 115 ->
         let text := operand words p
         put_text (view text) shape p
@@ -185,7 +184,7 @@ let convert :
         put_number c n shape p
       | _ ->
         p.ends := true
-        shell.fault 1 "printf: a bad conversion in ${format}" s
+        fault 1 "printf: a bad conversion in ${format}" s
     i + size
 
 let escapes : str -> u32 -> mut printing -> () / work :=
@@ -196,7 +195,7 @@ let escapes : str -> u32 -> mut printing -> () / work :=
         let next := escape true text (i + 1) p
         escapes text next p
       | _  ->
-        builder.add_char c p.out
+        add_char c p.out
         escapes text (i + size) p
   | _ _ _ -> ()
 
@@ -252,7 +251,7 @@ let number_of : ref (vec string) -> mut printing -> mut shell -> i64 / run :=
       | _ -> match arithmetic.signed (view text) with
         | some n -> n
         | none   ->
-          shell.fault 1 "printf: ${text}: no number" s
+          fault 1 "printf: ${text}: no number" s
           0
 
 let put_text : str -> ref shape -> mut printing -> () / work :=
@@ -287,7 +286,7 @@ let padded : str -> str -> bool -> ref shape -> mut printing -> () / work :=
 let add_many : u32 -> u32 -> mut builder -> () / work :=
   | _ 0 _    -> ()
   | c n into ->
-    builder.add_char c into
+    add_char c into
     add_many c (n - 1) into
 
 let put_number : u32 -> i64 -> ref shape -> mut printing -> () / work :=
