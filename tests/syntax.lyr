@@ -1,0 +1,213 @@
+// The parser: each form of the grammar, shown as a text that says what it became.
+let env.core.(
+  bool.(decide_bool, false, true),
+  effect.(attempt),
+  mem.(mut, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.deps.(
+  app.book,
+  app.rows.(act, work),
+  app.sys.os, app.sys.process, app.syntax.commands, app.syntax.source,
+  app.syntax.source.(syntax_error),
+  app.syntax.tree,
+  app.syntax.tree.(body, command, item, link, part, redirect, use),
+)
+let env.std.list.(cons, list, nil)
+
+let word : ref (list part) -> string / work :=
+  | nil              -> ""
+  | (cons (x, rest)) -> "${piece x}${word rest}"
+
+let piece : ref part -> string / work :=
+  | (tree.literal text)  -> "${string.view text}"
+  | (tree.quoted  text)  -> "'${string.view text}'"
+  | (tree.double  inner) -> "<${word inner}>"
+  | (tree.parameter (name := name, use := how, colon := colon, word := inner)) ->
+    let sign := match colon with
+      | true  -> ":"
+      | false -> ""
+    "$(${string.view name}${sign}${used how}${word inner})"
+  | (tree.arithmetic   inner) -> "#(${word inner})"
+  | (tree.substitution inner) -> "`${string.view inner}`"
+
+let used : ref use -> str :=
+  | tree.plain             -> ""
+  | tree.length            -> " length"
+  | tree.or_default        -> " or "
+  | tree.or_assign         -> " set "
+  | tree.or_error          -> " error "
+  | tree.or_other          -> " other "
+  | (tree.cut_start true)  -> " longest start "
+  | (tree.cut_start false) -> " start "
+  | (tree.cut_end   true)  -> " longest end "
+  | (tree.cut_end   false) -> " end "
+
+let words : ref (list (list part)) -> string / work :=
+  | nil              -> ""
+  | (cons (x, rest)) -> " ${word x}${words rest}"
+
+let items : ref (list item) -> string / work :=
+  | nil -> ""
+  | (cons (tree.item_of (links := links, behind := behind, text := _), rest)) ->
+    let sign := match behind with
+      | true  -> "&"
+      | false -> ";"
+    "${chain links}${sign}${items rest}"
+
+let chain : ref (list link) -> string / work :=
+  | nil -> ""
+  | (cons (tree.link_of (runs := runs, negated := negated, commands := commands), rest)) ->
+    let sign := match runs with
+      | tree.always   -> ""
+      | tree.if_true  -> " && "
+      | tree.if_false -> " || "
+    let no := match negated with
+      | true  -> "! "
+      | false -> ""
+    "${sign}${no}${pipeline commands}${chain rest}"
+
+let pipeline : ref (list command) -> string / work :=
+  | nil              -> ""
+  | (cons (x, nil))  -> one x
+  | (cons (x, rest)) -> "${one x} | ${pipeline rest}"
+
+let one : ref command -> string / work :=
+  | (tree.simple (assigned := assigned, words := given, redirects := to, line := _)) ->
+    "[${assignments assigned}${words given}${redirects to} ]"
+  | (tree.compound (body := inside, redirects := to, line := _)) ->
+    "${shape inside}${redirects to}"
+  | (tree.definition (name, number)) -> "${string.view name}() ${number}"
+
+let assignments : ref (list tree.assignment) -> string / work :=
+  | nil -> ""
+  | (cons (tree.assign (name := name, value := value), rest)) ->
+    " ${string.view name}:=${word value}${assignments rest}"
+
+let redirects : ref (list redirect) -> string / work :=
+  | nil -> ""
+  | (cons (tree.redirect_of (fd := fd, kind := kind, target := target), rest)) ->
+    let sign := match kind with
+      | tree.read_from         -> "<"
+      | tree.write_to          -> ">"
+      | tree.write_over        -> ">|"
+      | tree.append_to         -> ">>"
+      | tree.read_write        -> "<>"
+      | tree.copy_input        -> "<&"
+      | tree.copy_output       -> ">&"
+      | (tree.document number) -> "<<"
+    " ${fd}${sign}${word target}${redirects rest}"
+
+let shape : ref body -> string / work :=
+  | (tree.group    list) -> "{${items list}}"
+  | (tree.subshell list) -> "(${items list})"
+  | (tree.for_each (name := name, words := given, body := inside)) ->
+    let given := match given with
+      | none       -> ""
+      | some given -> " in${words given}"
+    "for ${string.view name}${given} {${items inside}}"
+  | (tree.case_of (word := given, arms := arms)) ->
+    "case ${word given} {${shown_arms arms} }"
+  | (tree.if_then (test := test, body := inside, otherwise := otherwise)) ->
+    "if {${items test}} {${items inside}} {${items otherwise}}"
+  | (tree.repeat (until := until, test := test, body := inside)) ->
+    let name := match until with
+      | true  -> "until"
+      | false -> "while"
+    "${name} {${items test}} {${items inside}}"
+
+let shown_arms : ref (list tree.arm) -> string / work :=
+  | nil -> ""
+  | (cons (tree.arm_of (patterns := patterns, body := inside, falls := falls), rest)) ->
+    let sign := match falls with
+      | true  -> "&"
+      | false -> ""
+    "${words patterns} -> {${items inside}}${sign}${shown_arms rest}"
+
+// What a script becomes, or where and why it does not parse.
+let parsed : str -> string / act :=
+  | text -> parsed_with "" "" text
+
+// The same with an alias.
+let parsed_with : str -> str -> str -> string / act :=
+  | name value text ->
+    let from := mut (source.of_text text 1)
+    match str.len name with
+      | 0 -> ()
+      | _ -> book.put name "${value}" from.aliases
+    let found := with attempt syntax_error
+      commands.script_of from
+    match found with
+      | ok list -> items list
+      | err why -> "${why.line}: ${why.reason}"
+
+// The library's suite cannot stand beside functions of C, and the parser reads its lines
+// with them.
+let expect : string -> string -> mut u32 -> () / act :=
+  | given wanted wrong ->
+    match decide_bool (string.view given = string.view wanted) with
+      | true  -> ()
+      | false ->
+        wrong := wrong + 1
+        let text := "expected ${wanted}\n   found ${given}\n"
+        let _    := os.write_text 2 (string.view text)
+        ()
+
+let main : () -> () / act :=
+  | () ->
+    let wrong := mut (u32 0)
+    // reads words
+    expect (parsed "a 'b c' \"d$e\" \\f") "[ a 'b c' <d$(e)> 'f' ];"   wrong
+    expect (parsed "$1x \${10} $# $$")    "[ $(1)x $(10) $(#) $($) ];" wrong
+    expect (
+      parsed "\${#a} \${a-b} \${a:=b} \${a:?b} \${a+b}"
+    ) "[ $(a length) $(a or b) $(a: set b) $(a: error b) $(a other b) ];" wrong
+    expect (
+      parsed "\${a#b} \${a##b} \${a%b} \${a%%b}"
+    ) "[ $(a start b) $(a longest start b) $(a end b) $(a longest end b) ];" wrong
+    expect (
+      parsed "$((1 + $x)) $(echo \")\") `echo \\`a\\``"
+    ) "[ #(1 + $(x)) `echo \")\"` `echo `a`` ];" wrong
+    expect (parsed "a\\\nb") "[ ab ];" wrong
+    expect (parsed "a # b\nc#d") "[ a ];[ c#d ];" wrong
+    // reads simple commands
+    expect (parsed "a=1 b= c d=2") "[ a:=1 b:= c d=2 ];" wrong
+    expect (
+      parsed "a <b 2>>c >|d 3<>e 4<&0 >&-"
+    ) "[ a 0<b 2>>c 1>|d 3<>e 4<&0 1>&- ];" wrong
+    expect (
+      parsed "a && b || ! c | d & e"
+    ) "[ a ] && [ b ] || ! [ c ] | [ d ]&[ e ];" wrong
+    // reads compound commands
+    expect (parsed "{ a; b; } >c") "{[ a ];[ b ];} 1>c;" wrong
+    expect (parsed "(a\nb)") "([ a ];[ b ];);" wrong
+    expect (parsed "for x in 1 2; do a; done") "for x in 1 2 {[ a ];};" wrong
+    expect (parsed "for x do a; done") "for x {[ a ];};" wrong
+    expect (
+      parsed "if a; then b; elif c; then d; else e; fi"
+    ) "if {[ a ];} {[ b ];} {if {[ c ];} {[ d ];} {[ e ];};};" wrong
+    expect (parsed "while a; do b; done") "while {[ a ];} {[ b ];};" wrong
+    expect (parsed "until a; do b; done") "until {[ a ];} {[ b ];};" wrong
+    expect (
+      parsed "case $x in a|b) c;; (d) ;& *) e; esac"
+    ) "case $(x) { a b -> {[ c ];} d -> {}& * -> {[ e ];} };" wrong
+    expect (parsed "f() { a; }; f") "f() 0;[ f ];" wrong
+    // reads here-documents
+    expect (parsed "cat <<E; b\nx $y\nE\nc") "[ cat 0<< ];[ b ];[ c ];" wrong
+    // takes the place of aliases
+    expect (parsed_with "a" "b c" "a d; d a") "[ b c d ];[ d a ];" wrong
+    // A blank at the end lets the next word be an alias, too.
+    expect (parsed_with "a" "b "  "a a c") "[ b b c ];" wrong
+    expect (parsed_with "a" "a b" "a")     "[ a b ];"   wrong
+    expect (parsed_with "if" "b" "if c; then d; fi") "if {[ c ];} {[ d ];} {};" wrong
+    // says where a script is wrong
+    expect (parsed "a\n)") "2: unexpected \")\"" wrong
+    expect (parsed "if a; then fi") "1: unexpected \"fi\"" wrong
+    expect (parsed "a 'b") "1: a quote or an expansion has no end" wrong
+    expect (parsed "{ a") "1: the input ends too early" wrong
+    match u32 wrong with
+      | 0 -> ()
+      | _ -> process.leave 1
