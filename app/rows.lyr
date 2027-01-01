@@ -1,0 +1,21 @@
+// The effects that most functions of the shell have.
+let {pub} env.core.(
+  arith.(div, mod, quot, rem),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, diverge, effect, fail, state),
+  failure.(bounds, oom, out_of_range),
+  mem.(alloc, arena, mem, mut, ref),
+  num.(i32, i64, u32, u64, u8),
+  option.(none, option, some),
+  ptr.(unsafe),
+  result.(err, inl, inr, ok, result),
+  text.(bytes, str, string),
+)
+let {pub} env.std.list.(cons, list, nil)
+
+// Work in memory alone.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
+
+// The same, and calls of the system.
+let {pub} act : effect := (work, io)
