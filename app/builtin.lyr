@@ -11,7 +11,6 @@ let env.package.(
   texts.(pieces),
 )
 let env.package.commands
-let env.package.getopts
 let env.package.jobs
 let env.package.operands
 let env.package.place
@@ -59,7 +58,7 @@ let {pub} call : str -> ref (vec string) -> mut shell -> () / run :=
       // read
       | 25 -> reads.read words s
       // getopts
-      | 21 -> getopts.getopts words s
+      | 21 -> reads.getopts words s
       // command
       | 19 -> commands.command words s
       // type
