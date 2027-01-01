@@ -9,7 +9,7 @@ let env.package.(
     ok, oom, option, ref, some, state, str, string, true, u32, u8, vec, work
   ),
   syntax.commands, syntax.source,
-  syntax.source.(broken, glance, next, next_raw, reading, source, step, syntax_error),
+  syntax.source.(broken, glance, next_raw, peek, reading, source, step, syntax_error),
   syntax.tree,
   syntax.tree.(literal, parameter, part, quoted, substitution, use),
 )
@@ -80,7 +80,7 @@ let take : u32 -> mut source -> mut heap_of -> () / reading :=
 
 let scan : place -> mut source -> mut heap_of -> () / reading :=
   | at s w ->
-    let c := next s
+    let c := peek s
     match ends at c w.open with
       | true  -> ()
       | false ->
@@ -195,7 +195,7 @@ let rest_of_character : mut source -> mut builder -> () / reading :=
 let dollar : place -> mut source -> mut heap_of -> () / reading :=
   | at s w ->
     step s
-    let c := next s
+    let c := peek s
     match c with
       | 123 ->
         step s
@@ -238,7 +238,7 @@ let is_special : u32 -> bool :=
 
 let name_into : bool -> mut source -> mut builder -> () / reading :=
   | digits s into ->
-    let c := next s
+    let c := peek s
     match in_name c ∧ (¬digits ∨ is_digit c) with
       | true  ->
         take_byte c s into
@@ -247,7 +247,7 @@ let name_into : bool -> mut source -> mut builder -> () / reading :=
 
 // ${ is behind us.
 let in_braces : bool -> mut source -> part / reading :=
-  | double s -> match next s with
+  | double s -> match peek s with
     | 35 -> match counts s with
       | true  ->
         step s
@@ -269,7 +269,7 @@ let counts : mut source -> bool / reading :=
 
 let parameter_name : mut source -> string / reading :=
   | s ->
-    let c    := next s
+    let c    := peek s
     let name := mut (builder.fresh ())
     match c with
       | _ when starts_name c = true -> name_into false s name
@@ -279,14 +279,14 @@ let parameter_name : mut source -> string / reading :=
     builder.text name
 
 let closed : mut source -> () / reading :=
-  | s -> match next s with
+  | s -> match peek s with
     | 125 -> step s
     | _   -> broken "a bad expansion in \${…}" s
 
 // What stands behind the name: nothing, a sign with a word, or a pattern.
 let used : bool -> string -> mut source -> part / reading :=
   | double name s ->
-    let first := next s
+    let first := peek s
     step s
     match first with
       | 125 -> plain_use name
@@ -313,13 +313,13 @@ let used : bool -> string -> mut source -> part / reading :=
 
 let take_next : mut source -> u32 / act :=
   | s ->
-    let c := next s
+    let c := peek s
     step s
     c
 
 let doubled : u32 -> mut source -> bool / reading :=
   | c s ->
-    let d := next s
+    let d := peek s
     match decide_bool (d = c) with
       | true  ->
         step s
@@ -328,14 +328,14 @@ let doubled : u32 -> mut source -> bool / reading :=
 
 // $( is behind us.
 let in_parentheses : mut source -> part / reading :=
-  | s -> match next s with
+  | s -> match peek s with
     | 40 ->
       let from := s.at
       let line := s.line
       step s
       let sum := word in_arithmetic s
       step s
-      match next s with
+      match peek s with
         | 41  ->
           step s
           tree.arithmetic sum
@@ -362,7 +362,7 @@ let substituted : mut source -> part / reading :=
     mem.swap outer   s.waiting
     match found with
       | err why -> fail why
-      | ok _    -> match next s with
+      | ok _    -> match peek s with
         | 41 ->
           let text := source.piece from s.at s
           step s

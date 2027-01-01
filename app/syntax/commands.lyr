@@ -9,7 +9,7 @@ let env.package.(
   ),
   syntax.source,
   syntax.source.(
-    advance, ahead, broken, glance, next, next_raw, piece, reading, source, step
+    advance, ahead, broken, glance, next_raw, peek, piece, reading, source, step
   ),
   syntax.tree,
   syntax.tree.(
@@ -42,41 +42,38 @@ let {pub} next_command : mut source -> option (list item) / reading :=
   | s ->
     source.forget s
     settle first s
-    match next s with
+    match peek s with
       | 256 -> none
       | 10  ->
         line_feed s
         some nil
       | _   ->
-        let items := until_line_end s nil
-        some items
-
-let until_line_end : mut source -> list item -> list item / reading :=
-  | s done ->
-    let (item, ended) := next_item s
-    settle first s
-    let c     := next s
-    let items := cons (item, done)
-    match c with
-      | 256 ->
-        read_documents s
-        list.reverse items
-      | 10  ->
-        line_feed s
-        list.reverse items
-      | _ when ended = true -> until_line_end s items
-      | _                   -> unexpected s
+        let none_yet : list item := nil
+        loop none_yet with
+          | done ->
+            let (item, ended) := next_item s
+            settle first s
+            let items := cons (item, done)
+            match peek s with
+              | 256 ->
+                read_documents s
+                some (list.reverse items)
+              | 10  ->
+                line_feed s
+                some (list.reverse items)
+              | _ when ended = true -> next items
+              | _                   -> unexpected s
 
 // All commands up to the end of a text.
 let {pub} script_of : mut source -> list item / reading :=
   | s ->
     let items := list_of s
-    match next s with
+    match peek s with
       | 256 -> items
       | _   -> unexpected s
 
 let unexpected : mut source -> a / reading :=
-  | s -> match next s with
+  | s -> match peek s with
     | 256 -> broken "the input ends too early" s
     | 10  -> broken "a line ends too early"    s
     | _   -> match bare_word s with
@@ -87,21 +84,21 @@ let unexpected : mut source -> a / reading :=
 
 // Commands up to a word or a sign that ends the list, which stays.
 let {pub} list_of : mut source -> list item / reading :=
-  | s -> items_from s nil
-
-let items_from : mut source -> list item -> list item / reading :=
-  | s done ->
-    line_feeds first s
-    match at_end s with
-      | true  -> list.reverse done
-      | false ->
-        let (item, ended) := next_item s
-        settle first s
-        let c     := next s
-        let items := cons (item, done)
-        match ended ∨ decide_bool (c = 10) with
-          | true  -> items_from s items
-          | false -> list.reverse items
+  | s ->
+    let none_yet : list item := nil
+    loop none_yet with
+      | done ->
+        line_feeds first s
+        match at_end s with
+          | true  -> list.reverse done
+          | false ->
+            let (item, ended) := next_item s
+            settle first s
+            let c     := peek s
+            let items := cons (item, done)
+            match ended ∨ decide_bool (c = 10) with
+              | true  -> next items
+              | false -> list.reverse items
 
 let some_list : mut source -> list item / reading :=
   | s -> match list_of s with
@@ -110,7 +107,7 @@ let some_list : mut source -> list item / reading :=
 
 // The end of the input, ")" and ";;", or a reserved word that cannot begin a command.
 let at_end : mut source -> bool / reading :=
-  | s -> match next s with
+  | s -> match peek s with
     | 256 -> true
     | 41  -> true
     | 59  -> true
@@ -151,23 +148,18 @@ let names_descriptor : mut source -> bool / act :=
     | none           -> false
 
 let skip_blanks : mut source -> () / act :=
-  | s -> match next s with
-    | 32 ->
-      step s
-      skip_blanks s
-    | 9  ->
-      step s
-      skip_blanks s
-    | 35 -> skip_comment s
-    | _  -> ()
-
-let skip_comment : mut source -> () / act :=
-  | s -> match ahead 0 s with
-    | 256 -> ()
-    | 10  -> ()
-    | _   ->
-      step s
-      skip_comment s
+  | s -> loop () with
+    | () -> match peek s with
+      | c when c = 32 ∨ c = 9 ->
+        step s
+        next ()
+      // A comment.
+      | 35 -> loop ahead 0 s with
+        | c when c = 10 ∨ c = 256 -> ()
+        | _ ->
+          step s
+          next (ahead 0 s)
+      | _  -> ()
 
 // The letters of the next word and where it ends, or none if it has a quote or an expansion.
 let bare_word : mut source -> option (string, u32) / act :=
@@ -211,7 +203,7 @@ let expect : str -> mut source -> () / reading :=
 let expect_sign : u32 -> mut source -> () / reading :=
   | wanted s ->
     settle "" s
-    let c := next s
+    let c := peek s
     match decide_bool (c = wanted) with
       | true  -> step s
       | false -> unexpected s
@@ -219,7 +211,7 @@ let expect_sign : u32 -> mut source -> () / reading :=
 let line_feeds : str -> mut source -> () / reading :=
   | at s ->
     settle at s
-    match next s with
+    match peek s with
       | 10 ->
         line_feed s
         line_feeds at s
@@ -238,7 +230,20 @@ let read_documents : mut source -> () / reading :=
       | none   -> broken "no here-document" s
     let line := s.line
     let text := mut (builder.fresh ())
-    document_lines (view first.delimiter) first.quoted first.tabs text s
+    loop next_raw s with
+      | 256 -> ()
+      | c   -> match first.tabs ∧ decide_bool (c = 9) with
+        | true  ->
+          step s
+          next (next_raw s)
+        | false ->
+          let line := line_of first.quoted s
+          match decide_bool (view line = view first.delimiter) with
+            | true  -> ()
+            | false ->
+              builder.add (view line) text
+              put 10 text
+              next (next_raw s)
     let content := builder.text text
     let parts   := match first.quoted with
       | true  -> cons (tree.quoted content, nil)
@@ -251,53 +256,33 @@ let read_documents : mut source -> () / reading :=
     read_documents s
   | _                            -> ()
 
-let document_lines : str -> bool -> bool -> mut builder -> mut source -> () / reading :=
-  | delimiter quoted tabs text s ->
-    match tabs with
-      | true  -> skip_tabs s
-      | false -> ()
-    let c    := next_raw s
-    let line := mut (builder.fresh ())
-    match c with
-      | 256 -> ()
-      | _   ->
-        line_into quoted line s
-        match decide_bool (builder.view line = delimiter) with
-          | true  -> ()
-          | false ->
-            builder.add (builder.view line) text
-            put 10 text
-            document_lines delimiter quoted tabs text s
-
-let skip_tabs : mut source -> () / act :=
-  | s -> match next_raw s with
-    | 9 ->
-      step s
-      skip_tabs s
-    | _ -> ()
-
-// The line without its line feed. A backslash continues it if expansions count.
-let line_into : bool -> mut builder -> mut source -> () / act :=
-  | quoted text s ->
-    let c := next_raw s
-    match c with
-      | 256 -> ()
-      | 10  -> step s
-      | 92 when quoted = false ->
-        step s
-        let d := next_raw s
-        match d with
-          | 10  -> step s
-          | 256 -> put 92 text
+// The next line without its line feed. A backslash continues it if expansions count.
+let line_of : bool -> mut source -> string / act :=
+  | quoted s ->
+    let text := mut (builder.fresh ())
+    loop () with
+      | () ->
+        let c := next_raw s
+        match c with
+          | 256 -> ()
           | _   ->
-            put 92 text
-            put d  text
             step s
-        line_into quoted text s
-      | _ ->
-        put c text
-        step s
-        line_into quoted text s
+            match c with
+              | 10 -> ()
+              | 92 when quoted = false ->
+                let d := next_raw s
+                match d with
+                  | 10  -> step s
+                  | 256 -> put 92 text
+                  | _   ->
+                    put 92 text
+                    put d  text
+                    step s
+                next ()
+              | _ ->
+                put c text
+                next ()
+    builder.text text
 
 // Lists and pipelines
 
@@ -309,7 +294,7 @@ let next_item : mut source -> (item, bool) / reading :=
     let all   := piece from s.at s
     let text  := texts.trimmed (view all)
     settle "" s
-    match next s with
+    match peek s with
       | 38 ->
         step s
         (item_of (links := links, behind := true, text := text), true)
@@ -341,7 +326,7 @@ let links_from : condition -> mut source -> list link -> list link / reading :=
 // Whether the sign stands here two times.
 let twice : u32 -> mut source -> bool / act :=
   | sign s ->
-    let c := next s
+    let c := peek s
     match decide_bool (c = sign) with
       | true  ->
         let d := glance 1 s
@@ -350,9 +335,9 @@ let twice : u32 -> mut source -> bool / act :=
 
 let further : condition -> mut source -> list link -> list link / reading :=
   | runs s done ->
-    let _ := next s
+    let _ := peek s
     step s
-    let _ := next s
+    let _ := peek s
     step s
     line_feeds first s
     links_from runs s done
@@ -362,7 +347,7 @@ let pipeline : mut source -> list command -> list command / reading :=
     let one      := one_command s
     let commands := cons (one, done)
     settle "" s
-    let c      := next s
+    let c      := peek s
     let either := twice 124 s
     match c with
       | 124 when either = false ->
@@ -376,7 +361,7 @@ let pipeline : mut source -> list command -> list command / reading :=
 let one_command : mut source -> command / reading :=
   | s ->
     settle first s
-    let c    := next s
+    let c    := peek s
     let line := s.line
     match c with
       | 40 ->
@@ -395,15 +380,14 @@ let one_command : mut source -> command / reading :=
 
 let finished : tree.body -> u32 -> mut source -> command / reading :=
   | body line s ->
-    let redirects := redirects_from s nil
+    let none_yet : list redirect := nil
+    let redirects := loop none_yet with
+      | done ->
+        settle "" s
+        match redirection s with
+          | some one -> next (cons (one, done))
+          | none     -> list.reverse done
     compound (body := body, redirects := redirects, line := line)
-
-let redirects_from : mut source -> list redirect -> list redirect / reading :=
-  | s done ->
-    settle "" s
-    match redirection s with
-      | some one -> redirects_from s (cons (one, done))
-      | none     -> list.reverse done
 
 let compound_body : str -> mut source -> tree.body / reading :=
   | "{" s     ->
@@ -467,7 +451,7 @@ let for_loop : mut source -> tree.body / reading :=
       | true  -> ()
       | false -> broken "for needs the name of a variable" s
     settle in_or_do s
-    match next s with
+    match peek s with
       // for name; do
       | 59 ->
         step s
@@ -481,28 +465,27 @@ let for_loop : mut source -> tree.body / reading :=
             let body := do_group s
             for_each (name := name, words := none, body := body)
           | true  ->
-            let words := words_from s nil
+            let none_yet : list (list part) := nil
+            let words := loop none_yet with
+              | done ->
+                settle "" s
+                let c := peek s
+                match word.ends_word c with
+                  | true  -> list.reverse done
+                  | false ->
+                    let one := word.word word.bare s
+                    next (cons (one, done))
             separator s
             let body := do_group s
             for_each (name := name, words := some words, body := body)
 
 let separator : mut source -> () / reading :=
-  | s -> match next s with
+  | s -> match peek s with
     | 59 ->
       step s
       line_feeds "+ do " s
     | 10 -> line_feeds "+ do " s
     | _  -> unexpected s
-
-let words_from : mut source -> list (list part) -> list (list part) / reading :=
-  | s done ->
-    settle "" s
-    let c := next s
-    match word.ends_word c with
-      | true  -> list.reverse done
-      | false ->
-        let one := word.word word.bare s
-        words_from s (cons (one, done))
 
 let case_command : mut source -> tree.body / reading :=
   | s ->
@@ -520,17 +503,17 @@ let arms_from : mut source -> list arm -> list arm / reading :=
     match accept "esac" s with
       | true  -> list.reverse done
       | false ->
-        match next s with
+        match peek s with
           | 40 -> step s
           | _  -> ()
         let patterns := patterns_from s nil
         let body     := list_of s
         settle first s
-        match next s with
+        match peek s with
           | 59 ->
-            let _ := next s
+            let _ := peek s
             step s
-            let e := next s
+            let e := peek s
             step s
             match decide_bool (e = 59 ∨ e = 38) with
               | true  -> ()
@@ -550,7 +533,7 @@ let patterns_from : mut source -> list (list part) -> list (list part) / reading
     let one      := operand s
     let patterns := cons (one, done)
     settle "" s
-    match next s with
+    match peek s with
       | 124 ->
         step s
         patterns_from s patterns
@@ -602,7 +585,7 @@ let simple_from :
         push one redirects
         simple_from assigned words redirects s
       | none     ->
-        let c := next s
+        let c := peek s
         match c with
           | 40 when vec.len words = 1 ∧ vec.len assigned = 0 ∧ vec.len redirects = 0 ->
             some (function_from words s)
@@ -645,7 +628,7 @@ let function_from : mut (vec (list part)) -> mut source -> command / reading :=
     step s
     expect_sign 41 s
     line_feeds first s
-    let c           := next s
+    let c           := peek s
     let may_be_body := match bare_word s with
       | some (word, _) -> is_reserved (view word)
       | none           -> false
@@ -661,13 +644,13 @@ let function_from : mut (vec (list part)) -> mut source -> command / reading :=
 // The redirection that stands here, if one does.
 let redirection : mut source -> option redirect / reading :=
   | s ->
-    let c := next s
+    let c := peek s
     match c with
       | 60 -> some (redirect_to (-1) s)
       | 62 -> some (redirect_to (-1) s)
       | _ when letters.is_digit c = true -> match number_before 0 0 s with
         | some (fd, size) ->
-          skip_letters size s
+          advance size s
           some (redirect_to fd s)
         | none -> none
       | _                                -> none
@@ -683,18 +666,11 @@ let number_before : u32 -> i32 -> mut source -> option (i32, u32) / act :=
         number_before (k + 1) (n * 10 + i32 (c - 48 & 15)) s
       | _                                             -> none
 
-let skip_letters : u32 -> mut source -> () / act :=
-  | 0 _ -> ()
-  | n s ->
-    let _ := next s
-    step s
-    skip_letters (n - 1) s
-
 let redirect_to : i32 -> mut source -> redirect / reading :=
   | fd s ->
-    let c := next s
+    let c := peek s
     step s
-    let d := next s
+    let d := peek s
     match (c, d) with
       | (60, 60) ->
         step s
@@ -720,7 +696,7 @@ let chosen : i32 -> i32 -> i32 :=
 let operand : mut source -> list part / reading :=
   | s ->
     settle "" s
-    let c := next s
+    let c := peek s
     match word.ends_word c with
       | true  -> unexpected s
       | false -> word.word word.bare s
@@ -728,15 +704,17 @@ let operand : mut source -> list part / reading :=
 // The text comes behind the end of the line, so the store keeps a place for it.
 let here_document : i32 -> mut source -> redirect / reading :=
   | fd s ->
-    let c    := next s
+    let c    := peek s
     let tabs := decide_bool (c = 45)
     match tabs with
       | true  -> step s
       | false -> ()
-    let delimiter := operand s
-    let quoted    := has_quotes delimiter
-    let text      := plain_text delimiter ""
-    let number    := vec.len s.store.documents
+    settle "" s
+    let from    := s.at
+    let _       := operand s
+    let written := piece from s.at s
+    let (text, quoted) := without_quotes (view written)
+    let number := vec.len s.store.documents
     push (rc.new nil) s.store.documents
     push (
       source.waiting (
@@ -748,16 +726,24 @@ let here_document : i32 -> mut source -> redirect / reading :=
     ) s.waiting
     redirect_of (fd := chosen fd 0, kind := tree.document number, target := nil)
 
-let has_quotes : ref (list part) -> bool :=
-  | nil -> false
-  | (cons (tree.quoted _, _)) -> true
-  | (cons (double _, _))      -> true
-  | (cons (_, rest))          -> has_quotes rest
-
-// The word without its quotes, as it ends a here-document.
-let plain_text : ref (list part) -> string -> string / work :=
-  | nil done -> done
-  | (cons (literal text, rest)) done     -> plain_text rest "${done}${text}"
-  | (cons (tree.quoted text, rest)) done -> plain_text rest "${done}${text}"
-  | (cons (double parts, rest)) done     -> plain_text rest (plain_text parts done)
-  | (cons (_, rest)) done                -> plain_text rest done
+// The text as it stands but for its quotes, as it ends a here-document, and whether it has
+// some.
+let without_quotes : str -> (string, bool) / work :=
+  | text ->
+    let into   := mut (builder.fresh ())
+    let quoted := loop (0, u32 0, false) with
+      | (i, quote, quoted) when i < str.len text ->
+        let (c, size) := letters.char_at text i
+        let (d, more) := letters.char_at text (i + size)
+        match c with
+          | _ when c = quote -> next (i + 1, 0,     true)
+          | c when quote = 0 ∧ (c = 39 ∨ c = 34) -> next (i + 1, c,     true)
+          | 92 when ¬(quote = 39) ∧ d = 10       -> next (i + 2, quote, quoted)
+          | 92 when quote = 0 ∨ (quote = 34 ∧ (d = 36 ∨ d = 96 ∨ d = 34 ∨ d = 92)) ->
+            builder.add_char d into
+            next (i + size + more, quote, true)
+          | _ ->
+            builder.add_char c into
+            next (i + size, quote, quoted)
+      | (_, _, quoted) -> quoted
+    (builder.text into, quoted)

@@ -112,18 +112,18 @@ let {pub} next_raw : mut source -> u32 / act :=
       | false -> end
 
 // The next byte behind any line that a backslash continues.
-let {pub} next : mut source -> u32 / act :=
+let {pub} peek : mut source -> u32 / act :=
   | s -> match next_raw s with
     | 92   ->
       reach 2 s
       match ahead 1 s with
         | 10 ->
           advance 2 s
-          next s
+          peek s
         | _  -> 92
     | byte -> byte
 
-// The byte that next would give after k others, without going on.
+// The byte that peek would give after k others, without going on.
 let {pub} glance : u32 -> mut source -> u32 / act :=
   | k s -> glance_from k 0 s
 
