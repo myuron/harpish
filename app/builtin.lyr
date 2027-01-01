@@ -1,6 +1,7 @@
 // The commands that the shell runs by itself, and the special ones among them.
 let env.package.(
   expand.(digits),
+  history.(fc),
   job.(bg, control, fg, jobs, kill, times, trap_words, wait),
   rows.(
     act, attempt, bool, bytes, cons, decide_bool, div, diverge, drop_name, err, fail,
@@ -86,6 +87,8 @@ let {pub} call : u32 -> ref (vec string) -> mut shell -> () / run :=
       | 37 -> ulimit words s
       // trap
       | 14 -> trap_words words s
+      // fc
+      | 38 -> fc before words s
       | _  -> special_one number before words s
 
 let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
@@ -781,7 +784,7 @@ let {pub} kind_at : u32 -> kind :=
   | n -> match n with
     | 0             -> unknown
     | n when n < 16 -> special
-    | n when n < 30 ∨ n = 37 -> regular
+    | n when n < 30 ∨ 36 < n -> regular
     | _                      -> replacing
 
 // A number for each name, from 1 on, or 0 for a name that the shell does not run by itself.
@@ -799,10 +802,10 @@ let {pub} number_of : str -> u32 :=
 // A row of 10 letters for each sum: the name, blanks, and its number behind the letter 0.
 // The numbers go in the order : . break continue eval exec exit export readonly return set
 // shift times trap unset alias bg cd command fg getopts hash jobs kill read type umask
-// unalias wait [ echo false printf pwd test true ulimit.
+// unalias wait [ echo false printf pwd test true ulimit fc.
 let names :
   str :=
-  "         0         0read     Ibg       A         0eval     5         0fg       D         0getopts  E         0         0exec     6         0return   :pwd      R         0         0set      ;         0test     S         0         0         0         0         0         0readonly 9         0exit     7         0export   8         0         0         0kill     H         0type     J         0         0         0         0         0         0shift    <         0         0         0         0         0         0         0times    =         0         0[        N         0alias    @         0         0         0         0         0         0         0         0         0         0         0         0command  C         0continue 4         0         0         0         0umask    K         0ulimit   U         0         0         0         0         0         0         0         0false    Pjobs     G         0         0hash     F.        2unset    ?unalias  L         0         0break    3         0         0         0         0         0         0cd       B         0         0printf   Qtrue     T         0         0echo     O         0         0         0         0:        1         0wait     Mtrap     >         0         0         0         0         0         0         0"
+  "         0         0read     Ibg       A         0eval     5         0fg       D         0getopts  E         0         0exec     6         0return   :pwd      R         0         0set      ;         0test     S         0         0         0         0         0         0readonly 9         0exit     7         0export   8         0         0         0kill     H         0type     J         0         0         0         0         0         0shift    <         0         0         0         0         0         0         0times    =         0         0[        N         0alias    @         0         0         0         0         0         0         0         0         0         0         0         0command  C         0continue 4         0         0         0         0umask    K         0ulimit   U         0         0         0         0         0         0         0         0false    Pjobs     G         0         0hash     F.        2unset    ?unalias  L         0         0break    3fc       V         0         0         0         0         0cd       B         0         0printf   Qtrue     T         0         0echo     O         0         0         0         0:        1         0wait     Mtrap     >         0         0         0         0         0         0         0"
 
 // Writes to the output. An error there is one of the command.
 let {pub} say : string -> mut shell -> () / act :=
@@ -840,7 +843,7 @@ let {pub} options :
         let size := str.len word
         match word with
           | "--" -> some (found, given, i + 1)
-          // A number is an operand.
+          // A number is an operand, which fc counts from the end.
           | _ when ¬(begins "-" word) ∨ size < 2 ∨ is_digit (octet word 1) ->
             some (found, given, i)
           | _ ->

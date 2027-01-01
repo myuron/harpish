@@ -34,6 +34,7 @@ let {pub} shell := (
   store      : tree.store    := empty_store (),
   variables  : book variable := rows.fresh (),
   parameters : vec string    := vec.empty (),
+  past       : past          := past (),
   // Whether commands get process groups of their own. Only the shell itself, and no
   // subshell, does that because of set -m.
   controls : bool := false,
@@ -95,6 +96,19 @@ let {pub} shell := (
   terminal : i32 := -1,
   // $!, or 0.
   background : i32 := 0,
+)
+
+// The history, see env.package.history.
+let {pub} past := (
+  // The commands, from the oldest one on, and the number of that one.
+  lines : vec string := vec.empty (),
+  first : u32        := 1,
+  // How many of them belong to the command that runs, and its text if it may be an fc, which
+  // the history gets later or not at all.
+  own  : u32    := 0,
+  held : string := "",
+  // Whether fc runs a command again.
+  repeats : bool := false,
 )
 
 let {pub} leaving := (
@@ -166,6 +180,8 @@ let {pub} shows_input : u32 := 128
 let {pub} traces : u32 := 256
 
 let {pub} no_clobber : u32 := 512
+
+let {pub} no_log : u32 := 4096
 
 let vi : u32 := 8192
 

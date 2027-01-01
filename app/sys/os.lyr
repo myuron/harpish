@@ -210,6 +210,19 @@ let {pub} look : bool -> str -> option file / act :=
     release at
     found
 
+// Takes the name of a file away.
+let {pub} remove : str -> () / act :=
+  | path ->
+    let _ := with_path path (| at -> c.unlink at)
+    ()
+
+// Goes so many bytes in front of the end of a file, if there are more. The answer is whether
+// it did.
+let {pub} near_end : i32 -> u64 -> bool / io :=
+  | fd back -> with unsafe
+    let at := lseek fd (0 - i64 (back & 0xffffffffffff)) 2
+    decide_bool (0 < at)
+
 // Whether this process may read (4), write (2) or run (1) the file.
 let {pub} may : i32 -> str -> bool / act :=
   | what path ->
@@ -246,18 +259,27 @@ let {pub} way := (
   | makes
   | appends
   | both
+  // Makes a new file, or adds to one, that only the user may read.
+  | makes_own
+  | adds_own
 )
 
 let {pub} open : way -> str -> result i32 u32 / act :=
   | how path ->
     let (linux, mac) := match how with
-      | reads   -> (i32 0, i32 0)
-      | writes  -> (0x241, 0x601)
-      | makes   -> (0xc1, 0xa01)
-      | appends -> (0x441, 0x209)
-      | both    -> (0x42, 0x202)
+      | reads     -> (i32 0, i32 0)
+      | writes    -> (0x241, 0x601)
+      | makes     -> (0xc1, 0xa01)
+      | appends   -> (0x441, 0x209)
+      | both      -> (0x42, 0x202)
+      | makes_own -> (0xc2, 0xa02)
+      | adds_own  -> (0x442, 0x20a)
     let flags := choose linux mac
-    let fd    := with_path path (| at -> c.open at flags 438 0 0 0 0 0 438)
+    let mode  := match how with
+      | makes_own -> u64 384
+      | adds_own  -> 384
+      | _         -> 438
+    let fd := with_path path (| at -> c.open at flags mode 0 0 0 0 0 mode)
     answer fd
 
 // A copy of the descriptor from 100 on, which other programs do not get and scripts

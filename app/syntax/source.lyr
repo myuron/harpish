@@ -47,10 +47,13 @@ let {pub} source := (
   cut     : bool       := false,
   splices : vec splice := vec.empty (),
   // The text of an alias that ends with a blank lets the next word be an alias, too.
-  eligible : bool        := false,
-  waiting  : vec waiting := vec.empty (),
-  aliases  : book string := rows.fresh (),
-  store    : tree.store  := empty_store (),
+  eligible : bool := false,
+  // Whether the history takes the commands, and what was read for the one that comes.
+  keeps   : bool        := false,
+  typed   : builder     := fresh (),
+  waiting : vec waiting := vec.empty (),
+  aliases : book string := rows.fresh (),
+  store   : tree.store  := empty_store (),
 )
 
 let {pub} splice := (
@@ -187,6 +190,9 @@ let more : mut source -> bool / act :=
             let _ := write 2 (vec.view line)
             ()
           | false -> ()
+        match s.keeps with
+          | true  -> add_bytes (vec.view line) s.typed
+          | false -> ()
         add_bytes (vec.view line) s.text
         true
       | false -> false
@@ -225,7 +231,7 @@ let leave_splices : mut source -> () / act :=
   | _                            -> ()
 
 // The text from one place to another.
-let piece : u32 -> u32 -> ref source -> string / work :=
+let {pub} piece : u32 -> u32 -> ref source -> string / work :=
   | from to s ->
     let data := vec.view s.text.octets
     match from ≤ to ∧ to ≤ slice.len data with

@@ -1,0 +1,293 @@
+// What somebody typed before: the list, the file that keeps it, and fc.
+//
+// In the file each command begins on a line of its own, and its other lines begin with a tab.
+// Every shell only adds to the end, one command with one write, so that several shells can
+// share a file and none of them ever takes something out of it.
+let env.package.(
+  builtin.(options, quote, rest_of, run_file, say),
+  rows.(
+    act, attempt, bool, cons, decide_bool, err, fail, false, i32, mem, mut, nil,
+    no_bytes, none, nth, ok, option, push, ref, some, str, string, take_at, true, u32,
+    u64, vec, work
+  ),
+  run.(expanded),
+  shell.(fault, number, past, run, shell, stop, tell, value_of),
+  syntax.source.(of_file, piece, source),
+  sys.os.(
+    adds_own, close, is_regular, look, makes_own, message, near_end, open, read_all,
+    reads, remove, write_text
+  ),
+  texts.(
+    among, begins, behind, behind_blanks, cut, octet, pair, pieces, seek, swapped,
+    text_of, view, within
+  ),
+)
+let env.package.run
+let env.package.texts
+
+// How many commands the list holds.
+let limit : ref shell -> u32 / work :=
+  | s -> match number (view (value_of "HISTSIZE" s)) with
+    | some n -> n
+    | none   -> 1000
+
+// The file, or none without one. It has to be a usual one that can be read and written.
+let opened : ref shell -> option i32 / act :=
+  | s ->
+    let path := value_of "HISTFILE" s
+    let fits := match look true (view path) with
+      | some f -> is_regular f
+      | none   -> true
+    match fits ∧ 0 < limit s with
+      | false -> none
+      | true  -> match open adds_own (view path) with
+        | ok fd -> some fd
+        | err _ -> none
+
+// Puts a command behind the others.
+let remember : string -> mut shell -> () / work :=
+  | line s ->
+    push line s.past.lines
+    trim s
+
+// Drops the oldest commands that are too many.
+let trim : mut shell -> () / work :=
+  | s ->
+    let most := limit s
+    loop () with
+      | () when most < vec.len s.past.lines ->
+        let _ := take_at 0 s.past.lines
+        s.past.first := s.past.first + 1
+        next ()
+      | () -> ()
+
+// The command as it stands in the file and in the output of fc -l.
+let tabbed : str -> string / work :=
+  | text -> swapped 10 "\n\t" text
+
+// Puts a command into the list and the file.
+let enter : string -> mut shell -> () / act :=
+  | line s ->
+    match opened s with
+      | none    -> ()
+      | some fd ->
+        let text := "${tabbed (view line)}\n"
+        let _    := write_text fd (view text)
+        close fd
+    remember line s
+    (
+      s.past.own := 1;
+    )
+
+// Fills the list from the end of the file.
+let {pub} load : mut shell -> () / act :=
+  | s -> match opened s with
+    | none    -> ()
+    | some fd ->
+      let data := mut (no_bytes ())
+      let cuts := near_end fd (u64 (limit s) * 512)
+      read_all fd data
+      close fd
+      // A command whose start is not there does not count.
+      let start := match cuts with
+        | true  -> "\t"
+        | false -> ""
+      let text := "${start}${text_of (vec.view data)}\n"
+      let empty : string := ""
+      loop (pieces 10 (view text), empty, ¬cuts) with
+        | (nil, _, _) -> ()
+        | (cons (line, rest), command, whole) -> match behind "\t" (view line) with
+          | some more -> next (rest, "${command}\n${more}", whole)
+          | none ->
+            match whole ∧ 0 < str.len (view command) with
+              | true  -> remember command s
+              | false -> ()
+            next (rest, line, true)
+
+// Puts the command that waited into the history, before the next one.
+let {pub} settle : mut shell -> () / act :=
+  | s ->
+    let line := mem.replace s.past.held ""
+    match view line with
+      | "" -> ()
+      | _  -> enter line s
+    trim s
+    (
+      s.past.own := 0;
+    )
+
+// Takes the command that was just read, as it was typed, unless it hides from the history.
+let {pub} note : bool -> mut source -> mut shell -> () / act :=
+  | hides from s ->
+    settle s
+    let all := texts.text from.typed
+    vec.truncate 0 from.typed.octets
+    let all  := view all
+    let size := str.len all
+    let line := cut all (behind_blanks all) (
+      match octet all (size - 1) with
+        | 10 -> size - 1
+        | _  -> size
+    )
+    let read := piece 0 from.at from
+    match (hides ∨ decide_bool (line = ""), within "fc" (view read)) with
+      | (true, _) -> ()
+      | (_, true) -> (
+        s.past.held := "${line}";
+      )
+      | _         -> enter "${line}" s
+
+// The prompt with the number of the next command for a !, and with a ! for two of them.
+let {pub} numbered : str -> ref shell -> string / work :=
+  | prompt s ->
+    let empty : string := ""
+    loop (0, empty) with
+      | (from, done) -> match seek 33 from prompt with
+        | none    -> "${done}${cut prompt from (str.len prompt)}"
+        | some at ->
+          let done := "${done}${cut prompt from at}"
+          match octet prompt (at + 1) with
+            | 33 -> next (at + 2, "${done}!")
+            | _  -> next (at + 1, "${done}${s.past.first + vec.len s.past.lines}")
+
+// fc
+
+// The place of the command that a word names: by its number, by how far it is from the end,
+// or by its start. Behind it stands whether the list has just that one.
+let place_of : str -> u32 -> ref past -> option (u32, bool) / work :=
+  | word size p ->
+    let sign := octet word 0
+    let from : u32 := match among "+-" sign with
+      | true  -> 1
+      | false -> 0
+    match number (cut word from (str.len word)) with
+      | none   -> loop size with
+        | 0 -> none
+        | n -> match begins word (nth (n - 1) p.lines) with
+          | true  -> some (n - 1, true)
+          | false -> next (n - 1)
+      | some n ->
+        let (early, at) := match sign with
+          | 45 -> (size < n, size - n)
+          | _  -> (n < p.first, n - p.first)
+        match (early, at < size) with
+          | (true, _) -> some (0,  false)
+          | (_, true) -> some (at, true)
+          | _         -> some (size - 1, false)
+
+// What the options ask for, and then it lists the commands, runs one again or edits them.
+let {pub} fc : u32 -> ref (vec string) -> mut shell -> () / run :=
+  | before words s -> match options "lnrse:" words s with
+    | none -> ()
+    | some (found, editor, at) ->
+      choose before (view editor) (view found) (rest_of at words) s
+
+let choose : u32 -> str -> str -> vec string -> mut shell -> () / run :=
+  | before editor letters words s ->
+    let lists  := among letters 108
+    let direct := among letters 115 ∨ decide_bool (editor = "-")
+    let all    := vec.len s.past.lines
+    let size   := match s.past.own < all with
+      | true  -> all - s.past.own
+      | false -> 0
+    let part  := pair (nth 0 words)
+    let words := match ref part with
+      | some _ when direct ∧ ¬lists -> rest_of 1 words
+      | _                           -> words
+    let given := vec.len words
+    let first := match given with
+      | 0 when lists -> "-16"
+      | 0            -> "-1"
+      | _            -> nth 0 words
+    let last := match given < 2 with
+      | false           -> nth 1 words
+      | true when lists -> "-1"
+      | _               -> first
+    match (place_of first size s.past, place_of last size s.past) with
+      | _ when lists ∧ size < 1 -> ()
+      | (some (a, there), some (b, _)) when there ∨ lists ∨ 1 < given ->
+        let (from, to) := match a < b ∧ among letters 114 with
+          | true  -> (b, a)
+          | false -> (a, b)
+        let empty : string := ""
+        let text := loop (from, empty) with
+          | (i, done) ->
+            let line := nth i s.past.lines
+            let line := match (lists, among letters 110) with
+              | (false, _) -> "${line}\n"
+              | (_, true)  -> "\t${tabbed line}\n"
+              | _          -> "${s.past.first + i}\t${tabbed line}\n"
+            let done := "${done}${line}"
+            match i with
+              | i when i = to -> done
+              | i when i < to -> next (i + 1, done)
+              | i             -> next (i - 1, done)
+        match lists with
+          | true              -> say text s
+          | false when direct -> again before part (view text) s
+          | _                 -> edit editor (view text) s
+      | _ -> fault 1 "fc: no such command" s
+
+// Runs commands again, with another text in place of the first part that is like the old one.
+let again : u32 -> option (string, string) -> str -> mut shell -> () / run :=
+  | before part text s ->
+    let text := cut text 0 (str.len text - 1)
+    let made := match part with
+      | none -> some "${text}"
+      | some (old, new) -> loop 0 with
+        | at when at < str.len text ->
+          match begins (view old) (cut text at (str.len text)) with
+            | true  ->
+              some
+                "${cut text 0 at}${new}${cut text (at + str.len (view old)) (str.len text)}"
+            | false -> next (at + 1)
+        | _                         -> none
+    match made with
+      | none -> fault 1 "fc: the command has no such part" s
+      | some line -> repeat (
+        | s -> (
+          tell "${line}\n";
+          enter "${line}" s;
+          s.status := before;
+          run.text (view line) s
+        )
+      ) s
+
+// Runs what an editor makes of the commands.
+let edit : str -> str -> mut shell -> () / run :=
+  | editor text s ->
+    let path := expanded "\${TMPDIR:-/tmp}/fc.$$" s
+    match open makes_own (view path) with
+      | err why -> fault 1 "fc: ${path}: ${message why}" s
+      | ok fd   ->
+        let _ := write_text fd text
+        close fd
+        let editor := match editor with
+          | "" -> "\${FCEDIT:-ed}"
+          | _  -> editor
+        let command := "${editor} ${quote (view path)}"
+        let over    := with attempt stop
+          run.text (view command) s
+        let made := open reads (view path)
+        remove (view path)
+        match (over, made) with
+          | (err why, _) -> fail why
+          | (_, ok fd) when s.status = 0 ->
+            let from := mut (of_file fd)
+            from.keeps := true
+            repeat (| s -> run_file from s) s
+          | (_, ok fd) -> close fd
+          | _          -> ()
+
+// Runs commands of fc, which do not include another fc that does this.
+let repeat : (mut shell -> () / run) -> mut shell -> () / run :=
+  | body s ->
+    s.past.held := ""
+    match s.past.repeats with
+      | true  -> fault 1 "fc: it runs already" s
+      | false ->
+        s.past.repeats := true
+        body s
+        (
+          s.past.repeats := false;
+        )

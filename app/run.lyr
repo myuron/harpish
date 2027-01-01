@@ -2,6 +2,7 @@
 let env.package.(
   builtin.(copy_all, join, kind_at, kind_of, number_of, quote, replacing, unknown),
   expand.(add_declaration, add_fields, all_fields, pattern_of, text_of, value_of),
+  history.(note),
   job.(
     add_job, check, command_of, drop_traps, find_deaf, fire, go_behind, pid_of, set,
     split, wait_front
@@ -14,9 +15,9 @@ let env.package.(
   ),
   shell.(
     assign, breaking, complain, copy_of, exits, find, fresh, give_up, going_on, has,
-    interactive, kept, member, new_pipe, no_clobber, reads_only, refuse, restore,
-    returning, run, running, saved, set_flag, shell, shows_input, staying, stop,
-    take_variable, tell, traces
+    interactive, kept, member, new_pipe, no_clobber, no_log, reads_only, refuse,
+    restore, returning, run, running, saved, set_flag, shell, shows_input, staying,
+    stop, take_variable, tell, traces
   ),
   syntax.source,
   syntax.source.(
@@ -1156,11 +1157,16 @@ let {pub} step : mut source -> mut shell -> bool / run :=
     let bodies    := vec.len s.store.bodies
     let documents := vec.len s.store.documents
     lend from s
-    from.shows := has shows_input s
+    from.shows := has shows_input s ∨ (from.keeps ∧ ¬from.breaks)
     let next := with attempt syntax_error
       next_command from
     lend from s
     let cut := from.cut
+    match from.keeps with
+      | true  ->
+        let defines := bodies < vec.len s.store.bodies
+        note (cut ∨ (defines ∧ has no_log s)) from s
+      | false -> ()
     // Nothing is left of what was typed.
     match cut with
       | true  ->

@@ -1,6 +1,7 @@
 // harpish, a strictly conforming POSIX shell.
 let env.package.(
   builtin.(copy_all, flags, logical),
+  history.(numbered, settle),
   job.(calm, control, enders, find_deaf, report),
   rows.(
     act, attempt, bool, err, fail, false, i32, mut, no_names, none, nth, ok, push, ref,
@@ -20,6 +21,7 @@ let env.package.(
   ),
   texts.(begins, seek, view),
 )
+let env.package.history
 let env.package.run
 let env.package.shell
 
@@ -100,7 +102,11 @@ let start : ref (vec string) -> mut shell -> () / run :=
       | true  -> control true s
       | false -> ()
     match types with
-      | true  -> calm true enders s
+      | true  ->
+        calm true enders s
+        match find "HOME" s with
+          | some home -> usual "HISTFILE" (view "${home}/.harpish_history") s
+          | none      -> ()
       | false -> ()
     match (of_text, of_file, at < vec.len words) with
       | (true, _, false) -> refuse "-c: no commands" s
@@ -129,16 +135,21 @@ let start : ref (vec string) -> mut shell -> () / run :=
         greet types s
         let from := mut (source.of_file 0)
         from.breaks := types
+        from.keeps := types
         match types with
           | false -> all from s
-          | true  -> converse from s
+          | true  ->
+            history.load s
+            converse from s
 
 // Reads what somebody types. An error ends only the commands that had it.
 let converse : mut source -> mut shell -> () / run :=
   | from s ->
     report s
+    settle s
+    s.past.repeats := false
     let prompt := run.prompt "PS1" "$ " s
-    tell prompt
+    tell (numbered (view prompt) s)
     from.prompt := run.prompt "PS2" "> " s
     let over := with attempt stop
       step from s
