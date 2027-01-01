@@ -9,14 +9,13 @@ let env.core.(
   text.(str, string),
 )
 let env.deps.(
-  app.book,
-  app.rows.(act, work),
-  app.sys.os, app.sys.process, app.syntax.commands, app.syntax.source,
+  app.rows,
+  app.rows.(act, cons, list, nil, work),
+  app.sys.os, app.syntax.commands, app.syntax.source,
   app.syntax.source.(syntax_error),
   app.syntax.tree,
   app.syntax.tree.(body, command, item, link, part, redirect, use),
 )
-let env.std.list.(cons, list, nil)
 
 let word : ref (list part) -> string / work :=
   | nil              -> ""
@@ -137,7 +136,7 @@ let parsed_with : str -> str -> str -> string / act :=
     let from := mut (source.of_text text 1)
     match str.len name with
       | 0 -> ()
-      | _ -> book.put name "${value}" from.aliases
+      | _ -> rows.put name "${value}" from.aliases
     let found := with attempt syntax_error
       commands.script_of from
     match found with
@@ -210,4 +209,4 @@ let main : () -> () / act :=
     expect (parsed "{ a") "1: the input ends too early" wrong
     match u32 wrong with
       | 0 -> ()
-      | _ -> process.leave 1
+      | _ -> os.leave 1

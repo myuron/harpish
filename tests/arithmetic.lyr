@@ -9,11 +9,7 @@ let env.core.(
   result.(err, ok),
   text.(str, string),
 )
-let env.deps.(
-  app.arithmetic, app.operands,
-  app.rows.(act, work),
-  app.shell, app.sys.os, app.sys.process,
-)
+let env.deps.(app.builtin, app.expand, app.rows.(act, work), app.shell, app.sys.os)
 
 // The library's suite cannot stand beside functions of C, which a shell calls.
 let expect : string -> string -> mut u32 -> () / act :=
@@ -29,13 +25,13 @@ let expect : string -> string -> mut u32 -> () / act :=
 let sum : str -> mut shell.shell -> string / act :=
   | text s ->
     let given := with attempt shell.stop
-      arithmetic.result_of text s
+      expand.result_of text s
     match given with
       | ok n  -> "${n}"
       | err _ -> "none"
 
 let number : str -> string / work :=
-  | text -> match arithmetic.decimal text with
+  | text -> match expand.decimal text with
     | some n -> "${n}"
     | none   -> "none"
 
@@ -102,7 +98,7 @@ let quotes : mut u32 -> () / act :=
     loop 0 with
       | i when i < slice.len cases ->
         let (text, wanted) := cases[i]
-        expect (operands.quote text) "${wanted}" wrong
+        expect (builtin.quote text) "${wanted}" wrong
         next (i + 1)
       | _                          -> ()
 
@@ -115,4 +111,4 @@ let main : () -> () / act :=
     quotes wrong
     match u32 wrong with
       | 0 -> ()
-      | _ -> process.leave 1
+      | _ -> os.leave 1

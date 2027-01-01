@@ -3,19 +3,19 @@
 // A script comes in lines, and no line is read before the one in front of it has run, since
 // it may change an alias or read the input itself. Aliases go into the text in place of
 // their names, and a splice remembers where such a text ends.
-let env.package.book
 let env.package.(
-  book.(book),
-  builder.(builder),
-  letters.(between, code_at, view),
   rows.(
-    act, alloc, arena, bool, bytes, decide_bool, effect, err, fail, false, i32, mut,
-    none, ok, oom, ref, slice, some, str, string, true, u32, u64, u8, vec, work
+    act, alloc, attempt, book, bool, cons, decide_bool, effect, err, fail, false, i32,
+    list, mem, mut, nil, none, ok, oom, option, ref, slice, some, state, str, string,
+    true, u32, u8, vec, work
   ),
-  syntax.tree, sys.os, sys.process,
+  syntax.commands, syntax.tree,
+  syntax.tree.(literal, parameter, part, quoted, substitution, use),
+  sys.os,
+  texts.(builder, code_at, escaped, in_name, is_digit, put, starts_name, view),
 )
-let env.package.builder
-let env.package.octets
+let env.package.rows
+let env.package.texts
 
 let {pub} source := (
   // Whether a command came out of it.
@@ -66,12 +66,12 @@ let {pub} reading : effect := (act, fail syntax_error)
 
 let {pub} of_text : str -> u32 -> source / work :=
   | text line ->
-    let content := mut (builder.fresh ())
-    builder.add text content
+    let content := mut (texts.fresh ())
+    texts.add text content
     made content line (-1) false
 
 let {pub} of_file : i32 -> source / act :=
-  | fd -> made (builder.fresh ()) 1 fd (os.can_seek fd)
+  | fd -> made (texts.fresh ()) 1 fd (os.can_seek fd)
 
 let made : builder -> u32 -> i32 -> bool -> source / alloc :=
   | text line fd seeks ->
@@ -89,7 +89,7 @@ let made : builder -> u32 -> i32 -> bool -> source / alloc :=
       splices  := vec.empty (),
       eligible := false,
       waiting  := vec.empty (),
-      aliases  := book.fresh (),
+      aliases  := rows.fresh (),
       store    := tree.empty_store (),
     )
 
@@ -101,7 +101,7 @@ let end : u32 := 256
 
 // The byte that stands n places further on, without asking for another line.
 let {pub} ahead : u32 -> ref source -> u32 :=
-  | n s when s.at + n < builder.len s.text ∧ s.at ≤ s.at + n -> byte_at (s.at + n) s
+  | n s when s.at + n < texts.len s.text ∧ s.at ≤ s.at + n -> byte_at (s.at + n) s
   | _ _ -> end
 
 let byte_at : u32 -> ref source -> u32 :=
@@ -110,7 +110,7 @@ let byte_at : u32 -> ref source -> u32 :=
 
 // The next byte, for which it reads another line if it has to.
 let {pub} next_raw : mut source -> u32 / act :=
-  | s -> match s.at < builder.len s.text with
+  | s -> match s.at < texts.len s.text with
     | true  -> byte_at s.at s
     | false -> match more s with
       | true  -> byte_at s.at s
@@ -151,7 +151,7 @@ let {pub} continued : u32 -> mut source -> bool / act :=
 
 // Reads lines until n bytes are there or the input ends.
 let reach : u32 -> mut source -> () / act :=
-  | n s when s.at + n ≤ builder.len s.text -> ()
+  | n s when s.at + n ≤ texts.len s.text -> ()
   | n s -> match more s with
     | true  -> reach n s
     | false -> ()
@@ -168,8 +168,8 @@ let more : mut source -> bool / act :=
     loop s.breaks with
       | false -> ()
       | true  ->
-        let came := process.await s.fd (process.blocked () & 0xfffffffffffffffd)
-        let seen := process.arrived ()
+        let came := os.await s.fd (os.blocked () & 0xfffffffffffffffd)
+        let seen := os.arrived ()
         s.cut := 0 < seen & 2
         // One byte at a time, since a Ctrl-D may give a part of a line.
         next (
@@ -179,14 +179,14 @@ let more : mut source -> bool / act :=
             | _ -> match os.read_some s.fd 1 line with
               | ok 1 -> match vec.pop line with
                 | some b ->
-                  book.push b line
+                  rows.push b line
                   decide_bool (¬(b = 10))
                 | none   -> false
               | _    -> false
         )
     let got := match s.breaks with
       | true  -> ¬s.cut ∧ 0 < vec.len line
-      | false -> os.read_line s.seeks s.fd line
+      | false -> os.read_line s.seeks 10 s.fd line
     match got with
       | true  ->
         match s.shows with
@@ -194,7 +194,7 @@ let more : mut source -> bool / act :=
             let _ := os.write 2 (vec.view line)
             ()
           | false -> ()
-        octets.add (vec.view line) s.text
+        texts.add_bytes (vec.view line) s.text
         true
       | false -> false
 
@@ -242,14 +242,14 @@ let {pub} piece : u32 -> u32 -> ref source -> string / work :=
 
 // Forgets the text in front of the place, which has run.
 let {pub} forget : mut source -> () / act :=
-  | s when s.at = builder.len s.text -> (
+  | s when s.at = texts.len s.text -> (
     vec.truncate 0 s.text.octets;
     s.at := 0;
   )
   | s when 65536 < s.at ->
-    let rest := piece s.at (builder.len s.text) s
+    let rest := piece s.at (texts.len s.text) s
     vec.truncate 0 s.text.octets
-    builder.add (view rest) s.text
+    texts.add (view rest) s.text
     s.at := 0
     vec.truncate 0 s.splices
   | _                   -> ()
@@ -270,7 +270,7 @@ let {pub} drop_text : mut source -> () / act :=
 // The answer is false if the name is no alias or stands in its own text.
 let {pub} replaced : ref string -> u32 -> mut source -> bool / act :=
   | name stop s ->
-    let value := match book.get (view name) s.aliases with
+    let value := match rows.get (view name) s.aliases with
       | some text -> some "${view text}"
       | none      -> none
     match value with
@@ -289,11 +289,11 @@ let inside : ref string -> u32 -> ref source -> bool / act :=
 
 let put_alias : ref string -> str -> u32 -> mut source -> () / act :=
   | name text stop s ->
-    let rest := piece stop (builder.len s.text) s
+    let rest := piece stop (texts.len s.text) s
     vec.truncate s.at s.text.octets
-    builder.add text s.text
-    let end_of := builder.len s.text
-    builder.add (view rest) s.text
+    texts.add text s.text
+    let end_of := texts.len s.text
+    texts.add (view rest) s.text
     // What ended behind the name ends behind the text now, and as far from it.
     loop 0 with
       | i when i < vec.len s.splices ->
@@ -316,3 +316,419 @@ let ends_blank : str -> bool :=
     | 9  -> true
     | _  -> false
   | _                          -> false
+
+// Where a word stands, which says where it ends and what its quotes mean.
+let {pub} place := (
+  // A word of a command.
+  | bare
+  // The word in ${a-word}, and the same between double quotes.
+  | braced
+  | braced_double
+  | in_double
+  // A here-document, to the end of its text.
+  | in_document
+  // $((…)) with so many open parentheses.
+  | in_arithmetic
+)
+
+// The parts that were read so far, and the letters behind them.
+let heap_of := (
+  letters : builder,
+  found   : vec part,
+  open    : u32,
+)
+
+let {pub} word : place -> mut source -> list part / reading :=
+  | at s ->
+    let w := mut (heap_of (letters := texts.fresh (), found := vec.empty (), open := 0))
+    scan at s w
+    flush w
+    let none_yet : list part := nil
+    loop (vec.pop w.found, none_yet) with
+      | (some x, done) -> next (vec.pop w.found, cons (x, done))
+      | (none, done)   -> done
+
+let flush : mut heap_of -> () / work :=
+  | w when 0 < vec.len w.letters.octets ->
+    let text := texts.text w.letters
+    vec.truncate 0 w.letters.octets
+    add (literal text) w
+  | _                                   -> ()
+
+let add : part -> mut heap_of -> () / work :=
+  | x w -> match vec.push x w.found with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let add_part : part -> mut heap_of -> () / work :=
+  | x w ->
+    flush w
+    add x w
+
+// Goes past a byte, which goes into the text.
+let take_byte : u32 -> mut source -> mut builder -> () / reading :=
+  | 256 s _  -> broken "a quote or an expansion has no end" s
+  | c s into ->
+    step s
+    put c into
+
+let take : u32 -> mut source -> mut heap_of -> () / reading :=
+  | c s w -> take_byte c s w.letters
+
+let scan : place -> mut source -> mut heap_of -> () / reading :=
+  | at s w ->
+    let c := peek s
+    match ends at c w.open with
+      | true  -> ()
+      | false ->
+        read at c s w
+        scan at s w
+
+let ends : place -> u32 -> u32 -> bool :=
+  | bare c _            -> ends_word c
+  | braced 125 _        -> true
+  | braced_double 125 _ -> true
+  | in_double 34 _      -> true
+  | in_document 256 _   -> true
+  | in_arithmetic 41 0  -> true
+  | _ _ _               -> false
+
+// Blanks, line feeds, the end, and the letters of operators: & ( ) ; < > |
+let {pub} ends_word : u32 -> bool :=
+  | 32  -> true
+  | 9   -> true
+  | 10  -> true
+  | 256 -> true
+  | 38  -> true
+  | 40  -> true
+  | 41  -> true
+  | 59  -> true
+  | 60  -> true
+  | 62  -> true
+  | 124 -> true
+  | _   -> false
+
+// Single quotes and most backslashes have no meaning between double quotes.
+let is_double : place -> bool :=
+  | bare   -> false
+  | braced -> false
+  | _      -> true
+
+let read : place -> u32 -> mut source -> mut heap_of -> () / reading :=
+  | at 92 s w -> escape at s w
+  | at 36 s w -> dollar at s w
+  | at 96 s w ->
+    let line := s.line
+    step s
+    let text   := mut (texts.fresh ())
+    let double := is_double at
+    loop next_raw s with
+      | 96 -> step s
+      | 92 ->
+        step s
+        let d := next_raw s
+        match decide_bool (d = 36 ∨ d = 96 ∨ d = 92 ∨ (d = 34 ∧ double = true)) with
+          | true  -> take_byte d s text
+          | false -> put 92 text
+        next (next_raw s)
+      | c  ->
+        take_byte c s text
+        next (next_raw s)
+    add_part (substitution (texts.text text)) w
+  | in_document 34 s w -> take 34 s w
+  | _ 34 s w  ->
+    step s
+    let inner := word in_double s
+    step s
+    add_part (tree.double inner) w
+  | at 39 s w -> match is_double at with
+    | true  -> take 39 s w
+    | false ->
+      step s
+      let text := mut (texts.fresh ())
+      loop next_raw s with
+        | 39 -> step s
+        | c  ->
+          take_byte c s text
+          next (next_raw s)
+      add_part (quoted (texts.text text)) w
+  | in_arithmetic 40 s w ->
+    w.open := w.open + 1
+    take 40 s w
+  | in_arithmetic 41 s w ->
+    w.open := w.open - 1
+    take 41 s w
+  | _ c s w -> take c s w
+
+let escape : place -> mut source -> mut heap_of -> () / reading :=
+  | at s w ->
+    step s
+    let c := next_raw s
+    match is_double at with
+      | true  -> match is_escaped at c with
+        | true  -> take c s w
+        | false -> put 92 w.letters
+      | false -> match c with
+        | 256 -> put 92 w.letters
+        | _   ->
+          let text := mut (texts.fresh ())
+          take_byte c s text
+          loop ahead 0 s with
+            | c when 128 ≤ c ∧ c < 192 ->
+              take_byte c s text
+              next (ahead 0 s)
+            | _                        -> ()
+          add_part (quoted (texts.text text)) w
+
+// The letters before which a backslash goes away between double quotes: $ ` \ " }
+let is_escaped : place -> u32 -> bool :=
+  | _ 36              -> true
+  | _ 96              -> true
+  | _ 92              -> true
+  | in_document 34    -> false
+  | _ 34              -> true
+  | braced_double 125 -> true
+  | _ _               -> false
+
+let dollar : place -> mut source -> mut heap_of -> () / reading :=
+  | at s w ->
+    step s
+    let c := peek s
+    match c with
+      | 123 ->
+        step s
+        add_part (in_braces (is_double at) s) w
+      | 40  ->
+        step s
+        let items := in_parentheses s
+        add_part items w
+      | 39 when is_double at = false ->
+        step s
+        let text := mut (texts.fresh ())
+        loop next_raw s with
+          | 39 -> step s
+          | 92 ->
+            step s
+            let d := next_raw s
+            step s
+            c_escape d s text
+            next (next_raw s)
+          | c  ->
+            take_byte c s text
+            next (next_raw s)
+        add_part (quoted (texts.whole (texts.text text))) w
+      | _ when starts_name c = true  ->
+        let name := mut (texts.fresh ())
+        name_into false s name
+        add_part (plain_use (texts.text name)) w
+      | _ when is_digit c = true ∨ is_special c = true ->
+        step s
+        let name := mut (texts.fresh ())
+        put c name
+        add_part (plain_use (texts.text name)) w
+      | _                                              -> put 36 w.letters
+
+let plain_use : string -> part / work :=
+  | name -> parameter (name := name, use := tree.plain, colon := false, word := nil)
+
+// The parameters without a name: @ * # ? - $ !
+let is_special : u32 -> bool :=
+  | 64 -> true
+  | 42 -> true
+  | 35 -> true
+  | 63 -> true
+  | 45 -> true
+  | 36 -> true
+  | 33 -> true
+  | _  -> false
+
+let name_into : bool -> mut source -> mut builder -> () / reading :=
+  | digits s into ->
+    let c := peek s
+    match in_name c ∧ (¬digits ∨ is_digit c) with
+      | true  ->
+        take_byte c s into
+        name_into digits s into
+      | false -> ()
+
+// ${ is behind us.
+let in_braces : bool -> mut source -> part / reading :=
+  | double s -> match peek s with
+    | 35 -> match counts s with
+      | true  ->
+        step s
+        let name := parameter_name s
+        closed s
+        parameter (name := name, use := tree.length, colon := false, word := nil)
+      | false -> used double (parameter_name s) s
+    | _  -> used double (parameter_name s) s
+
+// Whether # asks for a length. It does in ${#name}, and in ${#?} but not in ${#?word}.
+let counts : mut source -> bool / reading :=
+  | s ->
+    let second := glance 1 s
+    match is_special second with
+      | true  ->
+        let third := glance 2 s
+        decide_bool (third = 125)
+      | false -> in_name second
+
+let parameter_name : mut source -> string / reading :=
+  | s ->
+    let c    := peek s
+    let name := mut (texts.fresh ())
+    match c with
+      | _ when starts_name c = true -> name_into false s name
+      | _ when is_digit c = true    -> name_into true  s name
+      | _ when is_special c = true  -> take_byte c s name
+      | _                           -> broken "a bad name in \${…}" s
+    texts.text name
+
+let closed : mut source -> () / reading :=
+  | s -> match peek s with
+    | 125 -> step s
+    | _   -> broken "a bad expansion in \${…}" s
+
+// What stands behind the name: nothing, a sign with a word, or a pattern.
+let used : bool -> string -> mut source -> part / reading :=
+  | double name s ->
+    let first := peek s
+    step s
+    match first with
+      | 125 -> plain_use name
+      | _   ->
+        let colon := decide_bool (first = 58)
+        let sign  := match colon with
+          | true  -> take_next s
+          | false -> first
+        let use := match sign with
+          | 45 -> tree.or_default
+          | 61 -> tree.or_assign
+          | 63 -> tree.or_error
+          | 43 -> tree.or_other
+          | 35 when colon = false -> tree.cut_start (doubled 35 s)
+          | 37 when colon = false -> tree.cut_end   (doubled 37 s)
+          | _                     -> broken "a bad expansion in \${…}" s
+        // A pattern has quotes of its own, also between double quotes.
+        let at := match double ∧ ¬(decide_bool (sign = 35 ∨ sign = 37)) with
+          | true  -> braced_double
+          | false -> braced
+        let rest := word at s
+        closed s
+        parameter (name := name, use := use, colon := colon, word := rest)
+
+let take_next : mut source -> u32 / act :=
+  | s ->
+    let c := peek s
+    step s
+    c
+
+let doubled : u32 -> mut source -> bool / reading :=
+  | c s ->
+    let d := peek s
+    match decide_bool (d = c) with
+      | true  ->
+        step s
+        true
+      | false -> false
+
+// $( is behind us.
+let in_parentheses : mut source -> part / reading :=
+  | s -> match peek s with
+    | 40 ->
+      let from := s.at
+      let line := s.line
+      step s
+      let sum := word in_arithmetic s
+      step s
+      match peek s with
+        | 41  ->
+          step s
+          tree.arithmetic sum
+        | 256 -> broken "$(( has no end" s
+        // $((a); b) is a substitution that starts with a subshell.
+        | _   ->
+          s.at := from
+          s.line := line
+          substituted s
+    | _  -> substituted s
+
+let substituted : mut source -> part / reading :=
+  | s ->
+    // The here-documents around it wait for a line feed behind it.
+    let outer : vec waiting := mut (vec.empty ())
+    // The commands are read again when they run, with the aliases that there are then.
+    let aliases := mut (rows.fresh ())
+    let from    := s.at
+    mem.swap outer   s.waiting
+    mem.swap aliases s.aliases
+    let found := with attempt syntax_error
+      commands.list_of s
+    mem.swap aliases s.aliases
+    mem.swap outer   s.waiting
+    match found with
+      | err why -> fail why
+      | ok _    -> match peek s with
+        | 41 ->
+          let text := piece from s.at s
+          step s
+          substitution text
+        | _  -> broken "$( has no end" s
+
+// Reads a here-document with the aliases and the store of the source around it.
+let {pub} document : str -> u32 -> mut source -> list part / reading :=
+  | text line s ->
+    let own := mut (of_text text line)
+    lend own s
+    let given := with attempt syntax_error
+      word in_document own
+    lend own s
+    match given with
+      | ok parts -> parts
+      | err why  -> fail why
+
+let lend : mut source -> mut source -> () / state :=
+  | own s ->
+    mem.swap own.aliases s.aliases
+    mem.swap own.store   s.store
+
+let c_escape : u32 -> mut source -> mut builder -> () / reading :=
+  | c _ text when 0 < escaped c -> put (escaped c) text
+  | 101 _ text -> put 27 text
+  | 99 s text  ->
+    // \c? is 127, and \c\\ needs both backslashes.
+    let c := next_raw s
+    step s
+    match c with
+      | 63 -> put 127 text
+      | 92 -> take_byte 28 s text
+      | _  -> put (c & 31) text
+  | 120 s text -> add_number (digits 16 2 0 s) text
+  | c s text when 48 ≤ c ∧ c ≤ 55          -> add_number (digits 8 2 (c - 48) s) text
+  | c _ text when c = 92 ∨ c = 39 ∨ c = 34 -> put c text
+  | c _ text ->
+    put 92 text
+    put c  text
+
+// A byte above 127 is no character by itself. octets knows how to keep it.
+let add_number : u32 -> mut builder -> () / work :=
+  | n text -> match n & 255 with
+    | 0              -> ()
+    | n when n < 128 -> put n text
+    | n              -> texts.add_char (0x10ff00 + n) text
+
+// At most so many digits more in the base.
+let digits : u32 -> u32 -> u32 -> mut source -> u32 / reading :=
+  | _ 0 n _ -> n
+  | base most n s ->
+    let value := texts.digit_value (next_raw s)
+    match value < base with
+      | true  ->
+        step s
+        digits base (most - 1) (n * base + value) s
+      | false -> n
+
+// The text of a word without quotes and expansions, as an option.
+let {pub} bare_text : ref (list part) -> option string / work :=
+  | (cons (literal text, nil)) -> some "${text}"
+  | _                          -> none

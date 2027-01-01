@@ -8,47 +8,43 @@ let env.core.(
   text.(str, string),
   array.(vec),
 )
-let env.deps.(
-  app.book, app.octets,
-  app.rows.(act),
-  app.sys.files, app.sys.memory, app.sys.os, app.sys.process,
-)
+let env.deps.(app.rows.(act, push), app.sys.os, app.texts)
 
 let shell : str := ".work/dev/app/harpish"
 
 // What the script writes.
 let output_of : str -> string / act :=
-  | script -> match files.pipe () with
+  | script -> match os.pipe () with
     | err _ -> "no pipe"
     | ok (from, to) ->
-      match process.fork () with
+      match os.fork () with
         | 0 ->
-          let _ := files.copy_onto to 1
-          files.close from
-          files.close to
+          let _ := os.copy_onto to 1
+          os.close from
+          os.close to
           let words : vec string := mut (vec.empty ())
-          book.push "harpish"   words
-          book.push "-c"        words
-          book.push "${script}" words
-          book.push "${shell}"  words
+          push "harpish"   words
+          push "-c"        words
+          push "${script}" words
+          push "${shell}"  words
           let around : vec string := mut (vec.empty ())
-          loop memory.load (os.symbol "environ") with
-            | at -> match memory.load at with
+          loop os.load (os.symbol "environ") with
+            | at -> match os.load at with
               | 0     -> ()
               | entry ->
-                book.push (os.string_at entry) around
+                push (os.string_at entry) around
                 next (at + 8)
-          let _ := process.execute shell words around
-          process.leave 1
+          let _ := os.execute shell words around
+          os.leave 1
         | _ -> ()
-      files.close to
+      os.close to
       let data : vec u8 := mut (vec.empty ())
       loop os.read_some from 4096 data with
         | ok 0  -> ()
         | err _ -> ()
         | _     -> next (os.read_some from 4096 data)
-      files.close from
-      octets.text_of (vec.view data)
+      os.close from
+      texts.text_of (vec.view data)
 
 let expect : str -> str -> mut u32 -> () / act :=
   | script wanted wrong ->
@@ -199,6 +195,50 @@ let main : () -> () / act :=
     expect
       "trap 'x=new' USR1; x=old; echo $x$(kill -USR1 $$)$x; echo $x" "oldold\nnew\n"
       wrong
+    // drops what a command substitution changes
+    expect
+      "x=1; y=$(echo \${z:=5} $((x=7)) $x); echo \"$x \${z-unset} $y\""
+      "1 unset 5 7 7\n" wrong
+    // goes on behind an error in a command substitution
+    expect
+      "(x=$(echo $((1/0))); echo $?; x=$(echo \${u?}); echo $?) 2>/dev/null" "2\n2\n"
+      wrong
+    // takes the output of the program for fractions
+    expect "x=$(printf '%.1f' 1.5); echo \"[$x]\"" "[1.5]\n" wrong
+    // runs a function in place of a builtin in a command substitution
+    expect
+      "echo() { printf 'mine %s\\n' \"$1\"; }; y=$(echo hi); printf '%s\\n' \"$y\""
+      "mine hi\n" wrong
+    // puts more into a pipe than it holds
+    expect
+      "printf '%070000d' 1 | wc -c | tr -d ' '; printf '%0200000d' 1 | head -c 3"
+      "70000\n000" wrong
+    // starts all commands of a pipeline before one waits for another
+    expect
+      "d=$(mktemp -d); mkfifo $d/f; cat <$d/f | { echo w >$d/f; cat; }\necho \"got $(cat $d/f)\" | { echo v >$d/f; cat; }; rm -r $d"
+      "w\ngot v\n" wrong
+    // ends a script of a pipeline that nobody reads
+    expect
+      "d=$(mktemp); chmod +x $d; echo 'while echo y; do :; done' >$d; $d 2>/dev/null | head -n 1; rm $d"
+      "y\n" wrong
+    // keeps variables of a pipeline out of the shell
+    expect
+      "env X=\${y:=2} true | cat; X=3 env | grep '^X='; echo \${y-unset} \${X-unset}"
+      "X=3\nunset unset\n" wrong
+    // starts programs with the input closed
+    expect "exec 0<&-; env echo b | cat | cat; x=$(env echo c); echo $x" "b\nc\n" wrong
+    // looks for a program again when PATH changes
+    expect
+      "d=$(mktemp -d); mkdir $d/a $d/b; for i in a b; do echo \"echo $i\" >$d/$i/t; chmod +x $d/$i/t; done\nPATH=$d/a:$PATH; t; PATH=$d/b:$PATH; t; rm $d/b/t; t; hash -r; t; rm -r $d"
+      "a\nb\na\na\n" wrong
+    // splits at IFS as it is now
+    expect
+      "x='a:b  c'; echo $x; IFS=:; echo $x; IFS=; echo $x; unset IFS; echo $x"
+      "a:b c\na b  c\na:b  c\na:b c\n" wrong
+    // read takes one line of a file and splits it
+    expect
+      "d=$(mktemp); printf '1::x:y: :\\na\\\\\\nb c \\nrest' >$d\n{ IFS=: read a b c; echo \"[$a][$b][$c]\"; read a; echo \"[$a]\"; cat; } <$d; rm $d"
+      "[1][][x:y: :]\n[ab c]\nrest" wrong
     match u32 wrong with
       | 0 -> ()
-      | _ -> process.leave 1
+      | _ -> os.leave 1

@@ -1,27 +1,34 @@
-// Child processes, alone and as jobs.
+// Child processes, alone and as jobs, and signals. The builtins for them are here, too: jobs,
+// fg, bg, wait, kill, trap and times.
 let env.package.(
-  sys.os.(signal_text),
-  sys.process.(ended, ignored, nobody, respond, wait),
-  book.(push, take_at),
-  letters.(view),
+  builtin.(each_word, first_operand, holds, options, quote, say),
   rows.(
-    act, bool, decide_bool, err, false, i32, mem, mut, none, ok, ref, some, state, str,
-    string, true, u32, vec, work
+    act, bool, decide_bool, div, diverge, err, fail, false, i32, mem, mod, mut, none,
+    nth, ok, option, push, ref, result, some, state, str, string, take_at, true, u32,
+    u64, unsafe, vec, work
   ),
-  shell.(halted, has, interactive, job, member, over, running, shell, state_of, tell),
-  sys.files, sys.process,
+  shell.(
+    fault, halted, has, interactive, is_deaf, job, member, number, over, run, running,
+    shell, state_of, staying, stop, tell
+  ),
+  sys.c, sys.os,
+  sys.os.(
+    bit, block, by_name, caught, child_signal, close, ended, ignored, itself, load,
+    name_of, nobody, open, respond, response, signal_text, take, usual
+  ),
+  texts.(begins, behind, view, within),
 )
+let env.package.run
 let env.package.shell
-let env.package.trap
 
 // Starts a copy of the shell, in which the answer is 0. With job control it goes to the
 // group, or begins one for 0, and the terminal listens to it if it is in front.
 let {pub} split : bool -> i32 -> mut shell -> i32 / act :=
   | front group s ->
-    let pid := process.fork ()
+    let pid := os.fork ()
     match pid with
       | 0 ->
-        enter_group front group (process.itself ()) s
+        enter_group front group (itself ()) s
         enter_subshell s
         0
       | pid when pid < 0 ->
@@ -37,7 +44,7 @@ let enter_group : bool -> i32 -> i32 -> ref shell -> () / act :=
     let own := match group with
       | 0 -> pid
       | g -> g
-    process.join pid own
+    os.join pid own
     match front with
       | true  -> to_front own s
       | false -> ()
@@ -45,37 +52,39 @@ let enter_group : bool -> i32 -> i32 -> ref shell -> () / act :=
 
 // Gives the terminal to a group, if there is one.
 let {pub} to_front : i32 -> ref shell -> () / act :=
-  | group s when s.controls = true ∧ 0 ≤ s.terminal -> process.to_front s.terminal group
+  | group s when s.controls = true ∧ 0 ≤ s.terminal -> os.to_front s.terminal group
   | _ _ -> ()
 
 // Starts or ends job control, for which the shell leads the group in front of its terminal.
 let {pub} control : bool -> mut shell -> () / act :=
   | false s ->
     s.controls := false
-    trap.calm false (trap.stoppers ()) s
+    calm false (stoppers ()) s
   | true s  ->
     s.controls := true
-    s.group := process.group ()
+    s.group := os.group ()
     match has interactive s with
-      | true  -> trap.calm true (trap.stoppers ()) s
+      | true  -> calm true (stoppers ()) s
       | false -> ()
     match s.terminal < 0 with
       | false -> ()
-      | true  -> match files.open files.both "/dev/tty" with
+      | true  -> match open os.both "/dev/tty" with
         | err _ -> ()
         | ok fd ->
-          match files.copy_away fd with
+          match os.copy_away fd with
             | ok copy -> (
               s.terminal := copy;
             )
             | err _   -> ()
-          files.close fd
+          close fd
 
 let enter_subshell : mut shell -> () / act :=
   | s ->
-    trap.enter_subshell s
-    trap.calm false s.calm s
+    drop_traps s
+    calm false s.calm s
     s.subshell := true
+    s.catches := false
+    s.parks := false
     s.controls := false
     s.lent_jobs := true
     (
@@ -87,10 +96,10 @@ let {pub} go_behind : mut shell -> () / act :=
   | _ ->
     respond 2 ignored
     respond 3 ignored
-    match files.open files.reads "/dev/null" with
+    match open os.reads "/dev/null" with
       | ok fd ->
-        let _ := files.copy_onto fd 0
-        files.close fd
+        let _ := os.copy_onto fd 0
+        close fd
       | err _ -> ()
 
 // One process that runs.
@@ -129,9 +138,9 @@ let {pub} wait_front : vec member -> str -> mut shell -> u32 / act :=
         status
 
 let wait_one : i32 -> ref shell -> state_of / act :=
-  | pid s -> match wait true pid with
+  | pid s -> match os.wait true pid with
     | ended (_, status) -> over status
-    | process.halted (_, signal) when s.controls = true -> halted signal
+    | os.halted (_, signal) when s.controls = true -> halted signal
     | nobody -> over 127
     | _      -> wait_one pid s
 
@@ -166,10 +175,10 @@ let {pub} state_of_all : ref (vec member) -> state_of / work :=
 let tell_end : u32 -> ref shell -> () / act :=
   | status s
     when 384 < status ∧ (has interactive s ∧ ¬s.subshell ∨ s.controls) = true ->
-      match (status, trap.command_of 2 s) with
+      match (status, command_of 2 s) with
         // With job control the signal did not reach the shell, which also stops for it.
         | (386, none) ->
-          let _ := process.send 2 (process.itself ())
+          let _ := os.send 2 (itself ())
           ()
         | (_, _) when has interactive s = false -> ()
         | (386, _) -> tell "\n"
@@ -244,11 +253,11 @@ let refresh_members : mut (vec member) -> () / act :=
     | i when i < vec.len members ->
       let now := match members[i].state with
         | over n -> over n
-        | old    -> match wait false members[i].pid with
-          | ended (_, status)          -> over status
-          | process.halted (_, signal) -> halted signal
-          | nobody          -> over 127
-          | process.nothing -> old
+        | old    -> match os.wait false members[i].pid with
+          | ended (_, status)     -> over status
+          | os.halted (_, signal) -> halted signal
+          | nobody                -> over 127
+          | os.nothing            -> old
       members[i].state := now
       next (i + 1)
     | _                          -> ()
@@ -302,7 +311,7 @@ let state_text : state_of -> string / act :=
   | (over 0)              -> "Done"
   | (over n) when 384 < n -> signal_text (n - 384)
   | (over n)              -> "Done(${n})"
-  | (halted signal) -> match process.name_of signal with
+  | (halted signal) -> match os.name_of signal with
     | some name -> "Stopped(SIG${name})"
     | none      -> "Stopped"
 
@@ -352,3 +361,541 @@ let {pub} clean : u32 -> mut shell -> () / act :=
           next i
         | _              -> next (i + 1)
     | _                         -> ()
+
+// Runs the commands of the signals that came.
+let {pub} check : mut shell -> () / run :=
+  | s when s.heard = 0 -> ()
+  // One that comes again and again runs its commands once here, so that the shell goes on.
+  | s -> loop s.heard with
+    | wanted ->
+      let came := os.arrived ()
+      match came & wanted & (s.busy ^ 0xffffffffffffffff) with
+        | 0   -> ()
+        | set ->
+          let signal := take set
+          fire signal s
+          next (set ^ os.bit signal)
+
+// Runs the command of one signal. $? is the same before and after.
+let {pub} fire : u32 -> mut shell -> () / run :=
+  | signal s -> match command_of signal s with
+    // An interactive shell leaves what it does.
+    | none -> match signal with
+      | 2 ->
+        tell "\n"
+        s.status := 386
+        fail (stop (ends := false, status := 386))
+      | _ -> ()
+    | some text when 0 < str.len (view text) ->
+      let status := s.status
+      let outer  := s.in_trap
+      let leave  := mem.replace s.leave staying
+      let busy   := s.busy
+      s.in_trap := some status
+      s.busy := busy | os.bit signal
+      run.text (view text) s
+      s.in_trap := outer
+      s.busy := busy
+      match ref s.leave with
+        | staying ->
+          s.leave := leave
+          (
+            s.status := status;
+          )
+        | _       -> ()
+    | some _ -> ()
+
+let {pub} command_of : u32 -> ref shell -> option string / work :=
+  | n s when n < vec.len s.traps -> match ref s.traps[n] with
+    | some text -> some "${view text}"
+    | none      -> none
+  | _ _ -> none
+
+// Gives the signal a command, an empty one to ignore it, or none for what it usually does.
+let {pub} set : u32 -> option string -> mut shell -> () / act :=
+  | signal command s ->
+    own s
+    loop () with
+      | () when vec.len s.traps ≤ signal ->
+        push none s.traps
+        next ()
+      | () -> ()
+    let bit := os.bit signal
+    s.deaf := s.deaf & (bit ^ 0xffffffffffffffff)
+    // A new command does not wait for the end of the old one.
+    s.busy := s.busy & (bit ^ 0xffffffffffffffff)
+    let how := match ref command with
+      | some text when 0 < str.len (view text) -> caught
+      | some _ -> ignored
+      | none   -> usual_of signal s
+    match signal < vec.len s.traps with
+      | true  -> (
+        s.traps[signal] := command;
+      )
+      | false -> ()
+    match signal with
+      | 0 -> ()
+      | _ -> answer how signal s
+
+let answer : response -> u32 -> mut shell -> () / act :=
+  | how signal s ->
+    let bit := os.bit signal
+    s.heard := match how with
+      | caught -> (s.heard | bit)
+      | _      -> s.heard & (bit ^ 0xffffffffffffffff)
+    respond signal how
+    block (s.mask | s.heard)
+
+// What a signal without a trap does. An interactive shell does not die of some.
+let usual_of : u32 -> ref shell -> response / act :=
+  | signal s -> match decide_bool (¬((s.deaf | s.calm) & os.bit signal = 0)) with
+    | true when signal = 2 ∧ s.deaf & 2 = 0 -> caught
+    | true  -> ignored
+    | false -> usual
+
+// The first trap of a subshell makes it forget those of the shell around it.
+let own : mut shell -> () / work :=
+  | s when s.stale = true ->
+    s.stale := false
+    loop 0 with
+      | i when i < vec.len s.traps ->
+        let is_command := match ref s.traps[i] with
+          | some text -> 0 < str.len (view text)
+          | none      -> false
+        match is_command with
+          | true  -> (
+            s.traps[i] := none;
+          )
+          | false -> ()
+        next (i + 1)
+      | _                          -> ()
+  | _                     -> ()
+
+// In a subshell signals with a command do again what they usually do.
+let {pub} drop_traps : mut shell -> () / act :=
+  | s ->
+    loop 1 with
+      | 65 -> ()
+      | n  ->
+        match s.heard & os.bit n with
+          | 0 -> ()
+          | _ -> respond n usual
+        next (n + 1)
+    s.heard := 0
+    s.stale := true
+    s.in_trap := none
+    s.busy := 0
+    block s.mask
+
+// An interactive shell lives on when a terminal sends its signals, and programs that it
+// starts do not. This goes for the signals of the set from now on, or no longer.
+let {pub} calm : bool -> u64 -> mut shell -> () / act :=
+  | on set s -> loop 1 with
+    | 32     -> ()
+    | signal ->
+      let bit := os.bit signal
+      match set & bit with
+        | 0 -> ()
+        | _ ->
+          s.calm := match on with
+            | true  -> (s.calm | bit)
+            | false -> s.calm & (bit ^ 0xffffffffffffffff)
+          match command_of signal s with
+            | some _ -> ()
+            | none   -> answer (usual_of signal s) signal s
+      next (signal + 1)
+
+// TERM, INT and QUIT.
+let {pub} enders : u64 := 0x4006
+
+// TSTP, TTIN and TTOU, with which a terminal halts programs.
+let {pub} stoppers : () -> u64 / act :=
+  | () ->
+    let stop := match os.by_name "TSTP" with
+      | some n -> n
+      | none   -> 20
+    os.bit stop | os.bit 21 | os.bit 22
+
+// Remembers the signals that are ignored at the start of the shell. On macOS Lyren itself
+// waits for BUS and SEGV, which have to end the shell as they end any program.
+let {pub} find_deaf : mut shell -> () / act :=
+  | s -> loop 1 with
+    | 32 -> ()
+    | n  ->
+      match os.handler_of n with
+        | 0 -> ()
+        | 1 -> (
+          s.deaf := s.deaf | os.bit n;
+        )
+        | _ -> respond n usual
+      next (n + 1)
+
+// The place of the job that the word names, as %1, %+, %-, %name or %?text.
+let find : str -> ref shell -> option u32 / work :=
+  | word s ->
+    let (first, second) := leading s
+    let place := match word with
+      | "%"  -> first
+      | "%%" -> first
+      | "%+" -> first
+      | "%-" -> second
+      | _    -> match (behind "%?" word, behind "%" word) with
+        | (some part, _) -> by_text false part s
+        | (_, some rest) -> match number rest with
+          | some n -> place_of n 0 s
+          | none   -> by_text true rest s
+        | _              -> 0xffffffff
+    match place < vec.len s.jobs with
+      | true  -> some place
+      | false -> none
+
+let by_text : bool -> str -> ref shell -> u32 / work :=
+  | at_start part s -> loop 0 with
+    | i when i < vec.len s.jobs ->
+      let text := view s.jobs[i].text
+      let fits := match at_start with
+        | true  -> begins part text
+        | false -> within part text
+      match fits with
+        | true  -> i
+        | false -> next (i + 1)
+    | _                         -> 0xffffffff
+
+// The builtins: jobs, fg, bg, wait, kill, trap and times
+
+let {pub} jobs : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "lp" words s with
+    | none -> ()
+    | some (found, at) ->
+      refresh s
+      let long := holds "l" (view found)
+      let pids := holds "p" (view found)
+      match at < vec.len words with
+        | true  -> each_word at words (
+          | word s -> match find word s with
+            | some place -> show long pids place s
+            | none       -> no_job word s
+        ) s
+        // Jobs that are over and that the user has seen are only there for wait.
+        | false -> loop 0 with
+          | i when i < vec.len s.jobs ->
+            match (state_of_all s.jobs[i].members, s.jobs[i].told) with
+              | (over _, true) -> ()
+              | _              -> show long pids i s
+            next (i + 1)
+          | _                         -> ()
+      clean 0 s
+
+let no_job : str -> mut shell -> () / run :=
+  | word s -> fault 1 "${word}: no such job" s
+
+let show : bool -> bool -> u32 -> mut shell -> () / act :=
+  | _ true i s when i < vec.len s.jobs -> say "${pid_of s.jobs[i].members 0}\n" s
+  | long _ i s ->
+    let line := line_of long i s
+    say "${line}\n" s
+    set_told i s
+
+let last_pid : u32 -> ref shell -> i32 / work :=
+  | i s when i < vec.len s.jobs ->
+    pid_of s.jobs[i].members (vec.len s.jobs[i].members - 1)
+  | _ _ -> 0
+
+// The job of fg or bg, or none after a message.
+let chosen : ref (vec string) -> u32 -> mut shell -> option u32 / run :=
+  | words at s ->
+    refresh s
+    let word := match at < vec.len words with
+      | true  -> nth at words
+      | false -> "%"
+    match (s.controls, find word s) with
+      | (true, some place) -> some place
+      | (true, none) ->
+        no_job word s
+        none
+      | _ ->
+        fault 1 "there is no job control" s
+        none
+
+let {pub} fg : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match chosen words (first_operand words) s with
+    | none   -> ()
+    | some i -> match take_at i s.jobs with
+      | none     -> ()
+      | some one ->
+        say "${one.text}\n" s
+        to_front one.group s
+        go_on one.group
+        (
+          s.status := wait_front one.members (view one.text) s;
+        )
+
+// Lets a group run again.
+let go_on : i32 -> () / (diverge, io) :=
+  | group ->
+    let _ := os.send (os.choose (i32 18) 19) (0 - group)
+    ()
+
+let {pub} bg : ref (vec string) -> mut shell -> () / run :=
+  | words s -> loop first_operand words with
+    | at ->
+      match chosen words at s with
+        | none -> ()
+        | some i when i < vec.len s.jobs ->
+          s.jobs[i].age := next_age s
+          s.jobs[i].told := false
+          s.jobs[i].behind := true
+          let line    := "[${s.jobs[i].number}] ${view s.jobs[i].text}\n"
+          let group   := s.jobs[i].group
+          let members := mut s.jobs[i].members
+          loop 0 with
+            | k when k < vec.len members ->
+              match members[k].state with
+                | halted _ -> (
+                  members[k].state := running;
+                )
+                | _        -> ()
+              next (k + 1)
+            | _                          -> ()
+          s.background := last_pid i s
+          say line s
+          go_on group
+        | some _ -> ()
+      match at + 1 < vec.len words with
+        | true  -> next (at + 1)
+        | false -> ()
+
+let {pub} wait : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    let at    := first_operand words
+    let child := bit (child_signal ())
+    block (s.mask | s.heard | child)
+    let signal := match at < vec.len words with
+      | true  -> wait_named at words s
+      | false -> wait_all s
+    block (s.mask | s.heard)
+    match signal with
+      | none   -> ()
+      | some n ->
+        s.status := 384 + n
+        fire n s
+
+// The answer is the signal that ended the wait, if one did.
+let wait_all : mut shell -> option u32 / act :=
+  | s -> loop 0 with
+    | i when i < vec.len s.jobs ∧ s.lent_jobs = false -> match until_over i s with
+      | none   -> next (i + 1)
+      | some n -> some n
+    | _ ->
+      match s.lent_jobs with
+        | true  -> ()
+        | false -> vec.truncate 0 s.jobs
+      s.status := 0
+      none
+
+let wait_named : u32 -> ref (vec string) -> mut shell -> option u32 / run :=
+  | at words s -> loop at with
+    | at when at < vec.len words ->
+      let word  := nth at words
+      let place := match begins "%" word with
+        | true  -> find word s
+        | false -> match number word with
+          | some n -> loop 0 with
+            | i when i < vec.len s.jobs -> match last_pid i s with
+              | pid when pid = i32 (n & 0x7fffffff) -> some i
+              | _                                   -> next (i + 1)
+            | _                         -> none
+          | none   -> none
+      match place with
+        | some i when i < vec.len s.jobs ∧ s.lent_jobs = false ->
+          match until_over i s with
+            | some n -> some n
+            | none   ->
+              let pipe_fails := has shell.pipe_fails s
+              match take_at i s.jobs with
+                | some one -> (
+                  s.status := status_of pipe_fails one.members;
+                )
+                | none     -> ()
+              next (at + 1)
+        | _ ->
+          s.status := 127
+          next (at + 1)
+    | _                          -> none
+
+let until_over : u32 -> mut shell -> option u32 / act :=
+  | i s ->
+    refresh s
+    match state_at i s with
+      | over _ -> none
+      | _ ->
+        let child  := child_signal ()
+        let signal := take (s.heard | bit child)
+        match decide_bool (signal = child ∧ s.heard & bit child = 0) with
+          | true  -> until_over i s
+          | false -> some signal
+
+let state_at : u32 -> ref shell -> shell.state_of / work :=
+  | i s when i < vec.len s.jobs -> state_of_all s.jobs[i].members
+  | _ _ -> over 127
+
+// The number of a signal from its name or its number.
+let signal_of : str -> option u32 / act :=
+  | word -> match number word with
+    | some n when n < 65 -> some n
+    | some _             -> none
+    | none -> match behind "SIG" word with
+      | some name -> by_name name
+      | none      -> by_name word
+
+let {pub} kill : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    let word := nth 1 words
+    match word with
+      | "-l" -> match 2 < vec.len words with
+        | true  -> each_word 2 words (| word s -> name_signal word s) s
+        | false -> loop 1 with
+          | n -> match os.name_of n with
+            | some name ->
+              say "${name}\n" s
+              next (n + 1)
+            | none -> ()
+      | "-s" when 2 < vec.len words -> send_all (nth 2 words) 3 words s
+      | "--" -> send_all "TERM" 2 words s
+      | _    -> match behind "-" word with
+        | some name -> send_all name   2 words s
+        | none      -> send_all "TERM" 1 words s
+
+let name_signal : str -> mut shell -> () / run :=
+  | word s ->
+    let n := match number word with
+      | some n when 384 < n -> n - 384
+      | some n when 128 < n -> n - 128
+      | some n              -> n
+      | none                -> 0
+    match name_of n with
+      | some name when 0 < n -> say "${name}\n" s
+      | _                    -> fault 1 "kill: ${word}: no such signal" s
+
+let send_all : str -> u32 -> ref (vec string) -> mut shell -> () / run :=
+  | name from words s ->
+    let signal := match name with
+      | "0"  -> some 0
+      | name -> signal_of name
+    let from := match words with
+      | words when from < vec.len words ∧ nth from words = "--" -> from + 1
+      | _                                                       -> from
+    match signal with
+      | some signal when from < vec.len words ->
+        each_word from words (| word s -> send (i32 (signal & 127)) word s) s
+      | some _ -> fault 2 "kill: no process" s
+      | none   -> fault 2 "kill: ${name}: no such signal" s
+
+let send : i32 -> str -> mut shell -> () / run :=
+  | signal word s ->
+    let given := match begins "%" word with
+      | true  -> match find word s with
+        | none       -> err 3
+        | some place -> os.send signal (target place s)
+      | false -> match behind "-" word with
+        | some rest -> to_number true  signal rest
+        | none      -> to_number false signal word
+    match given with
+      | ok _    -> ()
+      | err why ->
+        let why := os.message why
+        fault 1 "kill: ${word}: ${why}" s
+
+// The group of a job for kill, or its last process without job control.
+let target : u32 -> ref shell -> i32 / work :=
+  | i s when i < vec.len s.jobs -> match s.jobs[i].group with
+    | 0     -> last_pid i s
+    | group -> 0 - group
+  | _ _ -> 0
+
+let to_number : bool -> i32 -> str -> result i32 u32 / act :=
+  | to_group signal word -> match number word with
+    | none   -> err 3
+    | some n ->
+      let pid := i32 (n & 0x7fffffff)
+      match to_group with
+        | true  -> os.send signal (0 - pid)
+        | false -> os.send signal pid
+
+let {pub} trap_words : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    // A bad signal does not end the shell.
+    s.special := false
+    match options "p" words s with
+      | none -> ()
+      | some (found, at) ->
+        let prints := holds "p" (view found)
+        match at < vec.len words with
+          | false -> loop 0 with
+            | 65 -> ()
+            | n  ->
+              show_trap prints n s
+              next (n + 1)
+          | true  -> match prints with
+            | true  -> each_word at words (
+              | word s -> match signal_of word with
+                | some n -> show_trap true n s
+                | none   -> bad_signal word s
+            ) s
+            | false -> match number (nth at words) with
+              | some _ -> set_each false "" at words s
+              | none   -> match nth at words with
+                | "-"  -> set_each false ""   (at + 1) words s
+                | text -> set_each true  text (at + 1) words s
+
+// Gives the signals the command, or none if the first input is false.
+let set_each : bool -> str -> u32 -> ref (vec string) -> mut shell -> () / run :=
+  | given command at words s -> each_word at words (
+    | word s -> (
+      let command := match given with
+        | true  -> some "${command}"
+        | false -> none;
+      match signal_of word with
+        | none   -> bad_signal word s
+        | some n -> match is_deaf n s ∧ ¬(has shell.interactive s) with
+          | true  -> ()
+          | false -> set n command s
+    )
+  ) s
+
+let bad_signal : str -> mut shell -> () / run :=
+  | word s -> fault 1 "trap: ${word}: no such signal" s
+
+let show_trap : bool -> u32 -> mut shell -> () / act :=
+  | all n s -> match name_of n with
+    | none -> ()
+    | some name ->
+      let deaf := is_deaf n s
+      match command_of n s with
+        | some text             -> say "trap -- ${quote (view text)} ${name}\n" s
+        | none when deaf = true -> say "trap -- '' ${name}\n" s
+        | none -> match all with
+          | true  -> say "trap -- - ${name}\n" s
+          | false -> ()
+
+// The time that the shell took and the time of its children.
+let {pub} times : mut shell -> () / act :=
+  | s ->
+    let at := os.room 32
+    let _  := with unsafe
+      c.times at
+    let a := minutes (load at)
+    let b := minutes (load (at + 8))
+    let d := minutes (load (at + 16))
+    let e := minutes (load (at + 24))
+    os.release at
+    say "${a} ${b}\n${d} ${e}\n" s
+
+// From hundredths of a second.
+let minutes : u64 -> string / work :=
+  | ticks ->
+    let part := mod ticks 100
+    let zero := match part < 10 with
+      | true  -> "0"
+      | false -> ""
+    "${div ticks 6000}m${mod (div ticks 100) 60}.${zero}${part}s"

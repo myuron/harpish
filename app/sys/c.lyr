@@ -45,23 +45,23 @@ let {pub} free : u64 -> () / unsafe := match env.target.name with
       failure    := "infallible"
     )
 
-let {pub} memset : u64 -> i32 -> u64 -> u64 / unsafe := match env.target.name with
+let {pub} wmemset : u64 -> u32 -> u64 -> u64 / unsafe := match env.target.name with
   | "x64_linux"     ->
     foreign (
-      symbol     := "memset",
+      symbol     := "wmemset",
       target     := "x86_64-linux-none",
       convention := "sysv64",
       failure    := "infallible"
     )
   | "aarch64_macos" ->
     foreign (
-      symbol     := "memset",
+      symbol     := "wmemset",
       target     := "aarch64-macos",
       convention := "aapcs64",
       failure    := "infallible"
     )
 
-let {pub} memcmp : u64 -> u64 -> u64 -> i32 / unsafe := match env.target.name with
+let {pub} memcmp : u64 -> u64 -> u64 -> u32 / unsafe := match env.target.name with
   | "x64_linux"     ->
     foreign (
       symbol     := "memcmp",
@@ -204,6 +204,23 @@ let {pub} execve : u64 -> u64 -> u64 -> i32 / unsafe := match env.target.name wi
       convention := "aapcs64",
       failure    := "infallible"
     )
+
+let {pub} posix_spawn : u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u32 / unsafe :=
+  match env.target.name with
+    | "x64_linux"     ->
+      foreign (
+        symbol     := "posix_spawn",
+        target     := "x86_64-linux-none",
+        convention := "sysv64",
+        failure    := "infallible"
+      )
+    | "aarch64_macos" ->
+      foreign (
+        symbol     := "posix_spawn",
+        target     := "aarch64-macos",
+        convention := "aapcs64",
+        failure    := "infallible"
+      )
 
 let {pub} waitpid : i32 -> u64 -> i32 -> i32 / unsafe := match env.target.name with
   | "x64_linux"     ->

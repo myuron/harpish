@@ -7,12 +7,13 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.deps.(
-  app.letters.(between, char_at, code_at, is_name),
-  app.octets.(bytes_of, text_of),
-  app.texts.(begins, pair, pieces, trimmed, within),
-  app.rows.(work),
+  app.rows.(cons, list, nil, work),
+  app.texts.(
+    begins, between, bytes_of, char_at, code_at, is_name, pair, pieces, text_of,
+    trimmed, within
+  ),
 )
-let env.std.(list.(cons, list, nil), testing.(expect, it, suite))
+let env.std.testing.(expect, it, suite)
 
 let joined : list string -> string / work :=
   | nil                 -> ""
@@ -22,8 +23,8 @@ let main :=
   | () -> with suite
     with it "cuts at bytes"
       expect (joined (pieces 58 "a::b")) "a--b-"
-      expect (trimmed " \t a b \n") "a b"
-      expect (trimmed "") ""
+      expect "${trimmed " \t a b \n"}" "a b"
+      expect "${trimmed ""}" ""
       match pair "a=b=c" with
         | some (name, value) -> expect "${name} ${value}" "a b=c"
         | none               -> expect "nothing" "a pair"
