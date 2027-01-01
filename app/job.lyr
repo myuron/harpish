@@ -109,7 +109,9 @@ let {pub} wait_front : vec member -> str -> mut shell -> u32 / act :=
       | false -> 0
     loop 0 with
       | i when i < vec.len members ->
-        let found := wait_one members[i].pid s
+        let found := match members[i].state with
+          | over n -> over n
+          | _      -> wait_one members[i].pid s
         members[i].state := found
         next (i + 1)
       | _                          -> ()
@@ -172,7 +174,7 @@ let tell_end : u32 -> ref shell -> () / act :=
 // Jobs
 
 // Puts the processes among the jobs, in the background or halted. The answer is the number of the job.
-let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / work :=
+let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / act :=
   | behind group members text s ->
     match s.lent_jobs with
       | true  ->
@@ -180,7 +182,13 @@ let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / work 
         (
           s.lent_jobs := false;
         )
-      | false -> ()
+      | false -> refresh s
+    // No script asks for so many jobs that ended.
+    match (4096 < vec.len s.jobs, place_over 0 s) with
+      | (true, true) ->
+        let _ := take_at 0 s.jobs
+        ()
+      | _            -> ()
     // One more than the greatest number in use.
     let number := loop (0, 1) with
       | (i, n) when i < vec.len s.jobs -> match s.jobs[i].number with
@@ -203,6 +211,12 @@ let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / work 
       )
     ) s.jobs
     number
+
+let place_over : u32 -> ref shell -> bool / work :=
+  | i s when i < vec.len s.jobs -> match state_of_all s.jobs[i].members with
+    | over _ -> true
+    | _      -> false
+  | _ _ -> false
 
 let {pub} next_age : ref shell -> u32 / work :=
   | s -> loop (0, 1) with

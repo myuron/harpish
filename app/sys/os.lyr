@@ -16,9 +16,9 @@ let env.package.(
 // Linux or macOS, which number some things in their own way.
 let {pub} choose : a -> a -> a / io :=
   | linux mac -> with unsafe
-    match c.one_on_mac 1 with
-      | 1 -> mac
-      | _ -> linux
+    match c.argv_place () < 0x100000000 with
+      | true  -> linux
+      | false -> mac
 
 let {pub} errno : () -> u32 / (diverge, io) :=
   | () -> with unsafe
@@ -36,7 +36,7 @@ let {pub} message : u32 -> string / act :=
 let {pub} string_at : u64 -> string / act :=
   | at -> with unsafe
     let into : vec u8 := mut (vec.empty ())
-    gather at (c.strlen at) into
+    gather at (c.memchr at 0 0x7fffffff - at) into
     octets.text_of (vec.view into)
 
 // A copy for C. release gives it back, and a child that runs another program leaves
@@ -119,6 +119,7 @@ let line_back : i32 -> mut (vec u8) -> bool -> bool / act :=
 let line_slowly : i32 -> mut (vec u8) -> bool -> bool / act :=
   | fd into found -> match read_some fd 1 into with
     | ok 0  -> found
+    | err 4 -> line_slowly fd into found
     | err _ -> found
     | ok _  -> match ends_line into with
       | true  -> true

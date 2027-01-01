@@ -532,6 +532,9 @@ let arms_from : mut source -> list arm -> list arm / reading :=
             step s
             let e := next s
             step s
+            match decide_bool (e = 59 ∨ e = 38) with
+              | true  -> ()
+              | false -> broken "unexpected \";\"" s
             let falls := decide_bool (e = 38)
             arms_from s (
               cons (arm_of (patterns := patterns, body := body, falls := falls), done)

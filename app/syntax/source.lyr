@@ -205,7 +205,13 @@ let leave_splices : mut source -> () / act :=
 
 // The text from one place to another.
 let {pub} piece : u32 -> u32 -> ref source -> string / work :=
-  | from to s -> between (builder.view s.text) from to
+  | from to s ->
+    let data := vec.view s.text.octets
+    match from ≤ to ∧ to ≤ slice.len data with
+      | true  -> match str.from_utf8 data[from..to] with
+        | ok part -> "${part}"
+        | err _   -> ""
+      | false -> ""
 
 // Forgets the text in front of the place, which has run.
 let {pub} forget : mut source -> () / act :=

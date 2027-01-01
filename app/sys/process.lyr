@@ -49,8 +49,10 @@ let {pub} news := (
   | halted (i32, u32)
 )
 
-// Waits for the process, or any one for -1. With blocking false it only looks.
+// Waits for the process. With blocking false it only looks. A process that could not start
+// has a number below 0.
 let {pub} wait : bool -> i32 -> news / act :=
+  | _ pid when pid < 0 -> nobody
   | blocking pid -> with unsafe
     let flags := match blocking with
       | true  -> i32 2
@@ -122,9 +124,14 @@ let {pub} response := (
   | caught
 )
 
+// The news of a child always comes, as the shell could not wait without it, and lets reads
+// go on. Programs get what is usual for it.
 let {pub} respond : u32 -> response -> () / act :=
   | signal how ->
-    let handler := match how with
+    let child    := child_signal ()
+    let is_child := decide_bool (signal = child)
+    let handler  := match how with
+      | _ when is_child = true -> os.symbol "getpid"
       | usual   -> 0
       | ignored -> 1
       // Any function of C that does no harm.
@@ -132,6 +139,10 @@ let {pub} respond : u32 -> response -> () / act :=
     with unsafe
       let at := blank ()
       store at handler
+      match is_child with
+        | false -> ()
+        // SA_RESTART
+        | true  -> store (at + choose 136 12) (choose (u64 0x10000000) 2)
       let _ := sigaction (number signal) at 0
       release at
 

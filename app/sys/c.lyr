@@ -77,22 +77,6 @@ let {pub} memcmp : u64 -> u64 -> u64 -> i32 / unsafe := match env.target.name wi
       failure    := "infallible"
     )
 
-let {pub} strlen : u64 -> u64 / unsafe := match env.target.name with
-  | "x64_linux"     ->
-    foreign (
-      symbol     := "strlen",
-      target     := "x86_64-linux-none",
-      convention := "sysv64",
-      failure    := "infallible"
-    )
-  | "aarch64_macos" ->
-    foreign (
-      symbol     := "strlen",
-      target     := "aarch64-macos",
-      convention := "aapcs64",
-      failure    := "infallible"
-    )
-
 let {pub} memchr : u64 -> i32 -> u64 -> u64 / unsafe := match env.target.name with
   | "x64_linux"     ->
     foreign (
@@ -369,37 +353,22 @@ let {pub} fcntl :
         failure    := "infallible"
       )
 
-let {pub} stat : u64 -> u64 -> i32 / unsafe := match env.target.name with
-  | "x64_linux"     ->
-    foreign (
-      symbol     := "stat",
-      target     := "x86_64-linux-none",
-      convention := "sysv64",
-      failure    := "infallible"
-    )
-  | "aarch64_macos" ->
-    foreign (
-      symbol     := "stat",
-      target     := "aarch64-macos",
-      convention := "aapcs64",
-      failure    := "infallible"
-    )
-
-let {pub} lstat : u64 -> u64 -> i32 / unsafe := match env.target.name with
-  | "x64_linux"     ->
-    foreign (
-      symbol     := "lstat",
-      target     := "x86_64-linux-none",
-      convention := "sysv64",
-      failure    := "infallible"
-    )
-  | "aarch64_macos" ->
-    foreign (
-      symbol     := "lstat",
-      target     := "aarch64-macos",
-      convention := "aapcs64",
-      failure    := "infallible"
-    )
+let {pub} fstatat : i32 -> u64 -> u64 -> i32 -> i32 / unsafe :=
+  match env.target.name with
+    | "x64_linux"     ->
+      foreign (
+        symbol     := "fstatat",
+        target     := "x86_64-linux-none",
+        convention := "sysv64",
+        failure    := "infallible"
+      )
+    | "aarch64_macos" ->
+      foreign (
+        symbol     := "fstatat",
+        target     := "aarch64-macos",
+        convention := "aapcs64",
+        failure    := "infallible"
+      )
 
 let {pub} faccessat : i32 -> u64 -> i32 -> i32 -> i32 / unsafe :=
   match env.target.name with
@@ -741,29 +710,13 @@ let {pub} limit : i32 -> u64 -> i32 / unsafe := match env.target.name with
       failure    := "infallible"
     )
 
-// 1 for the input 1 on macOS and 0 on Linux, as the arms of a match can only choose a
-// function of C.
-let {pub} one_on_mac : i32 -> i32 / unsafe := match env.target.name with
-  | "x64_linux"     ->
-    foreign (
-      symbol     := "isalpha",
-      target     := "x86_64-linux-none",
-      convention := "sysv64",
-      failure    := "infallible"
-    )
-  | "aarch64_macos" ->
-    foreign (
-      symbol     := "abs",
-      target     := "aarch64-macos",
-      convention := "aapcs64",
-      failure    := "infallible"
-    )
-
-// Only on macOS the place of argv. The function on Linux is any other one.
+// On macOS the place of argv, which lies above 4 GiB. On Linux the number of the user,
+// which is smaller. So this also tells the systems apart, as the arms of a match can only
+// choose a function of C.
 let {pub} argv_place : () -> u64 / unsafe := match env.target.name with
   | "x64_linux"     ->
     foreign (
-      symbol     := "localeconv",
+      symbol     := "getuid",
       target     := "x86_64-linux-none",
       convention := "sysv64",
       failure    := "infallible"

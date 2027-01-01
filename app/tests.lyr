@@ -49,38 +49,72 @@ let whole : u32 -> u32 -> ref (vec string) -> option bool / act :=
       | 3 when is_binary b = true -> binary a b c
       | 3 when a = "!"            -> opposite (whole (from + 1) to words)
       | 3 when a = "(" ∧ c = ")"  -> whole (from + 1) (to - 1) words
-      | _                         -> either from to words
+      | 4 when a = "!"            -> opposite (whole (from + 1) to words)
+      | _ ->
+        let at    := mut from
+        let found := any at to words
+        match decide_bool (u32 at = to) with
+          | true  -> some found
+          | false -> none
 
 let opposite : option bool -> option bool :=
   | (some yes) -> some (¬yes)
   | none       -> none
 
-// Longer conditions: -o, then -a, then !.
-let either : u32 -> u32 -> ref (vec string) -> option bool / act :=
-  | from to words -> match find "-o" (from + 1) to words with
-    | some at -> both false (whole from at words) (whole (at + 1) to words)
-    | none    -> match find "-a" (from + 1) to words with
-      | some at -> both true (whole from at words) (whole (at + 1) to words)
-      | none    ->
-        let a := word from words
-        let z := word (to - 1) words
-        match a with
-          | "!"              -> opposite (whole (from + 1) to words)
-          | "(" when z = ")" -> whole (from + 1) (to - 1) words
-          | _                -> none
+// Longer conditions from the left to the right: -o, then -a, then !. The place moves on,
+// and far behind the end if the words make no sense.
+let any : mut u32 -> u32 -> ref (vec string) -> bool / act :=
+  | at to words ->
+    let first := every at to words
+    loop first with
+      | found -> match word (u32 at) words with
+        | "-o" ->
+          at := at + 1
+          let more := every at to words
+          next (found ∨ more)
+        | _    -> found
 
-let both : bool -> option bool -> option bool -> option bool :=
-  | true (some x) (some y)  -> some (x ∧ y)
-  | false (some x) (some y) -> some (x ∨ y)
-  | _ _ _ -> none
+let every : mut u32 -> u32 -> ref (vec string) -> bool / act :=
+  | at to words ->
+    let first := one at to words
+    loop first with
+      | found -> match word (u32 at) words with
+        | "-a" ->
+          at := at + 1
+          let more := one at to words
+          next (found ∧ more)
+        | _    -> found
 
-let find : str -> u32 -> u32 -> ref (vec string) -> option u32 / work :=
-  | wanted i to words when i + 1 < to ->
-    let here := word i words
-    match decide_bool (here = wanted) with
-      | true  -> some i
-      | false -> find wanted (i + 1) to words
-  | _ _ _ _ -> none
+let one : mut u32 -> u32 -> ref (vec string) -> bool / act :=
+  | at to words ->
+    let i     := u32 at
+    let a     := word i words
+    let b     := word (i + 1) words
+    let c     := word (i + 2) words
+    let joins := decide_bool (b = "-a" ∨ b = "-o")
+    let (size, found) := match a with
+      | _ when is_binary b = true ∧ joins = false ∧ i + 2 < to -> (u32 3, binary a b c)
+      | "!" ->
+        at := at + 1
+        let inner := one at to words
+        (0, some (¬inner))
+      | "(" ->
+        at := at + 1
+        let inner := any at to words
+        let end   := match word (u32 at) words with
+          | ")" -> some inner
+          | _   -> none
+        (1, end)
+      | _   -> match unary a b with
+        | some yes when i + 1 < to -> (2, some yes)
+        | _                        -> (1, some (0 < str.len a))
+    match found with
+      | some found ->
+        at := at + size
+        found
+      | none ->
+        at := 0x40000000
+        false
 
 let unary : str -> str -> option bool / act :=
   | "-n" x -> some (0 < str.len x)
@@ -145,7 +179,7 @@ let binary : str -> str -> str -> option bool / act :=
   | x "-ef" y -> match (look true x, look true y) with
     | (some f, some g) -> some (decide_bool (f.device = g.device ∧ f.number = g.number))
     | _                -> some false
-  | x sign y  -> match (number x, number y) with
+  | x sign y  -> match (arithmetic.decimal x, arithmetic.decimal y) with
     | (some n, some m) -> some (
       match sign with
         | "-eq" -> decide_bool (n = m)
@@ -156,11 +190,6 @@ let binary : str -> str -> str -> option bool / act :=
         | _     -> n ≤ m
     )
     | _                -> none
-
-let number : str -> option i64 / work :=
-  | text -> match letters.code_at text 0 with
-    | 0 -> none
-    | _ -> arithmetic.signed text
 
 // A file that is there is newer than one that is not.
 let newer : str -> str -> option bool / act :=

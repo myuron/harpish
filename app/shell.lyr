@@ -10,7 +10,7 @@ let env.package.(
   ),
   syntax.tree,
   syntax.tree.(command),
-  sys.c, sys.memory, sys.os, sys.process,
+  sys.c, sys.files, sys.memory, sys.os, sys.process,
 )
 let env.package.letters
 let env.package.texts
@@ -232,6 +232,14 @@ let {pub} fault : u32 -> string -> mut shell -> () / run :=
 // Whether the signal was ignored when the shell started.
 let {pub} is_deaf : u32 -> ref shell -> bool :=
   | signal s -> decide_bool (¬(s.deaf & process.bit signal = 0))
+
+// Where to read and where to write.
+let {pub} new_pipe : mut shell -> (i32, i32) / run :=
+  | s -> match files.pipe () with
+    | ok both -> both
+    | err why ->
+      let why := os.message why
+      refuse "no pipe: ${why}" s
 
 // Variables
 

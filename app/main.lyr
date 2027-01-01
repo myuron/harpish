@@ -184,6 +184,7 @@ let greet_from : i32 -> mut shell -> () / run :=
     let over := with attempt stop
       script.all from s
     files.close fd
+    s.leave := shell.staying
     match over with
       | err why when why.ends = true -> fail why
       | _                            -> ()

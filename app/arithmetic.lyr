@@ -3,11 +3,11 @@ let env.package.letters
 let env.package.(
   letters.(between, code_at, in_name, is_digit, view),
   rows.(
-    bool, decide_bool, diverge, false, i64, mut, none, option, quot, ref, rem, some,
-    state, str, string, true, u32, work
+    bool, decide_bool, div, diverge, false, i64, mut, none, option, quot, ref, rem,
+    some, state, str, string, true, u32, u64, work
   ),
   shell.(refuse, run, shell),
-  texts.(behind, trimmed),
+  texts.(trimmed),
 )
 let env.package.shell
 
@@ -29,7 +29,6 @@ let {pub} result_of : str -> mut shell -> i64 / run :=
 let bad : str -> mut shell -> a / run :=
   | text s -> refuse "${text}: a bad sum" s
 
-// With a comma between them the last one counts.
 let whole : str -> mut u32 -> bool -> mut shell -> i64 / run :=
   | text at live s ->
     let first := choice text at live s
@@ -229,7 +228,7 @@ let single : str -> mut u32 -> bool -> mut shell -> operand / run :=
         at := to
         let word := between text from to
         match is_digit c with
-          | true  -> match constant (view word) with
+          | true  -> match signed (view word) with
             | some n -> number n
             | none   -> bad text s
           | false -> named word
@@ -250,32 +249,54 @@ let variable : str -> mut shell -> i64 / run :=
       | none   -> refuse "${name}: its value is no number" s
 
 // The number that a text is, with a sign and blanks around it.
-let {pub} signed : str -> option i64 / work :=
+let signed : str -> option i64 / work :=
   | text ->
     let text := trimmed text
-    match view text with
-      | ""   -> some 0
-      | text -> match behind "-" text with
-        | some rest -> match constant rest with
-          | some n -> some (0 - n)
-          | none   -> none
-        | none -> match behind "+" text with
-          | some rest -> constant rest
-          | none      -> constant text
+    let (minus, from) := sign_of (view text)
+    let (from, base) := base_at (view text) from
+    let (n, to, _) := digits (view text) from base
+    let n := i64 (n & 0x7fffffffffffffff) | i64 (n >> 63) << 63
+    match (minus, to) with
+      | (_, 0) -> some 0
+      | (_, to) when to < str.len (view text) ∨ to ≤ from -> none
+      | (true, _) -> some (0 - n)
+      | _         -> some n
 
-let constant : str -> option i64 / diverge :=
+// The same in the decimal system, where no number is too large.
+let {pub} decimal : str -> option i64 / work :=
   | text ->
-    let c := code_at text 0
-    let d := code_at text 1
-    match c with
-      | 48 when (d = 120 ∨ d = 88) ∧ 2 < str.len text -> digits text 2 16
-      | 48 -> digits text 0 8
-      | 0  -> none
-      | _  -> digits text 0 10
+    let text := trimmed text
+    let (minus, from) := sign_of (view text)
+    let (n, to, over) := digits (view text) from 10
+    match over ∨ to < str.len (view text) ∨ to ≤ from with
+      | true  -> none
+      | false -> match n with
+        | n when n ≤ 0x7fffffffffffffff -> match minus with
+          | true  -> some (0 - i64 n)
+          | false -> some (i64 n)
+        | _                             -> none
 
-let digits : str -> u32 -> u32 -> option i64 / diverge :=
-  | text from base -> loop (from, i64 0) with
-    | (i, n) when i < str.len text -> match letters.digit_value (code_at text i) with
-      | value when value < base -> next (i + 1, n * i64 base + i64 value)
-      | _                       -> none
-    | (_, n) -> some n
+// Whether a minus stands in front of the number, and where its digits start.
+let {pub} sign_of : str -> (bool, u32) :=
+  | text -> match code_at text 0 with
+    | 45 -> (true,  1)
+    | 43 -> (false, 1)
+    | _  -> (false, 0)
+
+// Where the digits really start, and what they count: 0x means 16, and 0 means 8.
+let {pub} base_at : str -> u32 -> (u32, u32) :=
+  | text from ->
+    let d := code_at text (from + 1)
+    match code_at text from with
+      | 48 when (d = 120 ∨ d = 88) ∧ from + 2 < str.len text -> (from + 2, 16)
+      | 48 -> (from, 8)
+      | _  -> (from, 10)
+
+// What the digits from a place on make, where they end, and whether it is too much.
+let {pub} digits : str -> u32 -> u32 -> (u64, u32, bool) / diverge :=
+  | text from base -> loop (from, u64 0, false) with
+    | (i, n, over) -> match letters.digit_value (code_at text i) with
+      | value when value < base ->
+        let more := n * u64 base + u64 value
+        next (i + 1, more, over ∨ div more (u64 base) < n)
+      | _                       -> (n, i, over)

@@ -59,12 +59,17 @@ let one_item : ref item -> mut shell -> () / run :=
             chain links (view text) true s
           )
         ) s
-        let number := job.add_job true pid (job.alone pid) (view text) s
-        s.background := pid
-        s.status := 0
-        match has shell.interactive s ∧ ¬s.subshell with
-          | true  -> tell "[${number}] ${pid}\n"
-          | false -> ()
+        match 0 < pid with
+          | false -> (
+            s.status := 127;
+          )
+          | true  ->
+            let number := job.add_job true pid (job.alone pid) (view text) s
+            s.background := pid
+            s.status := 0
+            match has shell.interactive s ∧ ¬s.subshell with
+              | true  -> tell "[${number}] ${pid}\n"
+              | false -> ()
 
 // Runs commands in a copy of the shell, and gives its number to the shell.
 let {pub} child : bool -> i32 -> (mut shell -> () / run) -> mut shell -> i32 / act :=
@@ -122,6 +127,7 @@ let chain : ref (list link) -> str -> bool -> mut shell -> () / run :=
                 | _ -> 0;
             )
             | false -> ()
+      trap.check s
       match stays s with
         | true  -> chain rest text false s
         | false -> ()
@@ -170,9 +176,7 @@ let piped :
       | _   -> false
     let (from, to) : (i32, i32) := match is_last with
       | true  -> (-1, -1)
-      | false -> match pipe () with
-        | ok both -> both
-        | err _   -> (-1, -1)
+      | false -> shell.new_pipe s
     let group := job.pid_of members 0
     let pid   := child true group (
       | s -> (
@@ -236,17 +240,27 @@ let command : ref tree.command -> mut shell -> () / run :=
       | tree.compound (body := body, redirects := redirects, line := line) ->
         s.line := line
         let mark := vec.len s.saved
-        match redirect.all redirects false s with
+        match guarded redirects false mark s with
           | false ->
             redirect.finish false mark s
-            (
-              s.status := 1;
-            )
+            s.status := 1
+            test_exit s
           | true  ->
             let over := with attempt stop
               compound body s
             redirect.finish false mark s
             again over
+
+// The redirections, which an error in a word takes back.
+let guarded : ref (list tree.redirect) -> bool -> u32 -> mut shell -> bool / run :=
+  | redirects stays mark s ->
+    let made := with attempt stop
+      redirect.all redirects stays s
+    match made with
+      | ok good -> good
+      | err why ->
+        redirect.finish false mark s
+        fail why
 
 let again : result () stop -> () / fail stop :=
   | (ok _)    -> ()
@@ -290,7 +304,11 @@ let compound : ref tree.body -> mut shell -> () / run :=
     match words with
       | some words -> expand.all_fields words values s
       | none       -> operands.copy_all 0 s.parameters values
-    s.status := 0
+    match vec.len values with
+      | 0 -> (
+        s.status := 0;
+      )
+      | _ -> ()
     s.loops := s.loops + 1
     loop 0 with
       | i when i < vec.len values ->
@@ -371,6 +389,9 @@ let fall : ref (list arm) -> mut shell -> () / run :=
   | nil _ -> ()
   | (cons (arm_of (patterns := _, body := body, falls := falls), rest)) s ->
     match body with
+      | nil when falls = false -> (
+        s.status := 0;
+      )
       | nil  -> ()
       | list -> items list s
     match falls ∧ stays s with
@@ -402,6 +423,9 @@ let simple :
           match operands.kind_of (nth 0 fields) with
             | operands.special ->
               assign_all assigned s
+              match nth 0 fields with
+                | "exec" -> export_all assigned s
+                | _      -> ()
               s.special := true
               with_redirects bare redirects last fields old s
             | _ ->
@@ -466,6 +490,13 @@ let assign_all : ref (list assignment) -> mut shell -> () / run :=
     assign (view name) made s
     assign_all rest s
 
+// The program of exec gets the assignments in front of it.
+let export_all : ref (list assignment) -> mut shell -> () / work :=
+  | nil _ -> ()
+  | (cons (tree.assign (name := name, value := _), rest)) s ->
+    shell.mark true false (view name) s
+    export_all rest s
+
 // A variable that an assignment in front of a command hides.
 let kept := (
   name : string,
@@ -490,7 +521,7 @@ let with_redirects :
   | assigned redirects last words old s ->
     let mark    := vec.len s.saved
     let special := s.special
-    match redirect.all redirects (last ∧ is_program words s) s with
+    match guarded redirects (last ∧ is_program words s) mark s with
       | false ->
         redirect.finish false mark s
         match special with
@@ -577,10 +608,10 @@ let {pub} execute : mut (vec string) -> mut shell -> () / run :=
   | words s ->
     let name := "${nth 0 words}"
     let path := match search.holds_slash (view name) with
-      | true  -> some "${name}"
-      | false -> match search.find (view name) s with
-        | some path -> some path
-        | none      -> none
+      | false -> search.find (view name) s
+      | true  -> match files.look true (view name) with
+        | some _ -> some "${name}"
+        | none   -> none
     match path with
       | none ->
         complain "${name}: no such command" s
@@ -616,39 +647,38 @@ let ready : mut shell -> () / act :=
 
 // What the commands write, without the line feeds at the end.
 let {pub} output_of : str -> mut shell -> string / run :=
-  | commands s -> match pipe () with
-    | err _ -> ""
-    | ok (from, to) ->
-      let controls := s.controls
-      s.controls := false
-      let pid := child false 0 (
-        | s -> (
-          files.close from;
-          connect to 1;
-          script.text commands s
-        )
-      ) s
-      s.controls := controls
-      files.close to
-      let data : vec u8 := mut (vec.empty ())
-      loop os.read_some from 65536 data with
-        | ok 0 -> ()
-        | err n when 4 < n ∨ n < 4 -> ()
-        | _                        -> next (os.read_some from 65536 data)
-      files.close from
-      let status := loop process.wait true pid with
-        | process.ended (_, status) -> status
-        | process.nobody            -> 127
-        | _                         -> next (process.wait true pid)
-      s.inner := some status
-      loop vec.len data with
-        | n when 0 < n ∧ n ≤ vec.len data -> match data[n - 1] with
-          | 10 ->
-            vec.truncate (n - 1) data
-            next (n - 1)
-          | _  -> ()
-        | _                               -> ()
-      octets.text_of (vec.view data)
+  | commands s ->
+    let (from, to) := shell.new_pipe s
+    let controls := s.controls
+    s.controls := false
+    let pid := child false 0 (
+      | s -> (
+        files.close from;
+        connect to 1;
+        script.text commands s
+      )
+    ) s
+    s.controls := controls
+    files.close to
+    let data : vec u8 := mut (vec.empty ())
+    loop os.read_some from 65536 data with
+      | ok 0 -> ()
+      | err n when 4 < n ∨ n < 4 -> ()
+      | _                        -> next (os.read_some from 65536 data)
+    files.close from
+    let status := loop process.wait true pid with
+      | process.ended (_, status) -> status
+      | process.nobody            -> 127
+      | _                         -> next (process.wait true pid)
+    s.inner := some status
+    loop vec.len data with
+      | n when 0 < n ∧ n ≤ vec.len data -> match data[n - 1] with
+        | 10 ->
+          vec.truncate (n - 1) data
+          next (n - 1)
+        | _  -> ()
+      | _                               -> ()
+    octets.text_of (vec.view data)
 
 // Traces
 

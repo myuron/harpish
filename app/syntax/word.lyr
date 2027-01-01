@@ -6,7 +6,7 @@ let env.package.(
   letters.(escaped, in_name, is_digit, starts_name),
   rows.(
     act, attempt, bool, cons, decide_bool, err, fail, false, list, mem, mut, nil, none,
-    ok, oom, option, ref, some, state, str, string, true, u32, vec, work
+    ok, oom, option, ref, some, state, str, string, true, u32, u8, vec, work
   ),
   syntax.commands, syntax.source,
   syntax.source.(broken, glance, next, next_raw, reading, source, step, syntax_error),
@@ -15,6 +15,7 @@ let env.package.(
 )
 let env.package.builder
 let env.package.letters
+let env.package.octets
 
 // Where a word stands, which says where it ends and what its quotes mean.
 let {pub} place := (
@@ -207,7 +208,9 @@ let dollar : place -> mut source -> mut heap_of -> () / reading :=
         step s
         let text := mut (builder.fresh ())
         escaped_quoted s text
-        add_part (quoted (builder.text text)) w
+        let raw : vec u8 := mut (vec.empty ())
+        octets.bytes_of (builder.view text) raw
+        add_part (quoted (octets.text_of (vec.view raw))) w
       | _ when starts_name c = true  ->
         let name := mut (builder.fresh ())
         name_into false s name

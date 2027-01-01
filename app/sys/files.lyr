@@ -30,11 +30,13 @@ let {pub} is_regular : ref file -> bool :=
 // The file, or the link itself if follow is false.
 let {pub} look : bool -> str -> option file / act :=
   | follow path -> with unsafe
-    let into  := memory.room 256
-    let name  := os.lent path
-    let given := match follow with
-      | true  -> c.stat  name into
-      | false -> c.lstat name into
+    let into := memory.room 256
+    let name := os.lent path
+    let (here, itself) := choose (-100, 0x100) (-2, 0x20)
+    let how := match follow with
+      | true  -> 0
+      | false -> itself
+    let given := c.fstatat here name into how
     let found := read_file given into
     release name
     release into
@@ -110,11 +112,15 @@ let {pub} open : way -> str -> result i32 u32 / act :=
       | err 4 -> open how path
       | other -> other
 
-// A copy of the descriptor from 10 on, which other programs do not get.
+// A copy of the descriptor from 100 on, which other programs do not get and scripts
+// hardly name, or from 10 on if there are not so many.
 let {pub} copy_away : i32 -> result i32 u32 / act :=
   | fd -> with unsafe
-    let how := choose (i32 1030) 67
-    answer (fcntl fd how 10 0 0 0 0 0 10)
+    let how  := choose (i32 1030) 67
+    let high := fcntl fd how 100 0 0 0 0 0 100
+    match 0 ≤ high with
+      | true  -> ok high
+      | false -> answer (fcntl fd how 10 0 0 0 0 0 10)
 
 // Whether the descriptor may be read, or written.
 let {pub} allows : bool -> i32 -> bool / io :=

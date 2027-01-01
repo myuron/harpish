@@ -153,18 +153,16 @@ let convert :
         match c with
           | c when c = 45 ∨ c = 48 ∨ c = 43 ∨ c = 32 ∨ c = 35 -> next (i + 1)
           | _                                                 -> i
-    let (width, i) := size_at format i words p s
+    let (minus, width, i) := size_at format i words p s
     let c := code_at format i
-    let (most, i) := match c with
+    let (free, most, i) := match c with
       | 46 -> size_at format (i + 1) words p s
-      | _  -> (i64 (-1), i)
-    shape.left := shape.left ∨ width < 0
-    shape.width := match width < 0 with
-      | true  -> u32 (0 - width & 0xffffff)
-      | false -> u32 (width & 0xffffff)
-    shape.most := match most < 0 with
+      | _  -> (true, 0, i)
+    shape.left := shape.left ∨ minus
+    shape.width := width
+    shape.most := match free with
       | true  -> 0xffffffff
-      | false -> u32 (most & 0xffffff)
+      | false -> most
     let (c, size) := char_at format i
     match c with
       | 37  -> add_char 37 p.out
@@ -195,8 +193,9 @@ let convert :
           p.ends := p.ends ∨ inner.ends;
         )
       | c when c = 100 ∨ c = 105 ∨ c = 117 ∨ c = 111 ∨ c = 120 ∨ c = 88 ->
-        let n := number_of words p s
-        put_number c n shape p
+        let signed := decide_bool (c = 100 ∨ c = 105)
+        let (minus, n) := number_of signed words p s
+        put_number c minus n shape p
       | _ ->
         p.ends := true
         fault 1 "printf: a bad conversion in ${format}" s
@@ -204,30 +203,44 @@ let convert :
 
 // A number in the format or the operand that a * takes.
 let size_at :
-  str -> u32 -> ref (vec string) -> mut printing -> mut shell -> (i64, u32) / run :=
+  str -> u32 -> ref (vec string) -> mut printing -> mut shell ->
+    (bool, u32, u32) / run :=
   | format i words p s -> match code_at format i with
     | 42 ->
-      let n := number_of words p s
-      (n, i + 1)
-    | _  -> loop (i, 0) with
-      | (i, n) -> match digit_value (code_at format i) with
-        | d when d < 10 ∧ n < 100000 -> next (i + 1, n * 10 + i64 d)
-        | _                          -> (n, i)
+      let (minus, n) := number_of true words p s
+      (minus, u32 (n & 0x7fffffff), i + 1)
+    | _  ->
+      let (n, i, _) := arithmetic.digits format i 10
+      (false, u32 (n & 0x7fffffff), i)
 
-let number_of : ref (vec string) -> mut printing -> mut shell -> i64 / run :=
-  | words p s ->
+// The number of an operand, without its sign, and whether that is a minus. One that is too
+// large becomes the largest one.
+let number_of :
+  bool -> ref (vec string) -> mut printing -> mut shell -> (bool, u64) / run :=
+  | signed words p s ->
     let text := operand words p
     let (c, size) := char_at (view text) 0
     match c with
       // '"A' is the number of the character A.
       | c when c = 34 ∨ c = 39 ->
         let d := code_at (view text) size
-        i64 d
-      | _ -> match arithmetic.signed (view text) with
-        | some n -> n
-        | none   ->
-          fault 1 "printf: ${text}: no number" s
-          0
+        (false, u64 d)
+      | _ ->
+        let text := texts.trimmed (view text)
+        let (minus, from) := arithmetic.sign_of (view text)
+        let (start, base) := arithmetic.base_at (view text) from
+        let (n, to, over) := arithmetic.digits (view text) start base
+        let most := match (signed, minus) with
+          | (true, true) -> u64 0x8000000000000000
+          | (true, _)    -> 0x7fffffffffffffff
+          | _            -> 0xffffffffffffffff
+        let over := over ∨ most < n
+        match over ∨ to < str.len (view text) ∨ (to ≤ from ∧ 0 < to) with
+          | true  -> fault 1 "printf: ${text}: no number, or too large" s
+          | false -> ()
+        match over with
+          | true  -> (minus, most)
+          | false -> (minus, n)
 
 let put_text : str -> ref shape -> mut printing -> () / work :=
   | text shape p ->
@@ -265,17 +278,16 @@ let add_many : u32 -> u32 -> mut builder -> () / work :=
       add_char c into
       next (n - 1)
 
-let put_number : u32 -> i64 -> ref shape -> mut printing -> () / work :=
-  | c n shape p ->
-    let signed := decide_bool (c = 100 ∨ c = 105)
-    let (sign, plain) := match signed with
-      | true when n < 0  -> ("-", plain_of (0 - (n + 1)) + 1)
-      // The bits of a negative number are those of -n - 1, turned over.
-      | false when n < 0 -> ("", plain_of (0 - (n + 1)) ^ 0xffffffffffffffff)
-      | _ -> match shape.sign with
-        | 43 when signed = true -> ("+", plain_of n)
-        | 32 when signed = true -> (" ", plain_of n)
-        | _                     -> ("",  plain_of n)
+let put_number : u32 -> bool -> u64 -> ref shape -> mut printing -> () / work :=
+  | c minus n shape p ->
+    let (sign, plain) := match (decide_bool (c = 100 ∨ c = 105), minus) with
+      | (true,  true) -> ("-", n)
+      | (false, true) -> ("", (n ^ 0xffffffffffffffff) + 1)
+      | (true, _)     -> match shape.sign with
+        | 43 -> ("+", n)
+        | 32 -> (" ", n)
+        | _  -> ("",  n)
+      | _             -> ("", n)
     let (base, small) : (u64, str) := match c with
       | 111 -> (8,  "0123456789abcdef")
       | 120 -> (16, "0123456789abcdef")
@@ -305,7 +317,3 @@ let put_number : u32 -> i64 -> ref shape -> mut printing -> () / work :=
       | _           -> sign
     let zero := shape.zero ∧ decide_bool (shape.most = 0xffffffff)
     padded start (view text) zero shape p
-
-let plain_of : i64 -> u64 :=
-  | n when 0 ≤ n -> u64 n
-  | _            -> 0

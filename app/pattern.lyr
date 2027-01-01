@@ -3,6 +3,7 @@
 // A pattern is a text in which a backslash protects the character behind it. A backslash
 // that came out of an expansion protects it, too, but it stays if the text is no pattern
 // in the end. So it stands there as escape_mark.
+let env.package.texts
 let env.package.builder
 let env.package.(
   builder.(add_char, builder),
@@ -77,7 +78,9 @@ let {pub} is_wild : str -> bool / work :=
       match c with
         | 42 -> true
         | 63 -> true
-        | 91 -> true
+        | 91 -> match texts.seek 93 i pattern with
+          | some _ -> true
+          | none   -> next (i + size)
         | c when c = 92 ∨ c = escape_mark ->
           let (_, more) := char_at pattern (i + size)
           next (i + size + more)

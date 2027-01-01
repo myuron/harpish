@@ -61,15 +61,18 @@ let one : ref redirect -> bool -> mut shell -> bool / run :=
           | _               -> copied false fd (view word) stays s
 
 // Keeps a copy of what the descriptor was.
-let save : i32 -> bool -> mut shell -> () / act :=
+let save : i32 -> bool -> mut shell -> () / run :=
   | _ true _   -> ()
   | fd false s ->
     let copy := match files.copy_away fd with
       | ok copy -> copy
-      | err _   -> -1
+      | err 9   -> -1
+      | err why ->
+        let why := message why
+        shell.refuse "${fd}: ${why}" s
     push (saved (fd := fd, copy := copy)) s.saved
 
-let opened : i32 -> files.way -> str -> bool -> mut shell -> bool / act :=
+let opened : i32 -> files.way -> str -> bool -> mut shell -> bool / run :=
   | fd how path stays s ->
     save fd stays s
     match files.open how path with
@@ -92,7 +95,7 @@ let moved : i32 -> i32 -> mut shell -> bool / act :=
         false
 
 // With set -C a file that is there stays as it is.
-let written : i32 -> str -> bool -> mut shell -> bool / act :=
+let written : i32 -> str -> bool -> mut shell -> bool / run :=
   | fd path stays s -> match shell.has shell.no_clobber s with
     | false -> opened fd writes path stays s
     | true  -> match files.look true path with
@@ -102,7 +105,7 @@ let written : i32 -> str -> bool -> mut shell -> bool / act :=
         false
       | some _ -> opened fd writes path stays s
 
-let copied : bool -> i32 -> str -> bool -> mut shell -> bool / act :=
+let copied : bool -> i32 -> str -> bool -> mut shell -> bool / run :=
   | reading fd word stays s -> match word with
     | "-"  ->
       save fd stays s
@@ -134,21 +137,25 @@ let document : i32 -> u32 -> bool -> mut shell -> bool / run :=
       | _                                    -> rc.new nil
     let text := expand.document (rc.view parts) s
     save fd stays s
-    match files.pipe () with
-      | err _ -> false
-      | ok (from, to) ->
-        let small := decide_bool (str.len (view text) ≤ 4096)
-        let child := match small with
-          | true  -> -1
-          | false -> process.fork ()
-        match child with
-          | 0    ->
-            files.close from
-            let _ := write_text to (view text)
-            process.leave 0
-          | (-1) ->
-            let _ := write_text to (view text)
-            ()
-          | _    -> ()
-        files.close to
-        moved from fd s
+    let size := str.len (view text)
+    let (from, to) := shell.new_pipe s
+    match size ≤ 4096 with
+      | true  ->
+        let _ := write_text to (view text)
+        ()
+      | false -> match process.fork () with
+        | 0 ->
+          files.close from
+          match process.fork () with
+            | 0 ->
+              let _ := write_text to (view text)
+              ()
+            | _ -> ()
+          process.leave 0
+        | pid when pid < 0 -> shell.refuse "no new process" s
+        // That one leaves at once, so the writer is no child of the shell.
+        | pid ->
+          let _ := process.wait true pid
+          ()
+    files.close to
+    moved from fd s

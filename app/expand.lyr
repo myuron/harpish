@@ -419,11 +419,12 @@ let every :
       | length ->
         let shown := "${count}"
         value at (view shown) o
-      | or_default when has = true  -> each at name 0 plain word o s
-      | or_error   when has = true  -> each at name 0 plain word o s
-      | or_assign  when has = true  -> each at name 0 plain word o s
-      | or_other   when has = false -> nothing at o
-      | use -> used at name none use false word o s
+      | or_default when has = true -> each at name 0 plain word o s
+      | or_error   when has = true -> each at name 0 plain word o s
+      | or_assign  when has = true -> each at name 0 plain word o s
+      | or_other   when has = true -> nested at word o s
+      | or_other -> nothing at o
+      | use      -> used at name none use false word o s
 
 let each :
   how -> str -> u32 -> ref tree.use -> ref (list part) -> mut out -> mut shell ->
@@ -434,7 +435,11 @@ let each :
       | _ -> match o.splits with
         | true  -> match (at, name) with
           | (quoted, "*") -> gap name o
-          | _             -> end_field o
+          | _ ->
+            end_field o
+            (
+              o.soft := false;
+            )
         | false -> gap name o
     let text := "${view s.parameters[i]}"
     used at name (some text) use false word o s
