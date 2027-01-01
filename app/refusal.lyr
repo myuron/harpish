@@ -1,5 +1,10 @@
-let env.core.text.(str, string)
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
 
 // What a shell says while it can run nothing.
-let {pub} refusal : str -> string :=
+let {pub} refusal : str -> string / alloc, fail oom :=
   | shell -> "${shell}: no shell feature is implemented yet"
