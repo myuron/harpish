@@ -171,18 +171,21 @@ let rename : u32 -> ref (vec string) -> mut shell -> () / work :=
   )
   | _ _ _ -> ()
 
-// An interactive shell runs the file that $ENV names.
+// An interactive shell runs the file that $ENV names, unless it has the rights of another
+// user.
 let greet : bool -> mut shell -> () / run :=
   | false _ -> ()
   | true s  -> match shell.find "ENV" s with
     | none -> ()
     | some text ->
-      let path := script.expanded (view text) s
+      let path   := script.expanded (view text) s
+      let raised := with unsafe
+        c.is_raised 23
       match files.look true (view path) with
-        | none   -> ()
-        | some _ -> match script.open (view path) s with
+        | some _ when raised = 0 -> match script.open (view path) s with
           | none    -> ()
           | some fd -> greet_from fd s
+        | _                      -> ()
 
 let greet_from : i32 -> mut shell -> () / run :=
   | fd s ->

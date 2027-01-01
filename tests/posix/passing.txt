@@ -346,6 +346,8 @@ cd-p.tst:354
 cd-p.tst:365
 cd-p.tst:376
 cd-p.tst:383
+cd-p.tst:394
+cd-p.tst:398
 cd-p.tst:404
 cd-p.tst:415
 cd-p.tst:426
@@ -1224,6 +1226,8 @@ path-p.tst:42
 path-p.tst:48
 path-p.tst:54
 path-p.tst:67
+path-p.tst:79
+path-p.tst:93
 path-p.tst:114
 pipeline-p.tst:5
 pipeline-p.tst:11
@@ -10607,6 +10611,7 @@ startup-p.tst:94
 startup-p.tst:101
 startup-p.tst:108
 startup-p.tst:118
+startup-p.tst:131
 startup-p.tst:136
 startup-p.tst:158
 startup-p.tst:163
@@ -10701,6 +10706,8 @@ test-p.tst:194
 test-p.tst:196
 test-p.tst:197
 test-p.tst:198
+test-p.tst:203
+test-p.tst:209
 test-p.tst:211
 test-p.tst:212
 test-p.tst:213
@@ -10734,6 +10741,8 @@ test-p.tst:246
 test-p.tst:248
 test-p.tst:249
 test-p.tst:250
+test-p.tst:255
+test-p.tst:261
 test-p.tst:263
 test-p.tst:264
 test-p.tst:265

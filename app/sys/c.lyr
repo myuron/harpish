@@ -740,6 +740,24 @@ let {pub} setrlimit : i32 -> u64 -> i32 / unsafe := match env.target.name with
       failure    := "infallible"
     )
 
+// Whether the process has rights that the one that started it lacks, for the input 23, which
+// asks Linux for that among other things.
+let {pub} is_raised : u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "getauxval",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "issetugid",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
 // On macOS the place of argv, which lies above 4 GiB. On Linux the number of the user,
 // which is smaller. So this also tells the systems apart, as the arms of a match can only
 // choose a function of C.
