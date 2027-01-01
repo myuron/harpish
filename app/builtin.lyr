@@ -856,7 +856,10 @@ let {pub} options :
           | _ ->
             // Where a letter takes an operand or is not allowed, or the end.
             let k := loop 1 with
-              | k when k < size ∧ among allowed (octet word k) -> next (k + 1)
+              | k
+                when k < size
+                  ∧ among allowed (octet word k)
+                  ∧ ¬(among "0" (octet word k)) -> next (k + 1)
               | k -> k
             let found := "${found}${cut word 1 k}${cut word k (k + 1)}"
             match (k < size, among taking (octet word k)) with

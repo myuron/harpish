@@ -116,9 +116,6 @@ let {pub} settle : mut shell -> () / act :=
       | "" -> ()
       | _  -> enter line s
     trim s
-    (
-      s.past.own := 0;
-    )
 
 // Takes the command that was just read, as it was typed, unless it hides from the history.
 let {pub} note : bool -> mut source -> mut shell -> () / act :=
@@ -269,10 +266,14 @@ let edit : str -> str -> mut shell -> () / run :=
           | err 17  -> next (n + 1)
           | err why -> fault 1 "fc: ${path}: ${message why}" s
           | ok fd   ->
-            let _ := write_text fd text
+            let given := write_text fd text
             close fd
             s.past.held := ""
-            edit_file editor (view path) s
+            match given with
+              | ok _    -> edit_file editor (view path) s
+              | err why ->
+                remove (view path)
+                fault 1 "fc: ${path}: ${message why}" s
 
 let edit_file : str -> str -> mut shell -> () / run :=
   | editor path s ->

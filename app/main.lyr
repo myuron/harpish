@@ -147,6 +147,7 @@ let converse : mut source -> mut shell -> () / run :=
   | from s ->
     report s
     settle s
+    s.past.own := 0
     s.past.repeats := false
     let prompt := run.prompt "PS1" "$ " s
     tell (numbered (view prompt) s)

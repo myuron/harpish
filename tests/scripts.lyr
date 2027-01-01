@@ -358,6 +358,10 @@ let main : () -> () / act :=
       wrong
     // runs the same command twice from a function
     typed "echo a\nf() { fc -s; fc -s; }\necho b\nf 2>/dev/null" "a\nb\nb\nb\n" wrong
+    // runs the command in front of its line behind another fc, too
+    typed
+      "echo a\ne() { : >\"$1\"; }\nf() { fc -e e 1; fc -s; }\necho b\nf 2>/dev/null\nfc -l0 2>/dev/null || echo bad"
+      "a\nb\nb\nbad\n" wrong
     // finds another name for what it edits
     typed
       "echo a\n: >\${TMPDIR:-/tmp}/fc.$$.0\nfc -e : 1\nrm \${TMPDIR:-/tmp}/fc.$$.0 && ls \${TMPDIR:-/tmp}/fc.$$.* 2>/dev/null || echo clean"
