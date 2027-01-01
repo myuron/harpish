@@ -848,7 +848,8 @@ let holds_commands : ref (list part) -> bool :=
       | tree.substitution _   -> true
       // What these ask for differs in a process of its own.
       | tree.literal text     ->
-        decide_bool (view text = "-t") ∨ texts.begins "/dev/" (view text)
+        decide_bool (view text = "-t" ∨ view text = "-p")
+          ∨ texts.begins "/dev/" (view text)
       | tree.double     parts -> holds_commands parts
       | tree.arithmetic parts -> holds_commands parts
       | tree.parameter (name := _, use := _, colon := _, word := parts) ->
@@ -1232,9 +1233,11 @@ let {pub} expanded : str -> mut shell -> string / act :=
       | err _    -> "${text}"
       | ok parts ->
         let status := s.status
+        let inner  := s.inner
         let made   := with attempt stop
           expand.document parts s
         s.status := status
+        s.inner := inner
         match made with
           | ok made -> made
           | err _   -> "${text}"

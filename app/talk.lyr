@@ -616,7 +616,7 @@ let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / run :=
           | ok n when 0 < n ∧ 0 < vec.len data ->
             let last   := vec.len data - 1
             let c      := data[last]
-            let masked := match decide_bool (c = 10 ∨ c = until) with
+            let masked := match decide_bool (c = 10 ∨ c = until ∧ ¬(c = 92)) with
               | true  -> ¬raw ∧ is_masked last data
               | false -> false
             match c with
