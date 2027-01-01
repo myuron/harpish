@@ -57,6 +57,14 @@ let expect : str -> str -> mut u32 -> () / act :=
         let _    := os.write_text 2 (string.view text)
         ()
 
+// What an interactive shell writes for these lines, without prompts and in a home of its own,
+// where the lines may also start $sh.
+let typed : str -> str -> mut u32 -> () / act :=
+  | lines wanted wrong ->
+    let script :=
+      "sh=$PWD/$0; h=$(mktemp -d); cd $h; cat >in <<'IN'\n${lines}\nIN\nunset ENV HISTFILE HISTSIZE; HOME=$h PS1= PS2= sh=$sh $sh -i <in 2>&1; cd /; rm -r $h"
+    expect (string.view script) wanted wrong
+
 let main : () -> () / act :=
   | () ->
     let wrong := mut (u32 0)
@@ -278,6 +286,91 @@ let main : () -> () / act :=
     expect
       "(PS4='$(echo p) '; set -x; x=$(false); echo $?) 2>/dev/null; d=/dev/stdout; x=$(test -p $d); echo $?"
       "1\n0\n" wrong
+    // ends with the status of a bad operand
+    expect
+      "(exit x) 2>/dev/null; echo $?; (f() { return x; }; f) 2>/dev/null; echo $?"
+      "2\n2\n" wrong
+    // read takes a delimiter next to another option
+    expect "printf 'a\\\\b:c' | { read -rd : x; echo \"$x\"; }" "a\\b\n" wrong
+    // read ends at a byte that is no character, and takes no operand of its own for an option
+    expect
+      "printf 'a\\377b\\n' | { read -r -d \"$(printf '\\377')\" x; echo \"$? $x\"; cat; }; echo a | { read -: x || echo bad; } 2>/dev/null; : | read -d 2>/dev/null; echo $?"
+      "0 a\nb\nbad\n2\n" wrong
+    // knows a builtin by its whole name alone
+    expect
+      "':        1' 2>/dev/null; echo $?; (trap -5 INT) 2>/dev/null; echo $?" "127\n2\n"
+      wrong
+    // numbers what was typed and shows it, each command as a whole
+    typed
+      "echo a\nfor i in 1 2\ndo echo $i\ndone\n\nfc -l\nfc -ln 1 1\nfc -lr for -1"
+      "a\n1\n2\n1\techo a\n2\tfor i in 1 2\n\tdo echo $i\n\tdone\n\techo a\n4\tfc -ln 1 1\n3\tfc -l\n2\tfor i in 1 2\n\tdo echo $i\n\tdone\n"
+      wrong
+    // goes back to the ends of the history
+    typed
+      "fc -l\necho a\nfc -l -9 99\nfc -l b 2>/dev/null || echo none"
+      "a\n1\tfc -l\n2\techo a\nnone\n" wrong
+    // keeps the history for the next shell, in a file that nobody else may read
+    typed
+      "cat <<E\n\tb\nE\nHOME=$HOME $sh -i 2>&1 <<'X'\nfc -l\nX\nls -l .harpish_history | cut -c 1-10"
+      "\tb\n1\tcat <<E\n\t\tb\n\tE\n-rw-------\n" wrong
+    // runs a command again, also with another text, and keeps what ran
+    typed
+      "echo a b\nfc -s\nfc -s a=c\nr() { fc -s \"$@\"; }\nr b=d echo\nfc -ln 1 3\nfc -s x=y 1 2>/dev/null || echo none"
+      "a b\necho a b\na b\necho c b\nc b\necho c d\nc d\n\techo a b\n\techo a b\n\techo c b\nnone\n"
+      wrong
+    // gives commands to an editor and runs what it makes of them
+    typed
+      "echo a\necho b\ne() { cat \"$1\"; echo \"echo c\" >\"$1\"; echo \"echo d\" >>\"$1\"; }\nFCEDIT=e\nfc 1 2\nfc -e \"false e\" 1 || echo no\nfc -ln 5 6\nls \${TMPDIR:-/tmp}/fc.$$.* 2>/dev/null || echo clean"
+      "a\nb\necho a\necho b\necho c\nc\necho d\nd\nno\n\techo c\n\techo d\nclean\n"
+      wrong
+    // does not run fc by itself without an end
+    typed
+      "p() { fc -s q; }; q() { p; }\nq 2>/dev/null || echo none\nq 2>/dev/null || echo ends"
+      "none\nnone\n" wrong
+    // keeps as many commands as HISTSIZE says
+    typed
+      "HISTSIZE=2\necho a\necho b\nfc -l\nHISTSIZE=0\nfc -l"
+      "a\nb\n2\techo a\n3\techo b\n" wrong
+    // keeps no file without HISTFILE
+    typed
+      "HISTFILE= $sh -i <<'X' 2>/dev/null\necho a\nfc -l\nX\ngrep -c \"^echo a\" .harpish_history"
+      "a\n1\techo a\n0\n" wrong
+    // leaves functions out with set -o nolog
+    typed "set -o nolog\nf() {\n:\n}\nfc -l" "1\tset -o nolog\n" wrong
+    // shows the number of the next command for a ! of the prompt
+    typed "PS1=\"!:!!\n\"\necho a\n\necho b" "2:!\na\n3:!\n3:!\nb\n4:!\n" wrong
+    // has no history without somebody who types
+    typed
+      "$sh -c \"fc -l; fc -s 2>/dev/null || echo none\"\ngrep -c fc .harpish_history"
+      "none\n1\n" wrong
+    // keeps descriptors of what it edits apart
+    typed
+      "echo a\ne() { printf 'exec 3</dev/null\\necho b >&2\\nread x <&3 || echo c\\n' >\"$1\"; }\nfc -e e 2>/dev/null"
+      "a\nc\n" wrong
+    // writes a command with an fc at the end of the shell, too, and behind a line without an end
+    typed
+      "printf 'echo x' >h2\nHISTFILE=h2 $sh -ic 'exit 3 # fc'\nprintf 'exit 3 # fc' | HISTFILE=h2 $sh -i\nprintf 'exec echo fc' | HISTFILE=h2 $sh -i\ncat h2"
+      "fc\necho x\nexit 3 # fc\nexec echo fc\n" wrong
+    // leaves an fc that edits out of the history, and fails without commands
+    typed
+      "fc 5 6 2>/dev/null || echo none\nfc -e 2>/dev/null || echo bad\necho a\nfc -e false 3 || echo no\nfc -ln"
+      "none\nbad\na\nno\n\tfc 5 6 2>/dev/null || echo none\n\tfc -e 2>/dev/null || echo bad\n\techo a\n"
+      wrong
+    // runs the same command twice from a function
+    typed "echo a\nf() { fc -s; fc -s; }\necho b\nf 2>/dev/null" "a\nb\nb\nb\n" wrong
+    // runs the command in front of its line behind another fc, too
+    typed
+      "echo a\ne() { : >\"$1\"; }\nf() { fc -e e 1; fc -s; }\necho b\nf 2>/dev/null\nfc -l0 2>/dev/null || echo bad"
+      "a\nb\nb\nbad\n" wrong
+    // lists edited commands, and a command that could not be edited
+    typed
+      "echo a\ne() { printf 'echo b\\nfc -ln\\n' >\"$1\"; }\nfc -e e 2>/dev/null\n(ulimit -f 0; trap '' XFSZ; fc -e : 1 2>/dev/null || echo no) | cat\nfc -ln -1"
+      "a\nb\n\techo a\n\te() { printf 'echo b\\nfc -ln\\n' >\"$1\"; }\n\techo b\nno\n\t(ulimit -f 0; trap '' XFSZ; fc -e : 1 2>/dev/null || echo no) | cat\n"
+      wrong
+    // finds another name for what it edits
+    typed
+      "echo a\n: >\${TMPDIR:-/tmp}/fc.$$.0\nfc -e : 1\nrm \${TMPDIR:-/tmp}/fc.$$.0 && ls \${TMPDIR:-/tmp}/fc.$$.* 2>/dev/null || echo clean"
+      "a\necho a\na\nclean\n" wrong
     match u32 wrong with
       | 0 -> ()
       | _ -> os.leave 1

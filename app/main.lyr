@@ -1,22 +1,27 @@
 // harpish, a strictly conforming POSIX shell.
 let env.package.(
+  builtin.(copy_all, flags, logical),
+  history.(numbered, settle),
+  job.(calm, control, enders, find_deaf, report),
   rows.(
     act, attempt, bool, err, fail, false, i32, mut, no_names, none, nth, ok, push, ref,
     some, str, string, true, u32, u64, unsafe, vec, work
   ),
-  run.(all, open),
+  run.(all, close_down, expanded, open, step),
   shell.(
-    from_input, has, interactive, monitors, put, restore, run, set_flag, shell, staying,
-    stop, variable
+    find, fresh, from_input, from_text, has, interactive, monitors, put, refuse,
+    restore, run, set_flag, shell, staying, stop, take_environment, tell, variable
   ),
   syntax.source,
-  syntax.source.(source),
-  sys.c, sys.os,
-  sys.os.(is_terminal, load, look),
+  syntax.source.(drop_text, source),
+  sys.c,
+  sys.os.(
+    blocked, caught, child_signal, choose, close, is_terminal, load, look, parent,
+    respond, string_at, symbol
+  ),
   texts.(begins, seek, view),
 )
-let env.package.builtin
-let env.package.job
+let env.package.history
 let env.package.run
 let env.package.shell
 
@@ -27,50 +32,44 @@ let main : () -> () / act :=
       | at -> match load at with
         | 0    -> ()
         | text ->
-          push (os.string_at text) words
+          push (string_at text) words
           next (at + 8)
     let name := match vec.len words with
       | 0 -> "harpish"
       | _ -> "${nth 0 words}"
-    let s := mut (shell.fresh name)
-    s.mask := os.blocked ()
-    os.respond (os.child_signal ()) os.caught
-    shell.take_environment s
+    let s := mut (fresh name)
+    s.mask := blocked ()
+    respond (child_signal ()) caught
+    take_environment s
     set_up s
     let over := with attempt stop
       start words s
-    run.close_down over s
+    close_down over s
 
 // The place of the first argument, which is the name of the program. On Linux the number
 // of them lies at the end of the stack, and the list behind it.
 let argument_list : () -> u64 / act :=
-  | () ->
-    let mac := os.choose false true
-    match mac with
-      | true  ->
-        let place := with unsafe
-          c.argv_place ()
-        load place
-      | false -> load (os.symbol "__libc_stack_end") + 8
+  | () -> match choose false true with
+    | true  ->
+      let place := with unsafe
+        c.argv_place ()
+      load place
+    | false -> load (symbol "__libc_stack_end") + 8
 
 let set_up : mut shell -> () / act :=
   | s ->
-    restore "IFS" (
-      some (variable (value := some " \t\n", exported := false, fixed := false))
-    ) s
-    restore "OPTIND" (
-      some (variable (value := some "1", exported := false, fixed := false))
-    ) s
+    restore "IFS"    (some (variable (value := some " \t\n",))) s
+    restore "OPTIND" (some (variable (value := some "1",)))     s
     usual "PS1" "$ " s
     usual "PS2" "> " s
     usual "PS4" "+ " s
-    put "PPID" "${os.parent ()}" s
-    match builtin.logical s with
+    put "PPID" "${parent ()}" s
+    match logical s with
       | some path -> put "PWD" path s
       | none      -> ()
 
 let usual : str -> str -> mut shell -> () / work :=
-  | name value s -> match shell.find name s with
+  | name value s -> match find name s with
     | some _ -> ()
     | none   -> put name "${value}" s
 
@@ -79,11 +78,11 @@ let start : ref (vec string) -> mut shell -> () / run :=
     // Job control starts later, when it is clear whether somebody types.
     let pid := s.pid
     s.pid := 0
-    let at := match builtin.flags true 1 words s with
+    let at := match flags true 1 words s with
       | some (at, _) -> at
       | none         -> fail (stop (ends := true, status := 2))
     s.pid := pid
-    let of_text := has shell.from_text s
+    let of_text := has from_text s
     let of_file := ¬of_text ∧ ¬(has from_input s) ∧ at < vec.len words
     match ¬of_text ∧ ¬of_file ∧ is_terminal 0 ∧ is_terminal 2 with
       | true  -> set_flag interactive true s
@@ -92,21 +91,25 @@ let start : ref (vec string) -> mut shell -> () / run :=
     // Whether +m is among the options.
     let turned_off := loop 1 with
       | i when i < vec.len words -> match (nth i words, seek 109 0 (nth i words)) with
-        | (word, some _) when begins "+" word = true ∧ begins "+o" word = false -> true
-        | _ -> next (i + 1)
+        | (word, some _) when begins "+" word ∧ ¬(begins "+o" word) -> true
+        | _                                                         -> next (i + 1)
       | _                        -> false
     match types ∧ ¬turned_off with
       | true  -> set_flag monitors true s
       | false -> ()
-    job.find_deaf s
+    find_deaf s
     match has monitors s with
-      | true  -> job.control true s
+      | true  -> control true s
       | false -> ()
     match types with
-      | true  -> job.calm true job.enders s
+      | true  ->
+        calm true enders s
+        match find "HOME" s with
+          | some home -> usual "HISTFILE" (view "${home}/.harpish_history") s
+          | none      -> ()
       | false -> ()
     match (of_text, of_file, at < vec.len words) with
-      | (true, _, false) -> shell.refuse "-c: no commands" s
+      | (true, _, false) -> refuse "-c: no commands" s
       | (true, _, true)  ->
         take_parameters (at + 2) words s
         rename (at + 1) words s
@@ -119,8 +122,7 @@ let start : ref (vec string) -> mut shell -> () / run :=
         rename at words s
         match open (nth at words) s with
           | none    ->
-            let there  := look true (nth at words)
-            let status := match there with
+            let status := match look true (nth at words) with
               | some _ -> 128
               | none   -> 127
             fail (stop (ends := true, status := status))
@@ -133,25 +135,33 @@ let start : ref (vec string) -> mut shell -> () / run :=
         greet types s
         let from := mut (source.of_file 0)
         from.breaks := types
+        from.keeps := types
         match types with
           | false -> all from s
-          | true  -> converse from s
+          | true  ->
+            history.load s
+            converse from s
 
 // Reads what somebody types. An error ends only the commands that had it.
 let converse : mut source -> mut shell -> () / run :=
   | from s ->
-    job.report s
+    report s
+    settle s
+    s.past.own := 0
+    s.past.repeats := false
     let prompt := run.prompt "PS1" "$ " s
-    shell.tell prompt
+    tell (numbered (view prompt) s)
     from.prompt := run.prompt "PS2" "> " s
     let over := with attempt stop
-      run.step from s
+      step from s
     match over with
       | ok true  -> converse from s
       | ok false -> ()
-      | err why when why.ends = true -> fail why
+      | err why when why.ends ->
+        settle s
+        fail why
       | err _ ->
-        source.drop_text from
+        drop_text from
         s.tested := 0
         s.in_trap := none
         s.busy := 0
@@ -162,7 +172,7 @@ let converse : mut source -> mut shell -> () / run :=
         converse from s
 
 let take_parameters : u32 -> ref (vec string) -> mut shell -> () / work :=
-  | from words s -> builtin.copy_all from words s.parameters
+  | from words s -> copy_all from words s.parameters
 
 let rename : u32 -> ref (vec string) -> mut shell -> () / work :=
   | at words s when at < vec.len words -> (
@@ -173,26 +183,27 @@ let rename : u32 -> ref (vec string) -> mut shell -> () / work :=
 // An interactive shell runs the file that $ENV names, unless it has the rights of another
 // user.
 let greet : bool -> mut shell -> () / run :=
-  | false _ -> ()
-  | true s  -> match shell.find "ENV" s with
-    | none -> ()
-    | some text ->
-      let path   := run.expanded (view text) s
-      let raised := with unsafe
-        c.is_raised 23
-      match look true (view path) with
-        | some _ when raised = 0 -> match open (view path) s with
-          | none    -> ()
-          | some fd -> greet_from fd s
-        | _                      -> ()
+  | types s -> match types with
+    | false -> ()
+    | true  -> match find "ENV" s with
+      | none -> ()
+      | some text ->
+        let path   := expanded (view text) s
+        let raised := with unsafe
+          c.is_raised 23
+        match look true (view path) with
+          | some _ when raised = 0 -> match open (view path) s with
+            | none    -> ()
+            | some fd -> greet_from fd s
+          | _                      -> ()
 
 let greet_from : i32 -> mut shell -> () / run :=
   | fd s ->
     let from := mut (source.of_file fd)
     let over := with attempt stop
       all from s
-    os.close fd
+    close fd
     s.leave := staying
     match over with
-      | err why when why.ends = true -> fail why
-      | _                            -> ()
+      | err why when why.ends -> fail why
+      | _                     -> ()

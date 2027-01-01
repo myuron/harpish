@@ -11,8 +11,9 @@ let {pub} part := (
   // Text that a backslash or single quotes protect.
   | quoted       string
   | double       (list part)
-  // $name, ${name} and ${name…word}. With a colon an empty value counts as none.
-  | parameter    (name : string, use : use, colon : bool, word : list part)
+  // $name, ${name} and ${name…word}: the name, what the sign asks for, whether a colon makes
+  // an empty value count as none, and the word.
+  | parameter    (string, use, bool, list part)
   | arithmetic   (list part)
   // The text of its commands, which are read when they run.
   | substitution string
@@ -30,13 +31,14 @@ let {pub} use := (
   | cut_end   bool
 )
 
-// Pipelines joined by && and ||, and the text that they came from.
+// Pipelines joined by && and ||, whether a & stands behind them, and their text.
 let {pub} item := (
-  | item_of (links : list link, behind : bool, text : string)
+  | item_of (list link, bool, string)
 )
 
+// When the pipeline runs, whether a ! turns its status around, and its commands.
 let {pub} link := (
-  | link_of (runs : condition, negated : bool, commands : list command)
+  | link_of (condition, bool, list command)
 )
 
 let {pub} condition := (
@@ -46,39 +48,37 @@ let {pub} condition := (
 )
 
 let {pub} command := (
-  | simple     (
-    assigned  : list assignment,
-    words     : list (list part),
-    redirects : list redirect,
-    line      : u32
-  )
-  | compound   (body : body, redirects : list redirect, line : u32)
+  // Assignments, words, redirections and the line.
+  | simple     (list assignment, list (list part), list redirect, u32)
+  | compound   (body, list redirect, u32)
   // The name and the number of the body in the store.
   | definition (string, u32)
 )
 
 let {pub} assignment := (
-  | assign (name : string, value : list part)
+  | assign (string, list part)
 )
 
 let {pub} body := (
   | group    (list item)
   | subshell (list item)
-  // Without "in" the words are none.
-  | for_each (name : string, words : option (list (list part)), body : list item)
-  | case_of  (word : list part, arms : list arm)
-  // An elif is an if of its own in otherwise.
-  | if_then  (test : list item, body : list item, otherwise : list item)
-  | repeat   (until : bool, test : list item, body : list item)
+  // The name, the words, which are none without "in", and the body.
+  | for_each (string, option (list (list part)), list item)
+  | case_of  (list part, list arm)
+  // The test, the body and the rest. An elif is an if of its own in the rest.
+  | if_then  (list item, list item, list item)
+  // Whether it runs until the test holds, the test and the body.
+  | repeat   (bool, list item, list item)
 )
 
 let {pub} arm := (
-  // ;& goes on with the next body.
-  | arm_of (patterns : list (list part), body : list item, falls : bool)
+  // The patterns, the body, and whether ;& goes on with the next one.
+  | arm_of (list (list part), list item, bool)
 )
 
 let {pub} redirect := (
-  | redirect_of (fd : i32, kind : redirect_kind, target : list part)
+  // The descriptor, the kind and the word behind it.
+  | redirect_of (i32, redirect_kind, list part)
 )
 
 let {pub} redirect_kind := (

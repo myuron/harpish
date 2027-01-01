@@ -1,30 +1,43 @@
 // How commands run: pipelines, redirections, programs, substitutions and whole scripts.
 let env.package.(
-  builtin.(copy_all, join, kind_of, number_of, quote, unknown),
-  expand.(add_fields, all_fields, text_of, value_of),
-  job.(check, command_of, fire, wait_front),
+  builtin.(copy_all, join, kind_at, kind_of, number_of, quote, replacing, unknown),
+  expand.(add_declaration, add_fields, all_fields, pattern_of, text_of, value_of),
+  history.(note),
+  job.(
+    add_job, check, command_of, drop_traps, find_deaf, fire, go_behind, pid_of, set,
+    split, wait_front
+  ),
+  pattern.(matches),
   rows.(
     act, attempt, bool, cons, decide_bool, diverge, err, fail, false, get, i32, list,
-    mem, mut, nil, no_names, none, nth, ok, option, push, put, ref, result, shared,
-    some, state, str, string, true, u32, u8, vec, work
+    mem, mut, nil, no_bytes, no_names, none, nth, ok, option, push, put, ref, result,
+    shared, some, state, str, string, true, u32, u8, vec, work
   ),
   shell.(
-    assign, breaking, complain, going_on, has, interactive, kept, member, new_pipe,
-    refuse, run, running, saved, shell, staying, stop, tell, traces
+    assign, breaking, complain, copy_of, exits, find, fresh, give_up, going_on, has,
+    interactive, kept, member, new_pipe, no_clobber, no_log, reads_only, refuse,
+    restore, returning, run, running, saved, set_flag, shell, shows_input, staying,
+    stop, take_variable, tell, traces
   ),
   syntax.source,
-  syntax.source.(next_command, of_text, source, syntax_error),
+  syntax.source.(
+    drop_text, in_document, next_command, of_file, of_text, source, syntax_error
+  ),
   syntax.tree,
   syntax.tree.(
-    arm, arm_of, assignment, definition, item, item_of, link, link_of, part, redirect,
-    redirect_of, subshell
+    always, append_to, arithmetic, arm, arm_of, assignment, case_of, copy_input,
+    definition, double, for_each, if_false, if_then, if_true, item, item_of, link,
+    link_of, literal, parameter, part, read_from, read_write, redirect, redirect_of,
+    repeat, subshell, substitution, write_over, write_to
   ),
   sys.os,
   sys.os.(
-    close, copy_away, copy_onto, fork, is_regular, keep_from_programs, leave, look, may,
-    message, read_some, reads, wait, write, write_text, writes
+    allows, appends, arrived, bad_descriptor, both, breakable, close, close_hidden,
+    copy_away, copy_onto, die_of, ended, fork, is_directory, is_regular, itself,
+    keep_from_programs, leave, look, makes, may, message, name_of, nobody, read_all,
+    reads, send, take, wait, write, write_text, writes
   ),
-  texts.(begins, pieces, seek, view),
+  texts.(begins, pieces, seek, view, within),
 )
 let env.package.builtin
 let env.package.expand
@@ -33,17 +46,18 @@ let env.package.pattern
 let env.package.shell
 let env.package.texts
 
-let {pub} items : ref (list item) -> mut shell -> () / run :=
-  | nil _ -> ()
-  | (cons (x, rest)) s ->
-    one_item x s
-    check s
-    match ref s.leave with
-      | staying -> items rest s
-      | _       -> ()
+let items : ref (list item) -> mut shell -> () / run :=
+  | list s -> match list with
+    | nil -> ()
+    | cons (x, rest) ->
+      one_item x s
+      check s
+      match ref s.leave with
+        | staying -> items rest s
+        | _       -> ()
 
 let one_item : ref item -> mut shell -> () / run :=
-  | (item_of (links := links, behind := behind, text := text)) s -> match behind with
+  | (item_of (links, behind, text)) s -> match behind with
     | false -> chain links (view text) true s
     | true  ->
       // With set -m it has a group of its own and may ask for the terminal.
@@ -52,7 +66,7 @@ let one_item : ref item -> mut shell -> () / run :=
         | s -> (
           match own_group with
             | true  -> ()
-            | false -> job.go_behind s;
+            | false -> go_behind s;
           s.last := is_single links;
           chain links (view text) true s
         )
@@ -62,7 +76,7 @@ let one_item : ref item -> mut shell -> () / run :=
           s.status := 127;
         )
         | true  ->
-          let number := job.add_job true pid (job.alone pid) (view text) s
+          let number := add_job true pid (job.alone pid) (view text) s
           s.background := pid
           s.status := 0
           match has interactive s ∧ ¬s.subshell with
@@ -70,9 +84,9 @@ let one_item : ref item -> mut shell -> () / run :=
             | false -> ()
 
 // Runs commands in a copy of the shell, and gives its number to the shell.
-let {pub} child : bool -> i32 -> (mut shell -> () / run) -> mut shell -> i32 / act :=
+let child : bool -> i32 -> (mut shell -> () / run) -> mut shell -> i32 / act :=
   | front group body s ->
-    let pid := job.split front group s
+    let pid := split front group s
     match pid with
       | 0 ->
         let over := with attempt stop
@@ -84,22 +98,22 @@ let {pub} child : bool -> i32 -> (mut shell -> () / run) -> mut shell -> i32 / a
 // Whether the shell has nothing more to do behind the commands, so that a program may take its
 // place and redirections may stay.
 let is_single : ref (list link) -> bool :=
-  | (cons (link_of (runs := _, negated := false, commands := (cons (_, nil))), nil)) ->
-    true
-  | _ -> false
+  | links -> match links with
+    | cons (link_of (_, false, cons (_, nil)), nil) -> true
+    | _                                             -> false
 
 // Pipelines with && and || between them.
 let chain : ref (list link) -> str -> bool -> mut shell -> () / run :=
-  | nil _ _ _ -> ()
-  | (cons (link_of (runs := runs, negated := negated, commands := commands), rest)) text
-    is_first s ->
+  | links text is_first s -> match links with
+    | nil -> ()
+    | cons (link_of (runs, negated, commands), rest) ->
       let is_last := match rest with
         | nil -> true
         | _   -> false
       let wanted := match runs with
-        | tree.always   -> true
-        | tree.if_true  -> decide_bool (s.status = 0)
-        | tree.if_false -> decide_bool (¬(s.status = 0))
+        | always   -> true
+        | if_true  -> decide_bool (s.status = 0)
+        | if_false -> decide_bool (¬(s.status = 0))
       match wanted with
         | false -> ()
         | true  ->
@@ -136,19 +150,18 @@ let stays : ref shell -> bool :=
 let may_exit : ref (list tree.command) -> mut shell -> () / run :=
   | commands s ->
     let tests := match commands with
-      | (cons (tree.compound (body := body, redirects := _, line := _), nil)) ->
-        match body with
-          | subshell _ -> true
-          | _          -> false
-      | _                                                                     -> true
+      | (cons (tree.compound (body, _, _), nil)) -> match body with
+        | subshell _ -> true
+        | _          -> false
+      | _                                        -> true
     match tests ∧ stays s with
       | true  -> test_exit s
       | false -> ()
 
 let test_exit : mut shell -> () / run :=
-  | s when s.tested = 0 ∧ ¬(s.status = 0) ∧ has shell.exits s = true ->
+  | s when s.tested = 0 ∧ ¬(s.status = 0) ∧ has exits s = true ->
     fail (stop (ends := true, status := s.status))
-  | _                                                                -> ()
+  | _                                                          -> ()
 
 let pipeline : ref (list tree.command) -> str -> mut shell -> () / run :=
   | commands text s -> match commands with
@@ -156,59 +169,58 @@ let pipeline : ref (list tree.command) -> str -> mut shell -> () / run :=
     | commands ->
       let members : vec member := mut (vec.empty ())
       piped commands (-1) members s
-      let taken  := mem.replace members (vec.empty ())
-      let status := wait_front taken text s
+      let status := wait_front (mem.replace members (vec.empty ())) text s
       (
         s.status := status;
       )
 
 let piped :
   ref (list tree.command) -> i32 -> mut (vec member) -> mut shell -> () / run :=
-  | nil _ _ _ -> ()
-  | (cons (one, rest)) input members s ->
-    let is_last := match rest with
-      | nil -> true
-      | _   -> false
-    let (from, to) : (i32, i32) := match is_last with
-      | true  -> (-1, -1)
-      | false -> new_pipe s
-    let data : vec u8 := mut (vec.empty ())
-    // What a command substitution waits for may come from a member behind this one.
-    let way := match s.controls with
-      | true  -> 0
-      | false -> way_of one s
-    let done := match way with
-      | 1 when is_last = false -> some (alone false one data s)
-      | _                      -> none
-    let member := match done with
-      // So much fits into every pipe.
-      | some status when vec.len data ≤ 4096 ->
-        let _ := write to (vec.view data)
-        member (pid := 0, state := shell.over status)
-      | none when way = 2 ∧ ¬(0 ≤ from ∧ from < 3) -> started input from to one data s
-      | _ ->
-        let group := job.pid_of members 0
-        let pid   := child true group (
-          | s -> (
-            connect input 0;
-            close_one from;
-            connect to 1;
-            match done with
-              | some status -> (
-                let _ := write 1 (vec.view data);
-                s.status := status;
-              )
-              | none -> (
-                s.last := true;
-                command one s
-              )
-          )
-        ) s
-        member (pid := pid, state := running)
-    push member members
-    close_one input
-    close_one to
-    piped rest from members s
+  | commands input members s -> match commands with
+    | nil -> ()
+    | cons (one, rest) ->
+      let is_last := match rest with
+        | nil -> true
+        | _   -> false
+      let (from, to) : (i32, i32) := match is_last with
+        | true  -> (-1, -1)
+        | false -> new_pipe s
+      let data := mut (no_bytes ())
+      // What a command substitution waits for may come from a member behind this one.
+      let way := match s.controls with
+        | true  -> 0
+        | false -> way_of one s
+      let done := match way with
+        | 1 when ¬is_last -> some (alone false one data s)
+        | _               -> none
+      let member := match done with
+        // So much fits into every pipe.
+        | some status when vec.len data ≤ 4096 ->
+          let _ := write to (vec.view data)
+          member (pid := 0, state := shell.over status)
+        | none when way = 2 ∧ ¬(0 ≤ from ∧ from < 3) -> started input from to one data s
+        | _ ->
+          let pid := child true (pid_of members 0) (
+            | s -> (
+              connect input 0;
+              close_one from;
+              connect to 1;
+              match done with
+                | some status -> (
+                  let _ := write 1 (vec.view data);
+                  s.status := status;
+                )
+                | none -> (
+                  s.last := true;
+                  command one s
+                )
+            )
+          ) s
+          member (pid := pid, state := running)
+      push member members
+      close_one input
+      close_one to
+      piped rest from members s
 
 // Starts a program between two pipes, which gets no other ends of them.
 let started :
@@ -232,14 +244,14 @@ let put_on : i32 -> i32 -> mut shell -> () / run :=
   | from to s when from < 0 -> ()
   | from to s ->
     save to false s
-    let _ := os.copy_onto from to
+    let _ := copy_onto from to
     ()
 
-let connect : i32 -> i32 -> () / (diverge, io) :=
+let connect : i32 -> i32 -> () / act :=
   | from to when from < 0  -> ()
   | from to when from = to -> ()
   | from to ->
-    let _ := os.copy_onto from to
+    let _ := copy_onto from to
     close from
 
 let close_one : i32 -> () / io :=
@@ -263,20 +275,19 @@ let command : ref tree.command -> mut shell -> () / run :=
     let last := s.last
     s.last := false
     match one with
-      | tree.simple
-        (assigned := assigned, words := words, redirects := redirects, line := line) ->
-          s.line := line
-          simple assigned words redirects last s
+      | tree.simple (assigned, words, redirects, line) ->
+        s.line := line
+        simple assigned words redirects last s
       | definition (name, number) when number < vec.len s.store.bodies ->
         put (view name) (shared s.store.bodies[number]) s.functions
         (
           s.status := 0;
         )
       | definition _ -> ()
-      | tree.compound (body := body, redirects := nil, line := line) ->
+      | tree.compound (body, nil, line) ->
         s.line := line
         compound body s
-      | tree.compound (body := body, redirects := redirects, line := line) ->
+      | tree.compound (body, redirects, line) ->
         s.line := line
         let mark := vec.len s.saved
         match guarded redirects last mark s with
@@ -291,7 +302,7 @@ let command : ref tree.command -> mut shell -> () / run :=
             again over
 
 // The redirections, which an error in a word takes back.
-let guarded : ref (list tree.redirect) -> bool -> u32 -> mut shell -> bool / run :=
+let guarded : ref (list redirect) -> bool -> u32 -> mut shell -> bool / run :=
   | redirects stays mark s ->
     let made := with attempt stop
       redirected redirects stays s
@@ -302,16 +313,15 @@ let guarded : ref (list tree.redirect) -> bool -> u32 -> mut shell -> bool / run
         fail why
 
 let again : result () stop -> () / fail stop :=
-  | (ok _)    -> ()
-  | (err why) -> fail why
+  | over -> match over with
+    | ok _    -> ()
+    | err why -> fail why
 
 let compound : ref tree.body -> mut shell -> () / run :=
-  | (tree.group list) s -> items list s
-  | (subshell list) s   ->
-    let pid := child true 0 (| s -> items list s) s
-    wait_for pid "(…)" s
-  | (tree.if_then (test := test, body := body, otherwise := otherwise)) s ->
-    match holds test s with
+  | body s -> match body with
+    | tree.group list -> items list s
+    | subshell list   -> wait_for (child true 0 (| s -> items list s) s) "(…)" s
+    | if_then (test, body, otherwise) -> match holds test s with
       | none      -> ()
       | some true -> items body s
       | some false -> match otherwise with
@@ -319,62 +329,62 @@ let compound : ref tree.body -> mut shell -> () / run :=
           s.status := 0;
         )
         | list -> items list s
-  | (tree.repeat (until := until, test := test, body := body)) s   ->
-    s.loops := s.loops + 1
-    loop 0 with
-      | status ->
-        let more := match holds test s with
-          | none     -> next_round s
-          | some yes -> match decide_bool (yes = until) with
-            | true  ->
-              s.status := status
-              false
-            | false ->
-              items body s
-              next_round s
-        match more with
-          | true  -> next s.status
-          | false -> ()
-    (
-      s.loops := s.loops - 1;
-    )
-  | (tree.for_each (name := name, words := words, body := body)) s ->
-    let values := mut (no_names ())
-    match words with
-      | some words -> all_fields words values s
-      | none       -> builtin.copy_all 0 s.parameters values
-    match vec.len values with
-      | 0 -> (
-        s.status := 0;
+    | repeat (until, test, body)   ->
+      s.loops := s.loops + 1
+      loop 0 with
+        | status ->
+          let more := match holds test s with
+            | none     -> next_round s
+            | some yes -> match decide_bool (yes = until) with
+              | true  ->
+                s.status := status
+                false
+              | false ->
+                items body s
+                next_round s
+          match more with
+            | true  -> next s.status
+            | false -> ()
+      (
+        s.loops := s.loops - 1;
       )
-      | _ -> ()
-    s.loops := s.loops + 1
-    loop 0 with
-      | i when i < vec.len values ->
-        assign (view name) "${nth i values}" s
-        items body s
-        match next_round s with
-          | true  -> next (i + 1)
-          | false -> ()
-      | _                         -> ()
-    (
-      s.loops := s.loops - 1;
-    )
-  | (tree.case_of (word := word, arms := arms)) s ->
-    s.inner := none
-    let subject := text_of word s
-    s.status := match s.inner with
-      | some n -> n
-      | none   -> s.status
-    loop arms with
-      | here -> match here with
-        | nil -> (
+    | for_each (name, words, body) ->
+      let values := mut (no_names ())
+      match words with
+        | some words -> all_fields words values s
+        | none       -> copy_all 0 s.parameters values
+      match vec.len values with
+        | 0 -> (
           s.status := 0;
         )
-        | (cons (arm_of (patterns := patterns, body := _, falls := _), rest)) ->
-          match fits (view subject) patterns s with
-            | true  -> fall here s
-            | false -> next rest
+        | _ -> ()
+      s.loops := s.loops + 1
+      loop 0 with
+        | i when i < vec.len values ->
+          assign (view name) "${nth i values}" s
+          items body s
+          match next_round s with
+            | true  -> next (i + 1)
+            | false -> ()
+        | _                         -> ()
+      (
+        s.loops := s.loops - 1;
+      )
+    | case_of (word, arms) ->
+      s.inner := none
+      let subject := text_of word s
+      s.status := match s.inner with
+        | some n -> n
+        | none   -> s.status
+      loop arms with
+        | here -> match here with
+          | nil -> (
+            s.status := 0;
+          )
+          | (cons (arm_of (patterns, _, _), rest)) ->
+            match fits (view subject) patterns s with
+              | true  -> fall here s
+              | false -> next rest
 
 let wait_for : i32 -> str -> mut shell -> () / act :=
   | pid text s ->
@@ -396,8 +406,8 @@ let holds : ref (list item) -> mut shell -> option bool / run :=
 // Whether the loop goes on behind its body, which may have met a break or a continue.
 let next_round : mut shell -> bool / state :=
   | s -> match ref s.leave with
-    | staying         -> true
-    | shell.returning -> false
+    | staying    -> true
+    | returning  -> false
     | breaking n ->
       let n := u32 n
       s.leave := match n < 2 with
@@ -418,29 +428,30 @@ let fits : str -> ref (list (list part)) -> mut shell -> bool / run :=
   | subject patterns s -> loop patterns with
     | nil -> false
     | (cons (word, rest)) ->
-      let pattern := expand.pattern_of word s
-      match pattern.matches (view pattern) subject with
+      let pattern := pattern_of word s
+      match matches (view pattern) subject with
         | true  -> true
         | false -> next rest
 
 // The body of the arm, and with ;& the next one, too.
 let fall : ref (list arm) -> mut shell -> () / run :=
-  | nil _ -> ()
-  | (cons (arm_of (patterns := _, body := body, falls := falls), rest)) s ->
-    match body with
-      | nil when falls = false -> (
-        s.status := 0;
-      )
-      | nil  -> ()
-      | list -> items list s
-    match falls ∧ stays s with
-      | true  -> fall rest s
-      | false -> ()
+  | arms s -> match arms with
+    | nil -> ()
+    | cons (arm_of (_, body, falls), rest) ->
+      match body with
+        | nil when ¬falls -> (
+          s.status := 0;
+        )
+        | nil  -> ()
+        | list -> items list s
+      match falls ∧ stays s with
+        | true  -> fall rest s
+        | false -> ()
 
 // Simple commands
 
 let simple :
-  ref (list assignment) -> ref (list (list part)) -> ref (list tree.redirect) -> bool ->
+  ref (list assignment) -> ref (list (list part)) -> ref (list redirect) -> bool ->
     mut shell -> () / run :=
   | assigned words redirects last s ->
     s.inner := none
@@ -455,7 +466,7 @@ let simple :
             | (nil, _) -> ()
             | (cons (word, rest), declares) ->
               match declares with
-                | true  -> expand.add_declaration word fields s
+                | true  -> add_declaration word fields s
                 | false -> add_fields word fields s
               next (rest, declares ∨ is_declaring fields)
           | _                             -> all_fields rest fields s
@@ -472,7 +483,7 @@ let simple :
                 // The program gets them.
                 | "exec" -> loop assigned with
                   | nil -> ()
-                  | (cons (tree.assign (name := name, value := _), rest)) ->
+                  | (cons (tree.assign (name, _), rest)) ->
                     shell.mark true false (view name) s
                     next rest
                 | _      -> ()
@@ -489,7 +500,7 @@ let bring_back : mut (vec kept) -> mut shell -> () / work :=
   | old s -> match vec.pop old with
     | none   -> ()
     | some k ->
-      shell.restore (view k.name) k.old s
+      restore (view k.name) k.old s
       bring_back old s
 
 let is_declaring : ref (vec string) -> bool / work :=
@@ -506,8 +517,7 @@ let is_declaring : ref (vec string) -> bool / work :=
 
 // Redirections without a command happen in a subshell, so nothing of them stays. The
 // assignments are made even if they fail.
-let nameless :
-  ref (list assignment) -> ref (list tree.redirect) -> mut shell -> () / run :=
+let nameless : ref (list assignment) -> ref (list redirect) -> mut shell -> () / run :=
   | assigned redirects s ->
     let status := match redirects with
       | nil -> 0
@@ -537,20 +547,21 @@ let last_inner : ref shell -> u32 :=
     | none   -> 0
 
 let assign_all : ref (list assignment) -> mut shell -> () / run :=
-  | nil _ -> ()
-  | (cons (tree.assign (name := name, value := value), rest)) s ->
-    let made := value_of value s
-    trace_assignment (view name) (view made) s
-    assign (view name) made s
-    assign_all rest s
+  | assigned s -> match assigned with
+    | nil -> ()
+    | cons (tree.assign (name, value), rest) ->
+      let made := value_of value s
+      trace_assignment (view name) (view made) s
+      assign (view name) made s
+      assign_all rest s
 
 let trace_assignment : str -> str -> mut shell -> () / run :=
-  | name value s when has traces s = true -> trace_text "${name}=${quote value}" s
+  | name value s when has traces s -> trace_text "${name}=${quote value}" s
   | _ _ _ -> ()
 
 // Redirections come before the assignments that only the command sees.
 let with_redirects :
-  ref (list assignment) -> ref (list tree.redirect) -> bool -> mut (vec string) ->
+  ref (list assignment) -> ref (list redirect) -> bool -> mut (vec string) ->
     mut (vec kept) -> mut shell -> () / run :=
   | assigned redirects last words old s ->
     let mark    := vec.len s.saved
@@ -559,7 +570,7 @@ let with_redirects :
       | false ->
         take_back false mark s
         match special with
-          | true  -> shell.give_up 1 s
+          | true  -> give_up 1 s
           | false -> (
             s.status := 1;
           )
@@ -567,11 +578,11 @@ let with_redirects :
         let over := with attempt stop
           loop assigned with
             | nil -> ()
-            | (cons (tree.assign (name := name, value := value), rest)) ->
+            | (cons (tree.assign (name, value), rest)) ->
               let made := value_of value s
-              let here := shell.copy_of (view name) s
+              let here := copy_of (view name) s
               trace_assignment (view name) (view made) s
-              push (kept (name := "${view name}", old := here)) old
+              push (kept (name := "${name}", old := here)) old
               assign (view name) made s
               shell.mark true false (view name) s
               next rest
@@ -590,9 +601,7 @@ let is_program : ref (vec string) -> ref shell -> bool / work :=
 let keeps_redirects : ref (vec string) -> bool / work :=
   | words -> match nth 0 words with
     | "exec"    -> true
-    | "command" -> match words with
-      | words when 1 < vec.len words ∧ nth 1 words = "exec" -> true
-      | _                                                   -> false
+    | "command" -> decide_bool (nth 1 words = "exec")
     | _         -> false
 
 // Runs a command whose words are ready: a special builtin, a function, another builtin or a
@@ -600,7 +609,7 @@ let keeps_redirects : ref (vec string) -> bool / work :=
 let {pub} invoke : bool -> bool -> mut (vec string) -> mut shell -> () / run :=
   | functions last words s ->
     let number := number_of (nth 0 words)
-    let kind   := builtin.kind_at number
+    let kind   := kind_at number
     let body   := match (functions, kind) with
       | (false, _)           -> none
       | (_, builtin.special) -> none
@@ -608,17 +617,17 @@ let {pub} invoke : bool -> bool -> mut (vec string) -> mut shell -> () / run :=
         | some body -> some (shared body)
         | none      -> none
     match (body, kind) with
-      | (some body, _)  -> call body words s
-      | (none, unknown) -> program last words s
-      | (none, builtin.replacing) -> match remembers (nth 0 words) s with
+      | (some body, _)    -> call body words s
+      | (none, unknown)   -> program last words s
+      | (none, replacing) -> match remembers (nth 0 words) s with
         | true  -> builtin.call number words s
         | false -> program last words s
-      | _                         -> builtin.call number words s
+      | _                 -> builtin.call number words s
 
 let call : rc tree.command -> mut (vec string) -> mut shell -> () / run :=
   | body words s ->
     let mine := mut (no_names ())
-    builtin.copy_all 1 words mine
+    copy_all 1 words mine
     mem.swap mine s.parameters
     let loops := s.loops
     s.loops := 0
@@ -634,27 +643,28 @@ let call : rc tree.command -> mut (vec string) -> mut shell -> () / run :=
 // Programs
 
 let {pub} program : bool -> mut (vec string) -> mut shell -> () / run :=
-  | true words s -> execute words s
-  // printf leaves fractions to the program of its name.
-  | false words s when s.catches = true ∧ s.parks = false ->
-    let data : vec u8 := mut (vec.empty ())
-    mem.swap data s.caught
-    let status := output_there none (| s -> execute words s) data s
-    mem.swap data s.caught
-    (
-      s.status := status;
-    )
-  | false words s ->
-    let pid := match spawn words s with
-      | pid when pid < 0 -> child true 0 (| s -> execute words s) s
-      | pid              -> pid
-    match s.parks ∧ 0 < pid with
-      | true  -> (
-        s.parked := pid;
+  | last words s -> match last with
+    | true -> execute words s
+    // printf leaves fractions to the program of its name.
+    | false when s.catches ∧ ¬s.parks ->
+      let data := mut (no_bytes ())
+      mem.swap data s.caught
+      let status := output_there none (| s -> execute words s) data s
+      mem.swap data s.caught
+      (
+        s.status := status;
       )
-      | false ->
-        let text := join " " words
-        wait_for pid (view text) s
+    | false ->
+      let pid := match spawn words s with
+        | pid when pid < 0 -> child true 0 (| s -> execute words s) s
+        | pid              -> pid
+      match s.parks ∧ 0 < pid with
+        | true  -> (
+          s.parked := pid;
+        )
+        | false ->
+          let text := join " " words
+          wait_for pid (view text) s
 
 // Starts a program that gets the signals as the shell has them. Below 0 it did not start,
 // and then a copy of the shell finds out why.
@@ -701,10 +711,9 @@ let {pub} execute : mut (vec string) -> mut shell -> () / run :=
               | n  ->
                 match command_of n s with
                   | none    -> ()
-                  | command -> job.set n command s
+                  | command -> set n command s
                 next (n + 1)
-        let text := os.message why
-        complain "${name}: ${text}" s
+        complain "${name}: ${message why}" s
         fail (
           stop (
             ends   := true,
@@ -720,14 +729,14 @@ let ready : mut shell -> () / act :=
   | s when s.subshell = true ∧ s.heard = 0 -> ()
   | s ->
     job.calm false s.calm s
-    job.drop_traps s
+    drop_traps s
 
 // Substitutions
 
 // What the commands write, without the line feeds at the end.
 let {pub} output_of : str -> mut shell -> string / run :=
   | commands s ->
-    let data : vec u8 := mut (vec.empty ())
+    let data   := mut (no_bytes ())
     let status := match output_here commands data s with
       | some status -> status
       | none        -> output_there none (| s -> text commands s) data s
@@ -760,20 +769,7 @@ let output_here : str -> mut (vec u8) -> mut shell -> option u32 / run :=
         ok (
           some (
             cons (
-              item_of (
-                links := (
-                  cons (
-                    link_of (
-                      runs     := _,
-                      negated  := false,
-                      commands := (cons (one, nil))
-                    ),
-                    nil
-                  )
-                ),
-                behind := false,
-                text   := _
-              ),
+              item_of (cons (link_of (_, false, cons (one, nil)), nil), false, _),
               nil
             )
           )
@@ -816,65 +812,54 @@ let alone : bool -> ref tree.command -> mut (vec u8) -> mut shell -> u32 / run :
 // test and true change nothing, 2 as a program that it starts, and else 0. A command
 // substitution among its words may wait for other commands, or end the subshell.
 let way_of : ref tree.command -> mut shell -> u32 / act :=
-  | (
-    tree.simple (
-      assigned  := nil,
-      words     := (cons ((cons (tree.literal name, nil)), words)),
-      redirects := redirects,
-      line      := _
-    )
-  ) s ->
-    let good := match (number_of (view name), get (view name) s.functions) with
-      | (0, none) -> opens_at_once redirects
-      | (n, none) when 29 < n ∧ n < 37 -> match redirects with
-        | nil -> remembers (view name) s
-        | _   -> false
-      | _                              -> false
-    let way := match (good, number_of (view name)) with
-      | (false, _) -> 0
-      | (_, 0)     -> 2
-      | _          -> 1
-    loop words with
-      | nil -> way
-      | (cons (word, rest)) -> match holds_commands word with
-        | true  -> 0
-        | false -> next rest
-  | _ _ -> 0
+  | one s -> match one with
+    | tree.simple (nil, cons (cons (literal name, nil), words), redirects, _) ->
+      let good := match (number_of (view name), get (view name) s.functions) with
+        | (0, none) -> opens_at_once redirects
+        | (n, none) when 29 < n ∧ n < 37 -> match redirects with
+          | nil -> remembers (view name) s
+          | _   -> false
+        | _                              -> false
+      let way := match (good, number_of (view name)) with
+        | (false, _) -> 0
+        | (_, 0)     -> 2
+        | _          -> 1
+      loop words with
+        | nil -> way
+        | (cons (word, rest)) -> match holds_commands word with
+          | true  -> 0
+          | false -> next rest
+    | _                                                                       -> 0
 
 let holds_commands : ref (list part) -> bool :=
-  | nil -> false
-  | (cons (part, rest)) ->
-    let found := match part with
-      | tree.substitution _   -> true
-      // What these ask for differs in a process of its own.
-      | tree.literal text     ->
-        decide_bool (view text = "-t" ∨ view text = "-p")
-          ∨ texts.begins "/dev/" (view text)
-      | tree.double     parts -> holds_commands parts
-      | tree.arithmetic parts -> holds_commands parts
-      | tree.parameter (name := _, use := _, colon := _, word := parts) ->
-        holds_commands parts
-      | _                                                               -> false
-    found ∨ holds_commands rest
+  | parts -> match parts with
+    | nil -> false
+    | cons (part, rest) ->
+      let found := match part with
+        | substitution _   -> true
+        // What these ask for differs in a process of its own.
+        | literal text     ->
+          decide_bool (view text = "-t" ∨ view text = "-p") ∨ begins "/dev/" (view text)
+        | double parts     -> holds_commands parts
+        | arithmetic parts -> holds_commands parts
+        | parameter (_, _, _, parts) -> holds_commands parts
+        | _                          -> false
+      found ∨ holds_commands rest
 
 // Whether the shell can open what the redirections name without a wait for another process,
 // as a FIFO asks for it.
 let opens_at_once : ref (list redirect) -> bool / act :=
-  | nil -> true
-  | (
-    cons (
-      tree.redirect_of (fd := _, kind := _, target := (cons (tree.literal path, nil))),
-      rest
-    )
-  ) ->
-    let safe := match (view path, look true (view path)) with
-      | ("/dev/null", _) -> true
-      | (path, none)     -> ¬(texts.begins "~" path ∨ texts.begins "/dev/" path)
-      | (_, some f)      -> os.is_regular f
-    match safe with
-      | true  -> opens_at_once rest
-      | false -> false
-  | _ -> false
+  | redirects -> match redirects with
+    | nil -> true
+    | cons (redirect_of (_, _, cons (literal path, nil)), rest) ->
+      let safe := match (view path, look true (view path)) with
+        | ("/dev/null", _) -> true
+        | (path, none)     -> ¬(begins "~" path ∨ begins "/dev/" path)
+        | (_, some f)      -> is_regular f
+      match safe with
+        | true  -> opens_at_once rest
+        | false -> false
+    | _                                                         -> false
 
 // The same in a process of its own.
 let output_there :
@@ -897,26 +882,23 @@ let output_there :
         member (pid := pid, state := running)
     s.controls := controls
     close to
-    loop read_some from 65536 data with
-      | ok 0 -> ()
-      | err n when 4 < n ∨ n < 4 -> ()
-      | _                        -> next (read_some from 65536 data)
+    read_all from data
     close from
     let status := match first.state with
       | shell.over n -> n
       | _ -> loop wait true first.pid with
-        | os.ended (_, status) -> status
-        | os.nobody            -> 127
-        | _                    -> next (wait true first.pid)
-    match (command_of 2 s, s.calm & os.arrived () & 2) with
-      | (none, 2) -> fire (os.take 2) s
+        | ended (_, status) -> status
+        | nobody            -> 127
+        | _                 -> next (wait true first.pid)
+    match (command_of 2 s, s.calm & arrived () & 2) with
+      | (none, 2) -> fire (take 2) s
       | _         -> ()
     status
 
 // Traces
 
 let trace : ref (vec string) -> mut shell -> () / run :=
-  | words s when has traces s = true ->
+  | words s when has traces s ->
     let quoted := mut (no_names ())
     loop 0 with
       | i when i < vec.len words ->
@@ -927,10 +909,10 @@ let trace : ref (vec string) -> mut shell -> () / run :=
   | _ _ -> ()
 
 let trace_text : string -> mut shell -> () / run :=
-  | text s when has traces s = true ->
+  | text s when has traces s ->
     // The commands in it leave no traces.
     let flags := s.flags
-    shell.set_flag traces false s
+    set_flag traces false s
     let prompt := prompt "PS4" "+ " s
     s.flags := flags
     tell "${prompt}${text}\n"
@@ -939,9 +921,9 @@ let trace_text : string -> mut shell -> () / run :=
 // Where programs are
 
 // Whether the path has the program, which the shell remembers.
-let {pub} remembers : str -> mut shell -> bool / act :=
+let remembers : str -> mut shell -> bool / act :=
   | name s -> match get name s.places with
-    | some _ when s.standard = false -> true
+    | some _ when ¬s.standard -> true
     | _ -> match program_at name s with
       | none -> false
       | some path ->
@@ -958,8 +940,8 @@ let path_of : str -> mut shell -> option string / act :=
     | false ->
       let _ := remembers name s
       match get name s.places with
-        | some path when s.standard = false -> some "${view path}"
-        | _                                 -> program_at name s
+        | some path when ¬s.standard -> some "${path}"
+        | _                          -> program_at name s
 
 // The same without what the shell remembers.
 let {pub} program_at : str -> ref shell -> option string / act :=
@@ -981,14 +963,15 @@ let {pub} on_path : i32 -> str -> str -> option string / act :=
         | true  -> some path
         | false -> next rest
 
-let {pub} in_place : str -> str -> string / work :=
-  | "" name    -> "./${name}"
-  | place name -> "${place}/${name}"
+let in_place : str -> str -> string / work :=
+  | place name -> match place with
+    | ""    -> "./${name}"
+    | place -> "${place}/${name}"
 
 let {pub} serves : i32 -> str -> bool / act :=
   | what path -> match look true path with
-    | some f when is_regular f = true -> may what path
-    | _                               -> false
+    | some f when is_regular f -> may what path
+    | _                        -> false
 
 let {pub} holds_slash : str -> bool / diverge :=
   | name -> match seek 47 0 name with
@@ -1028,30 +1011,29 @@ let take_back : bool -> u32 -> mut shell -> () / act :=
     | _                              -> ()
 
 let redirect_one : ref redirect -> bool -> mut shell -> bool / run :=
-  | (redirect_of (fd := fd, kind := kind, target := target)) stays s -> match kind with
+  | (redirect_of (fd, kind, target)) stays s -> match kind with
     | tree.document number -> document fd number stays s
     | kind ->
       let word := text_of target s
       match kind with
-        | tree.read_from  -> opened fd reads (view word) stays s
-        | tree.write_to   -> written fd (view word) stays s
-        | tree.write_over -> opened fd writes (view word) stays s
-        | tree.append_to  -> opened fd os.appends (view word) stays s
-        | tree.read_write -> opened fd os.both    (view word) stays s
-        | tree.copy_input -> copied true  fd (view word) stays s
-        | _               -> copied false fd (view word) stays s
+        | read_from  -> opened fd reads (view word) stays s
+        | write_to   -> written fd (view word) stays s
+        | write_over -> opened fd writes  (view word) stays s
+        | append_to  -> opened fd appends (view word) stays s
+        | read_write -> opened fd both    (view word) stays s
+        | copy_input -> copied true  fd (view word) stays s
+        | _          -> copied false fd (view word) stays s
 
 // Keeps a copy of what the descriptor was.
 let save : i32 -> bool -> mut shell -> () / run :=
-  | _ true _   -> ()
-  | fd false s ->
-    let copy := match copy_away fd with
-      | ok copy -> copy
-      | err 9   -> -1
-      | err why ->
-        let why := message why
-        refuse "${fd}: ${why}" s
-    push (saved (fd := fd, copy := copy)) s.saved
+  | fd stays s -> match stays with
+    | true  -> ()
+    | false ->
+      let copy := match copy_away fd with
+        | ok copy -> copy
+        | err 9   -> -1
+        | err why -> refuse "${fd}: ${message why}" s
+      push (saved (fd := fd, copy := copy)) s.saved
 
 let opened : i32 -> os.way -> str -> bool -> mut shell -> bool / run :=
   | fd how path stays s ->
@@ -1060,16 +1042,15 @@ let opened : i32 -> os.way -> str -> bool -> mut shell -> bool / run :=
       | 0 -> os.open how path
       | _ ->
         check s
-        os.breakable (| () -> os.open how path)
+        breakable (| () -> os.open how path)
     match given with
       | ok from -> moved from fd s
       | err 4   ->
-        let _ := os.send 2 (os.itself ())
+        let _ := send 2 (itself ())
         check s
         false
       | err why ->
-        let why := message why
-        complain "${path}: ${why}" s
+        complain "${path}: ${message why}" s
         false
 
 let moved : i32 -> i32 -> mut shell -> bool / act :=
@@ -1080,17 +1061,16 @@ let moved : i32 -> i32 -> mut shell -> bool / act :=
     match given with
       | ok _    -> true
       | err why ->
-        let why := message why
-        complain "${to}: ${why}" s
+        complain "${to}: ${message why}" s
         false
 
 // With set -C a file that is there stays as it is.
 let written : i32 -> str -> bool -> mut shell -> bool / run :=
-  | fd path stays s -> match shell.has shell.no_clobber s with
+  | fd path stays s -> match has no_clobber s with
     | false -> opened fd writes path stays s
     | true  -> match look true path with
-      | none -> opened fd os.makes path stays s
-      | some f when is_regular f = true ->
+      | none -> opened fd makes path stays s
+      | some f when is_regular f ->
         complain "${path}: the file exists" s
         false
       | some _ -> opened fd writes path stays s
@@ -1107,10 +1087,9 @@ let copied : bool -> i32 -> str -> bool -> mut shell -> bool / run :=
         false
       | some n ->
         let from := i32 (n & 0x7fffffff)
-        match os.allows reading from with
+        match allows reading from with
           | false ->
-            let why := message os.bad_descriptor
-            complain "${n}: ${why}" s
+            complain "${n}: ${message bad_descriptor}" s
             false
           | true when from = fd -> true
           | true ->
@@ -1141,7 +1120,7 @@ let document : i32 -> u32 -> bool -> mut shell -> bool / run :=
               let _ := write_text to (view text)
               ()
             | _ -> ()
-          os.leave 0
+          leave 0
         | pid when pid < 0 -> refuse "no new process" s
         // That one leaves at once, so the writer is no child of the shell.
         | pid ->
@@ -1178,23 +1157,28 @@ let {pub} step : mut source -> mut shell -> bool / run :=
     let bodies    := vec.len s.store.bodies
     let documents := vec.len s.store.documents
     lend from s
-    from.shows := has shell.shows_input s
+    from.shows := has shows_input s ∨ (from.keeps ∧ ¬from.breaks)
     let next := with attempt syntax_error
       next_command from
     lend from s
-    // Nothing is left of what was typed.
     let cut := from.cut
+    match from.keeps with
+      | true  ->
+        let defines := bodies < vec.len s.store.bodies
+        note (cut ∨ (defines ∧ has no_log s)) from s
+      | false -> ()
+    // Nothing is left of what was typed.
     match cut with
       | true  ->
-        source.drop_text from
+        drop_text from
         check s
       | false -> ()
     match next with
-      | _ when cut = true -> true
-      | err why           -> refuse "line ${why.line}: ${view why.reason}" s
-      | ok none           -> false
+      | _ when cut -> true
+      | err why    -> refuse "line ${why.line}: ${why.reason}" s
+      | ok none    -> false
       | ok (some list) ->
-        match has shell.reads_only s ∧ ¬(has interactive s) with
+        match has reads_only s ∧ ¬(has interactive s) with
           | true  -> ()
           | false ->
             match ref list with
@@ -1218,7 +1202,7 @@ let lend : mut source -> mut shell -> () / state :=
 
 // The value of a variable such as PS1 with its expansions, or a usual one.
 let {pub} prompt : str -> str -> mut shell -> string / act :=
-  | name usual s -> match shell.find name s with
+  | name usual s -> match find name s with
     | none      -> "${usual}"
     | some text -> expanded (view text) s
 
@@ -1227,7 +1211,7 @@ let {pub} expanded : str -> mut shell -> string / act :=
     let from := mut (of_text text 1)
     lend from s
     let parts := with attempt syntax_error
-      source.word source.in_document from
+      source.word in_document from
     lend from s
     match parts with
       | err _    -> "${text}"
@@ -1243,13 +1227,13 @@ let {pub} expanded : str -> mut shell -> string / act :=
           | err _   -> "${text}"
 
 // The variables that programs get, as name=value.
-let {pub} environment : mut (vec string) -> ref shell -> () / work :=
+let environment : mut (vec string) -> ref shell -> () / work :=
   | into s ->
     let names := mut (no_names ())
     names_of true false names s
     loop 0 with
       | i when i < vec.len names ->
-        match shell.find (nth i names) s with
+        match find (nth i names) s with
           | some value -> push "${nth i names}=${value}" into
           | none       -> ()
         next (i + 1)
@@ -1268,7 +1252,7 @@ let {pub} names_of : bool -> bool -> mut (vec string) -> ref shell -> () / work 
     | _                                     -> ()
 
 // Runs the commands of a trap for the end and leaves the process.
-let {pub} finish : mut shell -> () / act :=
+let finish : mut shell -> () / act :=
   | s ->
     match ¬s.stale with
       | true  -> match command_of 0 s with
@@ -1291,41 +1275,33 @@ let die : u32 -> () / act :=
     let signal := status - 384
     match is_deadly signal with
       | false -> leave (128 + signal)
-      | true  -> os.die_of signal
+      | true  -> die_of signal
   | status -> leave status
 
 let is_deadly : u32 -> bool / act :=
-  | signal -> match os.name_of signal with
-    | some name -> match view name with
-      | "STOP"  -> false
-      | "TSTP"  -> false
-      | "TTIN"  -> false
-      | "TTOU"  -> false
-      | "CONT"  -> false
-      | "CHLD"  -> false
-      | "URG"   -> false
-      | "WINCH" -> false
-      | _       -> true
+  | signal -> match name_of signal with
+    | some name ->
+      let word := " ${name} "
+      ¬(within (view word) " STOP TSTP TTIN TTOU CONT CHLD URG WINCH ")
     | none -> false
 
 // A file that is no program of the system is a script, which a new shell runs here.
-let {pub} instead :
-  str -> ref (vec string) -> ref (vec string) -> mut shell -> () / act :=
+let instead : str -> ref (vec string) -> ref (vec string) -> mut shell -> () / act :=
   | path words around old ->
-    let s := mut (shell.fresh "${path}")
-    os.close_hidden 3
+    let s := mut (fresh "${path}")
+    close_hidden 3
     s.mask := old.mask
-    job.find_deaf s
+    find_deaf s
     loop 0 with
       | i when i < vec.len around ->
-        shell.take_variable (nth i around) s
+        take_variable (nth i around) s
         next (i + 1)
       | _                         -> ()
     copy_all 1 words s.parameters
     match open path s with
       | none    -> leave 126
       | some fd ->
-        let from := mut (source.of_file fd)
+        let from := mut (of_file fd)
         let over := with attempt stop
           all from s
         close_down over s
@@ -1334,15 +1310,14 @@ let {pub} instead :
 let {pub} open : str -> mut shell -> option i32 / act :=
   | path s -> match os.open reads path with
     | err why ->
-      let why := os.message why
-      shell.complain "${path}: ${why}" s
+      complain "${path}: ${message why}" s
       none
     | ok fd   ->
       let copy := copy_away fd
       close fd
       match (copy, look true path) with
-        | (_, some f) when os.is_directory f = true ->
-          shell.complain "${path}: a directory" s
+        | (_, some f) when is_directory f ->
+          complain "${path}: a directory" s
           none
         | (ok fd, _) -> some fd
         | _          -> none

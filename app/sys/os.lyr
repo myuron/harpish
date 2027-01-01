@@ -3,15 +3,14 @@
 // A call that fails gives the number of the error, and message says what it means.
 let env.package.(
   rows.(
-    act, alloc, bool, bytes, cons, decide_bool, diverge, err, fail, false, i32, i64,
-    list, mut, none, ok, oom, option, ref, result, slice, some, state, str, string,
-    true, u32, u64, u8, unsafe, vec
+    act, bool, bytes, cons, decide_bool, err, false, i32, i64, list, mut, no_bytes,
+    none, ok, option, push, ref, result, slice, some, str, string, true, u32, u64, u8,
+    unsafe, vec
   ),
   sys.c,
   sys.c.(fcntl, lseek, sigaction, sigprocmask),
-  texts.(bytes_of),
+  texts.(bytes_of, pieces, place_in, text_of),
 )
-let env.package.texts
 
 // Linux or macOS, which number some things in their own way.
 let {pub} choose : a -> a -> a / io :=
@@ -20,7 +19,7 @@ let {pub} choose : a -> a -> a / io :=
       | true  -> linux
       | false -> mac
 
-let {pub} errno : () -> u32 / (diverge, io) :=
+let errno : () -> u32 / act :=
   | () -> with unsafe
     load_u32 (c.errno_place ())
 
@@ -35,27 +34,27 @@ let {pub} message : u32 -> string / act :=
 // The text that C ends with a zero.
 let {pub} string_at : u64 -> string / act :=
   | at -> with unsafe
-    let into : vec u8 := mut (vec.empty ())
+    let into := mut (no_bytes ())
     gather at (c.memchr at 0 0x7fffffff - at) into
-    texts.text_of (vec.view into)
+    text_of (vec.view into)
 
 // A copy for C. release gives it back, and a child that runs another program leaves
 // that to the system.
-let {pub} lent : str -> u64 / act :=
+let lent : str -> u64 / act :=
   | text ->
-    let into : vec u8 := mut (vec.empty ())
+    let into := mut (no_bytes ())
     bytes_of text into
     copied (vec.view into)
 
 // Calls a function of C with a path.
-let {pub} with_path : str -> (u64 -> a / (act, unsafe)) -> a / act :=
+let with_path : str -> (u64 -> a / (act, unsafe)) -> a / act :=
   | path call -> with unsafe
     let at    := lent path
     let given := call at
     release at
     given
 
-let {pub} answer : i32 -> result i32 u32 / (diverge, io) :=
+let {pub} answer : i32 -> result i32 u32 / act :=
   | n when n < 0 -> err (errno ())
   | n            -> ok n
 
@@ -63,8 +62,7 @@ let {pub} answer : i32 -> result i32 u32 / (diverge, io) :=
 let {pub} symbol : str -> u64 / act :=
   | name ->
     // RTLD_DEFAULT
-    let all := choose (u64 0) 0xfffffffffffffffe
-    with_path name (| at -> c.dlsym all at)
+    with_path name (| at -> c.dlsym (choose (u64 0) 0xfffffffffffffffe) at)
 
 // Puts what one read gives into the vec. The answer is how many bytes came, and 0 is the end.
 let {pub} read_some : i32 -> u64 -> mut (vec u8) -> result u64 u32 / act :=
@@ -77,6 +75,13 @@ let {pub} read_some : i32 -> u64 -> mut (vec u8) -> result u64 u32 / act :=
     gather at (size_of count) into
     release at
     given
+
+// Puts all that is there into the vec.
+let {pub} read_all : i32 -> mut (vec u8) -> () / act :=
+  | fd into -> loop read_some fd 65536 into with
+    | ok 0 -> ()
+    | err n when 4 < n ∨ n < 4 -> ()
+    | _                        -> next (read_some fd 65536 into)
 
 // A count of C, where -1 was an error.
 let size_of : i64 -> u64 :=
@@ -92,35 +97,36 @@ let {pub} can_seek : i32 -> bool / io :=
 // Puts the next line with the byte at its end into the vec and takes no byte behind it, since a
 // command may read on from there. false is the end of the file.
 let {pub} read_line : bool -> u8 -> i32 -> mut (vec u8) -> bool / act :=
-  | true end fd into  -> loop false with
-    | found ->
-      let at    := room 4096
-      let count := with unsafe
-        size_of (c.read fd at 4096)
-      let feed := match count with
-        | 0 -> 0
-        | _ -> with unsafe
-          c.memchr at (i32 end) count
-      let taken := match feed with
-        | 0 -> count
-        | _ -> feed - at + 1
-      gather at taken into
-      release at
-      match count with
-        | 0               -> found
-        | _ when feed = 0 -> next true
-        | _ ->
-          let back := i64 (taken & 0xffff) - i64 (count & 0xffff)
-          let _    := with unsafe
-            lseek fd back 1
-          true
-  | false end fd into -> loop false with
-    | found -> match read_some fd 1 into with
-      | ok 1  -> match 0 < vec.len into with
-        | true when into[vec.len into - 1] = end -> true
-        | _                                      -> next true
-      | err 4 -> next found
-      | _     -> found
+  | many end fd into -> match many with
+    | true  -> loop false with
+      | found ->
+        let at    := room 4096
+        let count := with unsafe
+          size_of (c.read fd at 4096)
+        let feed := match count with
+          | 0 -> 0
+          | _ -> with unsafe
+            c.memchr at (i32 end) count
+        let taken := match feed with
+          | 0 -> count
+          | _ -> feed - at + 1
+        gather at taken into
+        release at
+        match count with
+          | 0               -> found
+          | _ when feed = 0 -> next true
+          | _ ->
+            let back := i64 (taken & 0xffff) - i64 (count & 0xffff)
+            let _    := with unsafe
+              lseek fd back 1
+            true
+    | false -> loop false with
+      | found -> match read_some fd 1 into with
+        | ok 1  -> match 0 < vec.len into with
+          | true when into[vec.len into - 1] = end -> true
+          | _                                      -> next true
+        | err 4 -> next found
+        | _     -> found
 
 // Writes all bytes, or gives the error that stopped it.
 let {pub} write : i32 -> bytes -> result () u32 / act :=
@@ -143,7 +149,7 @@ let {pub} write : i32 -> bytes -> result () u32 / act :=
 
 let {pub} write_text : i32 -> str -> result () u32 / act :=
   | fd text ->
-    let data : vec u8 := mut (vec.empty ())
+    let data := mut (no_bytes ())
     bytes_of text data
     write fd (vec.view data)
 
@@ -182,32 +188,40 @@ let {pub} is_regular : ref file -> bool :=
 
 // The file, or the link itself if follow is false.
 let {pub} look : bool -> str -> option file / act :=
-  | follow path -> with unsafe
-    let into := room 256
-    let name := lent path
+  | follow path ->
+    let at := room 256
     let (here, itself) := choose (-100, 0x100) (-2, 0x20)
     let how := match follow with
       | true  -> 0
       | false -> itself
-    let given := c.fstatat here name into how
-    let found := read_file given into
-    release name
-    release into
+    let found := match with_path path (| name -> c.fstatat here name at how) with
+      | 0 ->
+        some (
+          file (
+            mode   := load_u32 (at + choose 24 4) & 0xffff,
+            size   := load (at + choose 48 96),
+            device := load_u32 at,
+            number := load (at + 8),
+            time   := load (at + choose 88 48) ^ 0x8000000000000000,
+            part   := load (at + choose 96 56),
+          )
+        )
+      | _ -> none
+    release at
     found
 
-let read_file : i32 -> u64 -> option file / act :=
-  | 0 at ->
-    some (
-      file (
-        mode   := load_u32 (at + choose 24 4) & 0xffff,
-        size   := load (at + choose 48 96),
-        device := load_u32 at,
-        number := load (at + 8),
-        time   := load (at + choose 88 48) ^ 0x8000000000000000,
-        part   := load (at + choose 96 56),
-      )
-    )
-  | _ _  -> none
+// Takes the name of a file away.
+let {pub} remove : str -> () / act :=
+  | path ->
+    let _ := with_path path (| at -> c.unlink at)
+    ()
+
+// Goes so many bytes in front of the end of a file, if there are more. The answer is whether
+// it did.
+let {pub} near_end : i32 -> u64 -> bool / io :=
+  | fd back -> with unsafe
+    let at := lseek fd (0 - i64 (back & 0xffffffffffff)) 2
+    decide_bool (0 < at)
 
 // Whether this process may read (4), write (2) or run (1) the file.
 let {pub} may : i32 -> str -> bool / act :=
@@ -231,9 +245,7 @@ let {pub} names_in : str -> mut (vec string) -> () / act :=
             match string.view name with
               | "."  -> ()
               | ".." -> ()
-              | _    -> match vec.push name into with
-                | ok _  -> ()
-                | err _ -> fail (oom ())
+              | _    -> push name into
             next (c.readdir directory)
         let _ := c.closedir directory
         ()
@@ -247,17 +259,27 @@ let {pub} way := (
   | makes
   | appends
   | both
+  // Makes a new file, or adds to one, that only the user may read.
+  | makes_own
+  | adds_own
 )
 
 let {pub} open : way -> str -> result i32 u32 / act :=
   | how path ->
-    let flags := match how with
-      | reads   -> 0
-      | writes  -> choose (i32 0x241) 0x601
-      | makes   -> choose (i32 0xc1)  0xa01
-      | appends -> choose (i32 0x441) 0x209
-      | both    -> choose (i32 0x42)  0x202
-    let fd := with_path path (| at -> c.open at flags 438 0 0 0 0 0 438)
+    let (linux, mac) := match how with
+      | reads     -> (i32 0, i32 0)
+      | writes    -> (0x241, 0x601)
+      | makes     -> (0xc1, 0xa01)
+      | appends   -> (0x441, 0x209)
+      | both      -> (0x42, 0x202)
+      | makes_own -> (0xc2, 0xa02)
+      | adds_own  -> (0x442, 0x20a)
+    let flags := choose linux mac
+    let mode  := match how with
+      | makes_own -> u64 384
+      | adds_own  -> 384
+      | _         -> 438
+    let fd := with_path path (| at -> c.open at flags mode 0 0 0 0 0 mode)
     answer fd
 
 // A copy of the descriptor from 100 on, which other programs do not get and scripts
@@ -284,13 +306,14 @@ let is_hidden : i32 -> bool / io :=
     decide_bool (flags = 1)
 
 // Closes what programs do not get, from a descriptor on.
-let {pub} close_hidden : i32 -> () / (diverge, io) :=
-  | 256 -> ()
-  | fd  ->
-    match is_hidden fd with
-      | true  -> close fd
-      | false -> ()
-    close_hidden (fd + 1)
+let {pub} close_hidden : i32 -> () / act :=
+  | fd -> match fd with
+    | 256 -> ()
+    | fd  ->
+      match is_hidden fd with
+        | true  -> close fd
+        | false -> ()
+      close_hidden (fd + 1)
 
 // Whether the descriptor may be read, or written.
 let {pub} allows : bool -> i32 -> bool / io :=
@@ -304,7 +327,7 @@ let {pub} allows : bool -> i32 -> bool / io :=
           | false -> 0
         decide_bool (¬(flags & 3 = other))
 
-let {pub} copy_onto : i32 -> i32 -> result i32 u32 / (diverge, io) :=
+let {pub} copy_onto : i32 -> i32 -> result i32 u32 / act :=
   | from to -> with unsafe
     answer (c.dup2 from to)
 
@@ -314,7 +337,7 @@ let {pub} close : i32 -> () / io :=
     ()
 
 // A pipe: where to read and where to write.
-let {pub} pipe : () -> result (i32, i32) u32 / (diverge, io) :=
+let {pub} pipe : () -> result (i32, i32) u32 / act :=
   | () -> with unsafe
     let at    := room 8
     let given := c.pipe at
@@ -334,8 +357,7 @@ let {pub} is_terminal : i32 -> bool / io :=
 let {pub} here : () -> option string / act :=
   | () -> with unsafe
     let at    := room 65536
-    let given := c.getcwd at 65536
-    let found := match given with
+    let found := match c.getcwd at 65536 with
       | 0 -> none
       | _ -> some (string_at at)
     release at
@@ -456,7 +478,7 @@ let {pub} to_front : i32 -> i32 -> () / act :=
     let _ := c.tcsetpgrp terminal group
     block before
 
-let {pub} send : i32 -> i32 -> result i32 u32 / (diverge, io) :=
+let {pub} send : i32 -> i32 -> result i32 u32 / act :=
   | signal pid -> with unsafe
     answer (c.kill pid signal)
 
@@ -488,11 +510,11 @@ let {pub} respond : u32 -> response -> () / act :=
     let is_child := decide_bool (signal = child)
     let handler  := match how with
       // Any function of C that does no harm.
-      | _ when is_child = true -> symbol "getpid"
-      | usual   -> 0
-      | ignored -> 1
+      | _ when is_child -> symbol "getpid"
+      | usual           -> 0
+      | ignored         -> 1
       // It comes only while await lets it through, and then raises itself again.
-      | caught  -> symbol "raise"
+      | caught          -> symbol "raise"
     with unsafe
       let at := blank ()
       store at handler
@@ -507,15 +529,20 @@ let {pub} respond : u32 -> response -> () / act :=
 
 // What a signal does: 0 is the usual thing and 1 nothing.
 let {pub} handler_of : u32 -> u64 / act :=
-  | signal -> with unsafe
-    let at      := blank ()
-    let _       := sigaction (number signal) 0 at
-    let handler := load at
-    release at
-    handler
+  | signal -> asked (| at -> sigaction (number signal) 0 at)
 
 let number : u32 -> i32 :=
   | signal -> i32 (signal & 127)
+
+// The word that a call of C puts at an address.
+let asked : (u64 -> i32 / (io, unsafe)) -> u64 / act :=
+  | call ->
+    let at := blank ()
+    let _  := with unsafe
+      call at
+    let word := load at
+    release at
+    word
 
 // 256 bytes of zeros.
 let blank : () -> u64 / io :=
@@ -535,22 +562,11 @@ let {pub} block : u64 -> () / act :=
     release at
 
 let {pub} blocked : () -> u64 / act :=
-  | () -> with unsafe
-    let at  := blank ()
-    let how := choose (i32 0) 1
-    let _   := sigprocmask how 0 at
-    let set := load at
-    release at
-    set
+  | () -> asked (| at -> sigprocmask (choose 0 1) 0 at)
 
 // The blocked signals that came.
 let {pub} arrived : () -> u64 / act :=
-  | () -> with unsafe
-    let at  := blank ()
-    let _   := c.sigpending at
-    let set := load at
-    release at
-    set
+  | () -> asked (| at -> c.sigpending at)
 
 // Takes one of these signals, which are blocked, or waits for one.
 let {pub} take : u64 -> u32 / act :=
@@ -599,9 +615,9 @@ let {pub} child_signal : () -> u32 / io :=
   | () -> choose (u32 17) 20
 
 // The names of the signals from 1 on.
-let {pub} names : () -> list string / act :=
+let names : () -> list string / act :=
   | () ->
-    texts.pieces 32 (
+    pieces 32 (
       choose
         "HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS"
         "HUP INT QUIT ILL TRAP ABRT EMT FPE KILL BUS SEGV SYS PIPE ALRM TERM URG STOP TSTP CONT CHLD TTIN TTOU IO XCPU XFSZ VTALRM PROF WINCH INFO USR1 USR2"
@@ -609,17 +625,19 @@ let {pub} names : () -> list string / act :=
 
 // The number of a signal from its name without SIG.
 let {pub} by_name : str -> option u32 / act :=
-  | "EXIT" -> some 0
-  | name   -> match texts.place_in name 0 (names ()) with
-    | some n -> some (n + 1)
-    | none   -> none
+  | name -> match name with
+    | "EXIT" -> some 0
+    | name   -> match place_in name 0 (names ()) with
+      | some n -> some (n + 1)
+      | none   -> none
 
 let {pub} name_of : u32 -> option string / act :=
-  | 0 -> some "EXIT"
-  | n -> loop (n, names ()) with
-    | (1, cons (name, _))    -> some name
-    | (n, cons (_,    rest)) -> next (n - 1, rest)
-    | _                      -> none
+  | n -> match n with
+    | 0 -> some "EXIT"
+    | n -> loop (n, names ()) with
+      | (1, cons (name, _))    -> some name
+      | (n, cons (_,    rest)) -> next (n - 1, rest)
+      | _                      -> none
 
 let {pub} room : u64 -> u64 / io :=
   | size -> with unsafe
@@ -640,15 +658,15 @@ let byte : u64 -> u64 -> u32 / io :=
     c.memcmp at zero 1
 
 // The number of 8 bytes at the address.
-let {pub} load : u64 -> u64 / diverge, io :=
+let {pub} load : u64 -> u64 / act :=
   | at -> part at 8
 
 // The int of 4 bytes at the address, without its sign.
-let {pub} load_u32 : u64 -> u32 / diverge, io :=
+let load_u32 : u64 -> u32 / act :=
   | at -> u32 (part at 4 & 0xffffffff)
 
 // The bytes in front of the place, the last one first, behind those of the word.
-let part : u64 -> u64 -> u64 / diverge, io :=
+let part : u64 -> u64 -> u64 / act :=
   | at size ->
     let none := zero ()
     loop (size, u64 0) with
@@ -667,12 +685,12 @@ let store_u32 : u64 -> u32 -> () / io :=
     ()
 
 // So many words of 4 bytes, all 0.
-let {pub} zeros : u64 -> u64 / io :=
+let zeros : u64 -> u64 / io :=
   | count -> with unsafe
     c.wmemset (c.malloc (count * 4)) 0 count
 
 // A copy of the bytes with a zero behind them. release gives it back.
-let {pub} copied : bytes -> u64 / diverge, io :=
+let copied : bytes -> u64 / act :=
   | data ->
     let at := room (u64 (slice.len data) + 4)
     loop (0, at) with
@@ -693,14 +711,11 @@ let octet : bytes -> u32 -> u32 :=
   | _ _ -> 0
 
 // Appends count bytes of C.
-let {pub} gather :
-  u64 -> u64 -> mut (vec u8) -> () / alloc, diverge, fail oom, io, state :=
+let gather : u64 -> u64 -> mut (vec u8) -> () / act :=
   | at count into ->
     let none := zero ()
     loop (at, count) with
       | (_, 0)  -> ()
       | (at, n) ->
-        match vec.push (u8 (byte at none & 255)) into with
-          | ok _  -> ()
-          | err _ -> fail (oom ())
+        push (u8 (byte at none & 255)) into
         next (at + 1, n - 1)

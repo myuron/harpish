@@ -25,7 +25,7 @@ let piece : ref part -> string / work :=
   | (tree.literal text)  -> "${string.view text}"
   | (tree.quoted  text)  -> "'${string.view text}'"
   | (tree.double  inner) -> "<${word inner}>"
-  | (tree.parameter (name := name, use := how, colon := colon, word := inner)) ->
+  | (tree.parameter (name, how, colon, inner)) ->
     let sign := match colon with
       | true  -> ":"
       | false -> ""
@@ -51,7 +51,7 @@ let words : ref (list (list part)) -> string / work :=
 
 let items : ref (list item) -> string / work :=
   | nil -> ""
-  | (cons (tree.item_of (links := links, behind := behind, text := _), rest)) ->
+  | (cons (tree.item_of (links, behind, _), rest)) ->
     let sign := match behind with
       | true  -> "&"
       | false -> ";"
@@ -59,7 +59,7 @@ let items : ref (list item) -> string / work :=
 
 let chain : ref (list link) -> string / work :=
   | nil -> ""
-  | (cons (tree.link_of (runs := runs, negated := negated, commands := commands), rest)) ->
+  | (cons (tree.link_of (runs, negated, commands), rest)) ->
     let sign := match runs with
       | tree.always   -> ""
       | tree.if_true  -> " && "
@@ -75,20 +75,19 @@ let pipeline : ref (list command) -> string / work :=
   | (cons (x, rest)) -> "${one x} | ${pipeline rest}"
 
 let one : ref command -> string / work :=
-  | (tree.simple (assigned := assigned, words := given, redirects := to, line := _)) ->
+  | (tree.simple (assigned, given, to, _)) ->
     "[${assignments assigned}${words given}${redirects to} ]"
-  | (tree.compound (body := inside, redirects := to, line := _)) ->
-    "${shape inside}${redirects to}"
+  | (tree.compound (inside, to, _))  -> "${shape inside}${redirects to}"
   | (tree.definition (name, number)) -> "${string.view name}() ${number}"
 
 let assignments : ref (list tree.assignment) -> string / work :=
   | nil -> ""
-  | (cons (tree.assign (name := name, value := value), rest)) ->
+  | (cons (tree.assign (name, value), rest)) ->
     " ${string.view name}:=${word value}${assignments rest}"
 
 let redirects : ref (list redirect) -> string / work :=
   | nil -> ""
-  | (cons (tree.redirect_of (fd := fd, kind := kind, target := target), rest)) ->
+  | (cons (tree.redirect_of (fd, kind, target), rest)) ->
     let sign := match kind with
       | tree.read_from         -> "<"
       | tree.write_to          -> ">"
@@ -103,16 +102,15 @@ let redirects : ref (list redirect) -> string / work :=
 let shape : ref body -> string / work :=
   | (tree.group    list) -> "{${items list}}"
   | (tree.subshell list) -> "(${items list})"
-  | (tree.for_each (name := name, words := given, body := inside)) ->
+  | (tree.for_each (name, given, inside)) ->
     let given := match given with
       | none       -> ""
       | some given -> " in${words given}"
     "for ${string.view name}${given} {${items inside}}"
-  | (tree.case_of (word := given, arms := arms)) ->
-    "case ${word given} {${shown_arms arms} }"
-  | (tree.if_then (test := test, body := inside, otherwise := otherwise)) ->
+  | (tree.case_of (given, arms)) -> "case ${word given} {${shown_arms arms} }"
+  | (tree.if_then (test, inside, otherwise)) ->
     "if {${items test}} {${items inside}} {${items otherwise}}"
-  | (tree.repeat (until := until, test := test, body := inside)) ->
+  | (tree.repeat (until, test, inside)) ->
     let name := match until with
       | true  -> "until"
       | false -> "while"
@@ -120,7 +118,7 @@ let shape : ref body -> string / work :=
 
 let shown_arms : ref (list tree.arm) -> string / work :=
   | nil -> ""
-  | (cons (tree.arm_of (patterns := patterns, body := inside, falls := falls), rest)) ->
+  | (cons (tree.arm_of (patterns, inside, falls), rest)) ->
     let sign := match falls with
       | true  -> "&"
       | false -> ""

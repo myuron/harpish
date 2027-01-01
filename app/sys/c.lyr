@@ -468,6 +468,22 @@ let {pub} chdir : u64 -> i32 / unsafe := match env.target.name with
       failure    := "infallible"
     )
 
+let {pub} unlink : u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "unlink",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "unlink",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
 let {pub} getcwd : u64 -> u64 -> u64 / unsafe := match env.target.name with
   | "x64_linux"     ->
     foreign (

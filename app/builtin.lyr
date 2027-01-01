@@ -1,25 +1,36 @@
 // The commands that the shell runs by itself, and the special ones among them.
 let env.package.(
+  expand.(digits),
+  history.(fc, settle),
+  job.(bg, control, fg, jobs, kill, times, trap_words, wait),
   rows.(
-    act, attempt, bool, cons, decide_bool, div, diverge, drop_name, err, fail, false,
-    get, i32, list, mem, mut, nil, no_names, none, nth, ok, option, push, ref, some,
-    str, string, take_at, true, u32, u64, unsafe, vec, work
+    act, attempt, bool, bytes, cons, decide_bool, div, diverge, drop_name, err, fail,
+    false, fresh, get, i32, list, mem, mut, nil, no_names, none, nth, ok, option, push,
+    put, ref, some, str, string, take_at, true, u32, u64, unsafe, vec, work
   ),
-  run.(holds_slash, names_of),
-  shell.(by_name, fault, give, returning, run, shell, stop, value_of),
-  syntax.source, sys.c, sys.os,
-  sys.os.(choose, is_directory, look, message, store),
-  talk.(test),
-  texts.(begins, behind, between, code_at, octet, pair, pieces, seek, view, within),
+  run.(execute, holds_slash, invoke, names_of, program_at, serves),
+  shell.(
+    breaking, by_letter, by_name, complain, fault, find, forget, give, give_up,
+    going_on, has, interactive, is_fixed, monitors, names_in_order, returning, run,
+    set_flag, shell, staying, stop, value_of
+  ),
+  syntax.source,
+  syntax.source.(is_reserved, of_file),
+  sys.c, sys.os,
+  sys.os.(
+    answer, choose, close, go, is_directory, load, look, message, missing, release,
+    room, store, write_text
+  ),
+  talk.(echo, getopts, printf, test),
+  texts.(
+    among, begins, between, bytes_of, char_at, code_at, cut, in_name, is_digit, is_name,
+    octet, pair, pieces, seek, stands, swapped, view, within
+  ),
 )
-let env.package.expand
-let env.package.job
 let env.package.pattern
-let env.package.rows
 let env.package.run
 let env.package.shell
 let env.package.talk
-let env.package.texts
 
 // Runs the builtin with its words, of which the first one is its name.
 let {pub} call : u32 -> ref (vec string) -> mut shell -> () / run :=
@@ -39,9 +50,9 @@ let {pub} call : u32 -> ref (vec string) -> mut shell -> () / run :=
         s.status := 1;
       )
       // echo
-      | 31 -> talk.echo words s
+      | 31 -> echo words s
       // printf
-      | 33 -> talk.printf words s
+      | 33 -> printf words s
       // test
       | 35 -> test words s
       // [
@@ -55,27 +66,29 @@ let {pub} call : u32 -> ref (vec string) -> mut shell -> () / run :=
       // read
       | 25 -> talk.read words s
       // getopts
-      | 21 -> talk.getopts words s
+      | 21 -> getopts words s
       // command
       | 19 -> run_plain words s
       // type
       | 26 -> types words s
       // jobs
-      | 23 -> job.jobs words s
+      | 23 -> jobs words s
       // fg
-      | 20 -> job.fg words s
+      | 20 -> fg words s
       // bg
-      | 17 -> job.bg words s
+      | 17 -> bg words s
       // wait
-      | 29 -> job.wait words s
+      | 29 -> wait words s
       // kill
-      | 24 -> job.kill words s
+      | 24 -> kill words s
       // times
-      | 13 -> job.times s
+      | 13 -> times s
       // ulimit
       | 37 -> ulimit words s
       // trap
-      | 14 -> job.trap_words words s
+      | 14 -> trap_words words s
+      // fc
+      | 38 -> fc before words s
       | _  -> special_one number before words s
 
 let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
@@ -100,39 +113,29 @@ let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
       run.text (view text) s
     // exec
     | 6  -> exec words s
-    // exit
-    | 7  ->
+    // exit and return, which end with the status from in front of a trap.
+    | n when n = 7 ∨ n = 10 ->
       let usual := match s.in_trap with
-        | some n -> n
-        | none   -> before
+        | some status -> status
+        | none        -> before
       let status := count_of (first_operand words) usual words s
       // Behind an error the status is set.
-      fail (stop (ends := true, status := s.status | status))
-    // return
-    | 10 ->
-      let usual := match s.in_trap with
-        | some n -> n
-        | none   -> before
-      let status := count_of (first_operand words) usual words s
       s.status := s.status | status
-      (
-        s.leave := returning;
-      )
-    // break
-    | 3  ->
-      let n := depth words s
       match n with
-        | 0 -> ()
-        | n -> (
-          s.leave := shell.breaking n;
+        | 7 -> fail (stop (ends := true, status := s.status))
+        | _ -> (
+          s.leave := returning;
         )
-    // continue
-    | 4  ->
-      let n := depth words s
-      match n with
-        | 0 -> ()
-        | n -> (
-          s.leave := shell.going_on n;
+    // break and continue
+    | n when n = 3 ∨ n = 4  ->
+      let loops := depth words s
+      match (loops, n) with
+        | (0, _) -> ()
+        | (_, 3) -> (
+          s.leave := breaking loops;
+        )
+        | _ -> (
+          s.leave := going_on loops;
         )
     // shift
     | 12 ->
@@ -157,11 +160,14 @@ let exec : ref (vec string) -> mut shell -> () / run :=
       )
       | true  ->
         let words := mut (rest_of from words)
-        let over  := with attempt stop
-          run.execute words s
+        match s.subshell with
+          | true  -> ()
+          | false -> settle s
+        let over := with attempt stop
+          execute words s
         match over with
           | ok _    -> ()
-          | err why -> shell.give_up why.status s
+          | err why -> give_up why.status s
 
 // How many loops a break or a continue leaves, and 0 outside of all of them.
 let depth : ref (vec string) -> mut shell -> u32 / run :=
@@ -181,9 +187,8 @@ let dot : ref (vec string) -> mut shell -> () / run :=
     match at < vec.len words with
       | false -> fault 2 ".: no file" s
       | true  ->
-        let name  := "${nth at words}"
-        let slash := holds_slash (view name)
-        let path  := match slash with
+        let name := "${nth at words}"
+        let path := match holds_slash (view name) with
           | true  -> some "${name}"
           | false ->
             let path := value_of "PATH" s
@@ -192,66 +197,70 @@ let dot : ref (vec string) -> mut shell -> () / run :=
           | none -> fault 1 "${name}: no such file" s
           | some path -> match run.open (view path) s with
             | none    -> fault 1 ".: not read" s
-            | some fd ->
-              let from := mut (source.of_file fd)
-              let line := s.line
-              s.calls := s.calls + 1
-              let over := with attempt stop
-                run.all from s
-              os.close fd
-              s.calls := s.calls - 1
-              s.line := line
-              match ref s.leave with
-                | returning -> (
-                  s.leave := shell.staying;
-                )
-                | _         -> ()
-              match over with
-                | ok _    -> ()
-                | err why -> fail why
+            | some fd -> run_file (of_file fd) s
+
+// Runs the commands of a file in the shell itself, and closes it.
+let {pub} run_file : source.source -> mut shell -> () / run :=
+  | from s ->
+    let from := mut from
+    let line := s.line
+    s.calls := s.calls + 1
+    let over := with attempt stop
+      run.all from s
+    close from.fd
+    s.calls := s.calls - 1
+    s.line := line
+    match ref s.leave with
+      | returning -> (
+        s.leave := staying;
+      )
+      | _         -> ()
+    match over with
+      | ok _    -> ()
+      | err why -> fail why
 
 // What builtins share
 
 // -b, which yash has for built-ins alone, makes no difference here.
-let {pub} run_plain : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "bpvV" words s with
+let run_plain : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "bpvV" "" words s with
     | none -> ()
-    | some (found, from) ->
+    | some (found, _, from) ->
       let rest  := mut (rest_of from words)
-      let short := holds "v" (view found)
-      let long  := holds "V" (view found)
-      s.standard := holds "p" (view found)
+      let short := holds "v" found
+      let long  := holds "V" found
+      s.standard := holds "p" found
       match short ∨ long with
         | true  -> each_word 0 rest (| name s -> describe long name s) s
         | false -> match vec.len rest with
           | 0 -> ()
-          | _ -> run.invoke false false rest s
+          | _ -> invoke false false rest s
       (
         s.standard := false;
       )
 
 // Whether the names stand for commands. The shell looks them up again each time.
-let {pub} hash : ref (vec string) -> mut shell -> () / run :=
+let hash : ref (vec string) -> mut shell -> () / run :=
   | words s ->
-    s.places := rows.fresh ()
-    match options "r" words s with
+    s.places := fresh ()
+    match options "r" "" words s with
       | none -> ()
-      | some (_, from) -> each_word from words (
+      | some (_, _, from) -> each_word from words (
         | name s -> (
           match meaning false name s with
             | some _ -> ()
-            | none   -> shell.fault 1 "hash: ${name}: no such command" s
+            | none   -> fault 1 "hash: ${name}: no such command" s
         )
       ) s
 
-let {pub} types : ref (vec string) -> mut shell -> () / run :=
+let types : ref (vec string) -> mut shell -> () / run :=
   | words s ->
     each_word (first_operand words) words (| name s -> describe true name s) s
 
 let describe : bool -> str -> mut shell -> () / run :=
   | long name s -> match (meaning long name s, long) with
     | (some text, _) -> say text s
-    | (none, true)   -> shell.fault 1 "${name}: no such command" s
+    | (none, true)   -> fault 1 "${name}: no such command" s
     | _ -> (
       s.status := 1;
     )
@@ -259,32 +268,30 @@ let describe : bool -> str -> mut shell -> () / run :=
 let meaning : bool -> str -> ref shell -> option string / act :=
   | long name s ->
     let alias := match get name s.aliases with
-      | some text -> some "${view text}"
+      | some text -> some "${text}"
       | none      -> none
     let known := match get name s.functions with
       | some _ -> true
       | none   -> false
     let kind  := kind_of name
     let found := match holds_slash name with
-      | false -> run.program_at name s
-      | true  -> match run.serves 1 name with
+      | false -> program_at name s
+      | true  -> match serves 1 name with
         | false -> none
         | true  -> match begins "/" name with
           | true  -> some "${name}"
           | false -> match os.here () with
             | some here -> some "${here}/${name}"
             | none      -> some "${name}"
-    match (alias, source.is_reserved name, kind) with
+    match (alias, is_reserved name, kind) with
       | (some text, _, _) -> match long with
         | true  -> some "${name}: an alias for ${text}\n"
-        | false ->
-          let value := quote (view text)
-          some "alias ${name}=${value}\n"
-      | (_, true, _)        -> told long name "a reserved word"    name
-      | (_, _, special)     -> told long name "a special built-in" name
-      | _ when known = true -> told long name "a function"         name
-      | (_, _, regular)     -> told long name "a built-in"         name
-      | (_, _, kind) -> match found with
+        | false -> some "alias ${name}=${quote (view text)}\n"
+      | (_, true, _)    -> told long name "a reserved word"    name
+      | (_, _, special) -> told long name "a special built-in" name
+      | _ when known    -> told long name "a function"         name
+      | (_, _, regular) -> told long name "a built-in"         name
+      | (_, _, kind)    -> match found with
         | none -> none
         | some path -> match kind with
           | replacing ->
@@ -293,14 +300,15 @@ let meaning : bool -> str -> ref shell -> option string / act :=
           | _         -> told long name (view path) (view path)
 
 let told : bool -> str -> str -> str -> option string / act :=
-  | true name what _ -> some "${name}: ${what}\n"
-  | false _ _ short  -> some "${short}\n"
+  | long name what short -> match long with
+    | true  -> some "${name}: ${what}\n"
+    | false -> some "${short}\n"
 
 // export and readonly.
-let {pub} mark : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "p" words s with
+let mark : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "p" "" words s with
     | none -> ()
-    | some (_, at) ->
+    | some (_, _, at) ->
       let name  := nth 0 words
       let fixed := decide_bool (name = "readonly")
       match at < vec.len words with
@@ -316,39 +324,35 @@ let mark_one : bool -> str -> mut shell -> () / run :=
       | some (name, value) -> (name, some value)
       | none               -> ("${word}", none)
     let name := view key
-    let good := texts.is_name name
-    match (good, value) with
+    match (is_name name, value) with
       | (false, _) -> fault 1 "${word}: no name of a variable" s
       | (_, some value) ->
-        shell.give name value s
+        give name value s
         shell.mark (¬fixed) fixed name s
       | _               -> shell.mark (¬fixed) fixed name s
 
 // Variables without a value only show what they are.
 let show : string -> str -> mut shell -> () / act :=
-  | start name s -> match (shell.find name s, view start) with
+  | start name s -> match (find name s, view start) with
     | (some value, _) -> say "${start}${name}=${quote (view value)}\n" s
     | (_, "")         -> ()
     | _               -> say "${start}${name}\n" s
 
-let {pub} unset : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "fv" words s with
+let unset : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "fv" "" words s with
     | none -> ()
-    | some (found, at) ->
-      let functions := holds "f" (view found)
-      each_word at words (| name s -> unset_one functions name s) s
+    | some (found, _, at) ->
+      each_word at words (| name s -> unset_one (holds "f" found) name s) s
 
 let unset_one : bool -> str -> mut shell -> () / run :=
-  | functions name s ->
-    let fixed := shell.is_fixed name s
-    match (functions, fixed) with
-      | (true, _) ->
-        let _ := drop_name name s.functions
-        ()
-      | (_, true) -> fault 1 "unset: ${name}: the variable is read-only" s
-      | _         -> shell.forget name s
+  | functions name s -> match (functions, is_fixed name s) with
+    | (true, _) ->
+      let _ := drop_name name s.functions
+      ()
+    | (_, true) -> fault 1 "unset: ${name}: the variable is read-only" s
+    | _         -> forget name s
 
-let {pub} set : ref (vec string) -> mut shell -> () / run :=
+let set : ref (vec string) -> mut shell -> () / run :=
   | words s -> match vec.len words with
     | 1 ->
       let names := mut (no_names ())
@@ -373,8 +377,7 @@ let {pub} flags :
       | ("--", _) -> some (i + 1, true)
       | ("-", _)  -> some (i + 1, starting)
       | (_, c) when (c = 45 ∨ c = 43) ∧ 1 < str.len word ->
-        let on := decide_bool (c = 45)
-        match each_flag starting on word 1 i words s with
+        match each_flag starting (decide_bool (c = 45)) word 1 i words s with
           | some next -> flags starting next words s
           | none      -> none
       | _                                                -> some (i, false)
@@ -385,23 +388,22 @@ let each_flag :
   bool -> bool -> str -> u32 -> u32 -> ref (vec string) -> mut shell ->
     option u32 / run :=
   | starting on word k i words s when k < str.len word ->
-    let letter := texts.between word k (k + 1)
+    let letter := between word k (k + 1)
     let c      := code_at word k
-    match (c, shell.by_letter c) with
+    match (c, by_letter c) with
       | (111, _) when i + 1 < vec.len words -> match by_name (nth (i + 1) words) with
         | some flag ->
           turn flag on s
-          let next := each_flag starting on word (k + 1) (i + 1) words s
-          next
+          (each_flag starting on word (k + 1) (i + 1) words s)
         | none ->
           fault 2 "${nth (i + 1) words}: no such option" s
           none
       | (111, _) ->
-        loop pieces 32 shell.names_in_order with
+        loop pieces 32 names_in_order with
           | nil -> ()
           | (cons (name, rest)) ->
             let is_on := match by_name (view name) with
-              | some flag -> shell.has flag s
+              | some flag -> has flag s
               | none      -> false
             let line := match (on, is_on) with
               | (true, true)   -> "${name} on\n"
@@ -411,7 +413,7 @@ let each_flag :
             say line s
             next rest
         some (i + 1)
-      | (_, some flag) when starting = true ∨ flag < shell.interactive ->
+      | (_, some flag) when starting ∨ flag < interactive ->
         turn flag on s
         each_flag starting on word (k + 1) i words s
       | _ ->
@@ -421,12 +423,12 @@ let each_flag :
 
 let turn : u32 -> bool -> mut shell -> () / act :=
   | flag on s ->
-    shell.set_flag flag on s
-    match decide_bool (flag = shell.monitors) ∧ 0 < s.pid with
-      | true  -> job.control on s
+    set_flag flag on s
+    match decide_bool (flag = monitors) ∧ 0 < s.pid with
+      | true  -> control on s
       | false -> ()
 
-let {pub} alias : ref (vec string) -> mut shell -> () / run :=
+let alias : ref (vec string) -> mut shell -> () / run :=
   | words s ->
     let at := first_operand words
     match at < vec.len words with
@@ -438,8 +440,7 @@ let {pub} alias : ref (vec string) -> mut shell -> () / run :=
 
 let alias_one : str -> mut shell -> () / run :=
   | word s -> match pair word with
-    | some (name, value) when 0 < str.len (view name) ->
-      rows.put (view name) value s.aliases
+    | some (name, value) when 0 < str.len (view name) -> put (view name) value s.aliases
     | _ ->
       let known := match get word s.aliases with
         | some text -> "${word}=${quote (view text)}\n"
@@ -448,12 +449,12 @@ let alias_one : str -> mut shell -> () / run :=
         | "" -> fault 1 "alias: ${word}: no such alias" s
         | _  -> say known s
 
-let {pub} unalias : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "a" words s with
+let unalias : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "a" "" words s with
     | none -> ()
-    | some (found, at) -> match holds "a" (view found) with
+    | some (found, _, at) -> match holds "a" found with
       | true  -> (
-        s.aliases := rows.fresh ();
+        s.aliases := fresh ();
       )
       | false -> each_word at words (
         | name s -> (
@@ -472,10 +473,10 @@ let physical : ref string -> bool / diverge :=
       | 76 -> next (i + 1, false)
       | _  -> next (i + 1, so_far)
 
-let {pub} pwd : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "LP" words s with
+let pwd : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "LP" "" words s with
     | none -> ()
-    | some (found, _) ->
+    | some (found, _, _) ->
       let path := match physical found with
         | true  -> os.here ()
         | false -> logical s
@@ -495,15 +496,15 @@ let {pub} logical : ref shell -> option string / act :=
         some path
       | _ -> os.here ()
 
-let {pub} cd : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "LPe" words s with
+let cd : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "LPe" "" words s with
     | none -> ()
-    | some (found, at) ->
+    | some (found, _, at) ->
       let (wanted, shows) := match at < vec.len words with
         | true  -> match nth at words with
-          | "-"  -> (shell.find "OLDPWD" s, true)
+          | "-"  -> (find "OLDPWD" s, true)
           | path -> (some "${path}", false)
-        | false -> (shell.find "HOME" s, false)
+        | false -> (find "HOME" s, false)
       match wanted with
         | some path when 0 < str.len (view path) ->
           let (path, found_there) := on_path (view path) s
@@ -521,7 +522,7 @@ let on_path : str -> ref shell -> (string, bool) / act :=
       | ""   -> usual
       | "."  -> usual
       | ".." -> usual
-      | _    -> match shell.find "CDPATH" s with
+      | _    -> match find "CDPATH" s with
         | none -> usual
         | some paths -> loop pieces 58 (view paths) with
           | nil -> usual
@@ -532,35 +533,32 @@ let on_path : str -> ref shell -> (string, bool) / act :=
                 | 47 -> "${p}${path}"
                 | _  -> "${p}/${path}"
             match look true (view here) with
-              | some f when is_directory f = true -> (here, 0 < str.len (view place))
-              | _                                 -> next rest
+              | some f when is_directory f -> (here, 0 < str.len (view place))
+              | _                          -> next rest
 
 let enter : bool -> str -> bool -> mut shell -> () / run :=
   | real path shows s ->
-    let old := match shell.find "PWD" s with
+    let old := match find "PWD" s with
       | some old -> old
       | none     -> match os.here () with
         | some old -> old
         | none     -> ""
+    let whole := match begins "/" path with
+      | true  -> "${path}"
+      | false -> "${old}/${path}"
     let target := match real with
       | true  -> some "${path}"
-      | false -> match begins "/" path with
-        | true  -> clean "" (pieces 47 path)
-        | false ->
-          let whole := "${old}/${path}"
-          clean "" (pieces 47 (view whole))
+      | false -> clean "" (pieces 47 (view whole))
     let given := match target with
-      | none -> err os.missing
-      | some target -> match os.go (view target) with
+      | none -> err missing
+      | some target -> match go (view target) with
         | ok _    -> ok target
         | err why -> err why
     match given with
-      | err why   ->
-        let why := message why
-        fault 2 "cd: ${path}: ${why}" s
+      | err why   -> fault 2 "cd: ${path}: ${message why}" s
       | ok target ->
         // $PATH may name places below this one.
-        s.places := rows.fresh ()
+        s.places := fresh ()
         let here := match real with
           | false -> target
           | true  -> match os.here () with
@@ -580,31 +578,29 @@ let clean : string -> list string -> option string / act :=
         | 0 -> "/"
         | _ -> done
     )
-    | (done, cons (part, rest)) ->
-      let stays   := decide_bool (view part = "" ∨ view part = ".")
-      let goes_up := decide_bool (view part = "..")
-      match (stays, goes_up) with
-        | (true, _) -> next (done, rest)
-        | (_, true) ->
-          let before := "${done}/"
-          match look true (view before) with
-            | some f when is_directory f = true ->
-              next ("${pattern.without false false "/*" (view done)}", rest)
-            | _                                 -> none
-        | _         -> next ("${done}/${part}", rest)
+    | (done, cons (part, rest)) -> match view part with
+      | ""   -> next (done, rest)
+      | "."  -> next (done, rest)
+      | ".." ->
+        let before := "${done}/"
+        match look true (view before) with
+          | some f when is_directory f ->
+            next ("${pattern.without false false "/*" (view done)}", rest)
+          | _                          -> none
+      | _    -> next ("${done}/${part}", rest)
 
 // The bits of new files that umask takes away
 
-let {pub} umask : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "S" words s with
+let umask : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "S" "" words s with
     | none -> ()
-    | some (found, at) ->
+    | some (found, _, at) ->
       let mask := with unsafe
         c.umask 0
       let _ := with unsafe
         c.umask mask
       match at < vec.len words with
-        | false -> match holds "S" (view found) with
+        | false -> match holds "S" found with
           | true  ->
             let rights := mask ^ 511
             let u      := rights_text (rights >> 6)
@@ -614,18 +610,11 @@ let {pub} umask : ref (vec string) -> mut shell -> () / run :=
           | false -> say "0${mask >> 6 & 7}${mask >> 3 & 7}${mask & 7}\n" s
         | true  ->
           let text  := nth at words
-          let d     := texts.code_at text 0
-          let given := match texts.is_digit d with
+          let given := match is_digit (code_at text 0) with
             | false -> symbols text (mask ^ 511)
-            | true  -> loop (0, 0) with
-              | (i, n) when i < str.len text ->
-                let digit := texts.digit_value (code_at text i)
-                match digit < 8 ∧ n < 512 with
-                  | true  -> next (i + 1, n * 8 + digit)
-                  | false -> none
-              | (_, n) -> match n < 512 with
-                | true  -> some n
-                | false -> none
+            | true  -> match digits text 0 8 with
+              | (n, to, false) when n < 512 ∧ to = str.len text -> some (u32 n)
+              | _                                               -> none
           match given with
             | some mask ->
               let _ := with unsafe
@@ -633,18 +622,16 @@ let {pub} umask : ref (vec string) -> mut shell -> () / run :=
               ()
             | none -> fault 2 "umask: ${text}: a bad mask" s
 
-let rights_text : u32 -> string / work :=
-  | n ->
-    let r := match n & 4 with
-      | 0 -> ""
-      | _ -> "r"
-    let w := match n & 2 with
-      | 0 -> ""
-      | _ -> "w"
-    let x := match n & 1 with
-      | 0 -> ""
-      | _ -> "x"
-    "${r}${w}${x}"
+let rights_text : u32 -> str :=
+  | n -> match n & 7 with
+    | 0 -> ""
+    | 1 -> "x"
+    | 2 -> "w"
+    | 3 -> "wx"
+    | 4 -> "r"
+    | 5 -> "rx"
+    | 6 -> "rw"
+    | _ -> "rwx"
 
 // The rights that u=rwx,g+w and the like make of some, as a mask.
 let symbols : str -> u32 -> option u32 / diverge :=
@@ -664,7 +651,7 @@ let symbols : str -> u32 -> option u32 / diverge :=
       let start := i
       let (rights, i) := loop (rights, i) with
         | (rights, i) -> match code_at data i with
-          | sign when sign = 43 ∨ sign = 45 ∨ sign = 61 ->
+          | sign when among "+-=" sign ->
             let (wanted, after) := permissions data (i + 1) rights first
             let change := wanted * 73 & who
             next (
@@ -674,7 +661,7 @@ let symbols : str -> u32 -> option u32 / diverge :=
                 | _  -> (rights & (who ^ 511) | change),
               after
             )
-          | _                                           -> (rights, i)
+          | _                          -> (rights, i)
       match code_at data i with
         | 0 when start < i  -> some (rights ^ 511)
         | 44 when start < i -> next (i + 1, rights)
@@ -691,9 +678,9 @@ let permissions : str -> u32 -> u32 -> u32 -> (u32, u32) / diverge :=
         | 103 -> rights >> 3 & 7
         | 111 -> rights & 7
         // X, s and t.
-        | 88 when 0 < first & 73            -> 1
-        | c when c = 88 ∨ c = 115 ∨ c = 116 -> 0
-        | _                                 -> 8
+        | 88 when 0 < first & 73 -> 1
+        | c when among "Xst" c   -> 0
+        | _                      -> 8
       match more with
         | 8 -> (found, i)
         | _ -> next (found | more, i + 1)
@@ -708,30 +695,29 @@ let phrases :
   str :=
   "core file, 512 bytes    data segment, KiB       file size, 512 bytes    open files              stack size, KiB         processor time, seconds address space, KiB      "
 
-let {pub} ulimit : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "HSacdfnstv" words s with
+let ulimit : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "HSacdfnstv" "" words s with
     | none -> ()
-    | some (found, at) ->
-      let all := holds "a" (view found)
+    | some (found, _, at) ->
+      let all := holds "a" found
       loop (0, false) with
         | (i, given) when i < 7 ->
           let letter := between kinds i (i + 1)
-          match all ∨ holds (view letter) (view found) with
+          match all ∨ holds (view letter) found with
             | true  ->
               let wanted := match all with
                 | true  -> ""
                 | false -> nth at words
-              limit i (view found) wanted s
+              limit i found wanted s
               next (i + 1, true)
             | false -> next (i + 1, given)
         | (_, true) -> ()
-        | _         -> limit 2 (view found) (nth at words) s
+        | _         -> limit 2 found (nth at words) s
 
 // Shows one limit, or sets it if there is a new one.
-let limit : u32 -> str -> str -> mut shell -> () / run :=
+let limit : u32 -> ref string -> str -> mut shell -> () / run :=
   | i found wanted s ->
-    let kind   := code_at (choose "4217309" "4218305") i
-    let number := i32 (kind & 15)
+    let number := i32 ((code_at (choose "4217309" "4218305") i) & 15)
     let unit   := match i with
       | 0 -> u64 512
       | 2 -> 512
@@ -741,12 +727,12 @@ let limit : u32 -> str -> str -> mut shell -> () / run :=
     let none_at_all := choose (u64 0xffffffffffffffff) 0x7fffffffffffffff
     let hard        := holds "H" found
     let soft        := holds "S" found
-    let at          := os.room 16
+    let at          := room 16
     let _           := with unsafe
       c.getrlimit number at
     match wanted with
       | ""     ->
-        let now := os.load (
+        let now := load (
           match hard with
             | true  -> at + 8
             | false -> at
@@ -756,12 +742,10 @@ let limit : u32 -> str -> str -> mut shell -> () / run :=
           | now when now = none_at_all -> "unlimited"
           | now -> "${div now unit}"
         match holds "a" found with
-          | true  ->
-            let phrase := between phrases (24 * i) (24 * i + 24)
-            say "-${name} ${phrase} ${text}\n" s
+          | true -> say "-${name} ${between phrases (24 * i) (24 * i + 24)} ${text}\n" s
           | false -> say "${text}\n" s
       | wanted ->
-        let (n, to, over) := expand.digits wanted 0 10
+        let (n, to, over) := digits wanted 0 10
         let free := decide_bool (wanted = "unlimited")
         let fits := free
           ∨ (¬over ∧ n < 0x20000000000000 ∧ decide_bool (to = str.len wanted))
@@ -778,13 +762,11 @@ let limit : u32 -> str -> str -> mut shell -> () / run :=
           | false -> fault 2 "ulimit: ${wanted}: no number" s
           | true  ->
             let set := with unsafe
-              os.answer (c.setrlimit number at)
+              answer (c.setrlimit number at)
             match set with
               | ok _    -> ()
-              | err why ->
-                let why := message why
-                fault 1 "ulimit: ${why}" s
-    os.release at
+              | err why -> fault 1 "ulimit: ${message why}" s
+    release at
 
 // The names of the builtins, their options and their output
 
@@ -802,43 +784,43 @@ let {pub} kind_of : str -> kind :=
 
 // The same for the number of a name.
 let {pub} kind_at : u32 -> kind :=
-  | 0             -> unknown
-  | n when n < 16 -> special
-  | n when n < 30 ∨ n = 37 -> regular
-  | _                      -> replacing
+  | n -> match n with
+    | 0             -> unknown
+    | n when n < 16 -> special
+    | n when n < 30 ∨ 36 < n -> regular
+    | _                      -> replacing
 
 // A number for each name, from 1 on, or 0 for a name that the shell does not run by itself.
 // A few letters tell which name of the table it can only be.
 let {pub} number_of : str -> u32 :=
   | name ->
     let size := str.len name
-    let from := (
-      octet name 0 + 17 * octet name (size - 1) + 4 * octet name 1 + 3 * size & 63
-    ) * 10
-    match texts.stands (str.bytes name) (str.bytes names) from size with
-      | true when octet names (from + size) = 32 ∧ ¬(octet name (size - 1) = 32) ->
-        octet names (from + 9) - 48
-      | _                                                                        -> 0
+    let from := (octet name 0 + octet name (size - 1) + 8 * octet name 1 + size & 127)
+      * 10
+    match stands (str.bytes name) (str.bytes names) from size with
+      | true
+        when size < 9
+          ∧ ¬(octet name (size - 1) = 32)
+          ∧ octet names (from + size) = 32 -> octet names (from + 9) - 48
+      | _ -> 0
 
 // A row of 10 letters for each sum: the name, blanks, and its number behind the letter 0.
 // The numbers go in the order : . break continue eval exec exit export readonly return set
 // shift times trap unset alias bg cd command fg getopts hash jobs kill read type umask
-// unalias wait [ echo false printf pwd test true ulimit.
+// unalias wait [ echo false printf pwd test true ulimit fc.
 let names :
   str :=
-  "         0         0         0alias    @set      ;exit     7         0kill     Htest     S         0times    =export   8         0         0         0         0printf   Q         0         0umask    Kbreak    3jobs     Gshift    <:        1command  Ctype     J         0bg       Aecho     Ocd       B         0fg       Dhash     F         0         0         0exec     6unalias  Lreturn   :readonly 9         0[        N         0ulimit   Ucontinue 4         0false    P         0unset    ?         0         0getopts  E         0eval     5read     I         0trap     >pwd      R         0wait     M         0true     T         0.        2"
+  "         0         0read     Ibg       A         0eval     5         0fg       D         0getopts  E         0         0exec     6         0return   :pwd      R         0         0set      ;         0test     S         0         0         0         0         0         0readonly 9         0exit     7         0export   8         0         0         0kill     H         0type     J         0         0         0         0         0         0shift    <         0         0         0         0         0         0         0times    =         0         0[        N         0alias    @         0         0         0         0         0         0         0         0         0         0         0         0command  C         0continue 4         0         0         0         0umask    K         0ulimit   U         0         0         0         0         0         0         0         0false    Pjobs     G         0         0hash     F.        2unset    ?unalias  L         0         0break    3fc       V         0         0         0         0         0cd       B         0         0printf   Qtrue     T         0         0echo     O         0         0         0         0:        1         0wait     Mtrap     >         0         0         0         0         0         0         0"
 
 // Writes to the output. An error there is one of the command.
 let {pub} say : string -> mut shell -> () / act :=
-  | text s when s.catches = true -> texts.bytes_of (view text) s.caught
-  | text s -> match os.write_text 1 (view text) with
+  | text s when s.catches -> bytes_of (view text) s.caught
+  | text s -> match write_text 1 (view text) with
     | ok _    -> ()
     | err why ->
       // One message is enough.
       match s.status with
-        | 0 ->
-          let why := os.message why
-          shell.complain "the output: ${why}" s
+        | 0 -> complain "the output: ${message why}" s
         | _ -> ()
       (
         s.status := 1;
@@ -852,44 +834,55 @@ let {pub} each_word :
     each_word (i + 1) words act s
   | _ _ _ _ -> ()
 
-// The letters of the options in front of the operands and where these begin, or none after
-// a message. The options with a letter of the text are allowed.
+// The letters of the options in front of the operands, what the one with an operand of its own
+// got, and where the operands begin, or none after a message. The first text has the letters
+// that are allowed, with a 0 if a word such as -5 is an operand, and the second one the letter
+// that takes an operand.
 let {pub} options :
-  str -> ref (vec string) -> mut shell -> option (string, u32) / run :=
-  | allowed words s ->
-    let empty : string := ""
-    loop (1, empty) with
-      | (i, found) when i < vec.len words -> match nth i words with
-        | "--" -> some (found, i + 1)
-        | "-"  -> some (found, i)
-        | word -> match behind "-" word with
-          | none -> some (found, i)
-          | some letters ->
-            // Where a letter is not allowed, or the end.
-            let bad := loop 0 with
-              | k when k < str.len letters ->
-                match seek (code_at letters k) 0 allowed with
-                  | some _ -> next (k + 1)
-                  | none   -> k
+  str -> str -> ref (vec string) -> mut shell -> option (string, string, u32) / run :=
+  | allowed taking words s ->
+    let empty   : string := ""
+    let nothing : string := ""
+    loop (1, empty, nothing) with
+      | (i, found, given) ->
+        let word := nth i words
+        let size := str.len word
+        match word with
+          | "--" -> some (found, given, i + 1)
+          | _
+            when ¬(begins "-" word)
+              ∨ size < 2
+              ∨ (among allowed 48 ∧ is_digit (octet word 1)) -> some (found, given, i)
+          | _ ->
+            // Where a letter takes an operand or is not allowed, or the end.
+            let k := loop 1 with
+              | k
+                when k < size
+                  ∧ among allowed (octet word k)
+                  ∧ ¬(among "0" (octet word k)) -> next (k + 1)
               | k -> k
-            match bad < str.len letters with
-              | false -> next (i + 1, "${found}${letters}")
-              | true  ->
-                fault 2 "${nth 0 words}: ${word}: no such option" s
+            let found := "${found}${cut word 1 k}${cut word k (k + 1)}"
+            match (k < size, among taking (octet word k)) with
+              | (false, _) -> next (i + 1, found, given)
+              | (_, true) when k + 1 < size ->
+                next (i + 1, found, between word (k + 1) size)
+              | (_, true) when i + 1 < vec.len words ->
+                next (i + 2, found, "${nth (i + 1) words}")
+              | (_, takes) ->
+                let what := match takes with
+                  | true  -> "no operand"
+                  | false -> "no such option"
+                fault 2 "${nth 0 words}: ${word}: ${what}" s
                 none
-      | (i, found) -> some (found, i)
 
-let {pub} holds : str -> str -> bool / work :=
-  | letter found ->
-    let c := texts.code_at letter 0
-    match seek c 0 found with
-      | some _ -> true
-      | none   -> false
+let {pub} holds : str -> ref string -> bool / work :=
+  | letter found -> among (view found) (octet letter 0)
 
 // Where the operands begin if there are no options: behind a "--".
 let {pub} first_operand : ref (vec string) -> u32 :=
-  | words when 1 < vec.len words ∧ nth 1 words = "--" -> 2
-  | _                                                 -> 1
+  | words -> match nth 1 words with
+    | "--" -> 2
+    | _    -> 1
 
 // The words from a place on.
 let {pub} rest_of : u32 -> ref (vec string) -> vec string / work :=
@@ -899,31 +892,30 @@ let {pub} rest_of : u32 -> ref (vec string) -> vec string / work :=
     mem.replace into (no_names ())
 
 // The number that stands at the place, or the usual one.
-let {pub} count_of : u32 -> u32 -> ref (vec string) -> mut shell -> u32 / run :=
-  | at usual words s when at < vec.len words -> match shell.number (nth at words) with
-    | some n -> n
-    | none   ->
-      fault 2 "${nth 0 words}: ${nth at words}: no number" s
-      0
-  | _ usual _ _ -> usual
+let count_of : u32 -> u32 -> ref (vec string) -> mut shell -> u32 / run :=
+  | at usual words s -> match at < vec.len words with
+    | true  -> match shell.number (nth at words) with
+      | some n -> n
+      | none   ->
+        fault 2 "${nth 0 words}: ${nth at words}: no number" s
+        0
+    | false -> usual
 
 // The text in quotes if the shell would else read it in another way.
 let {pub} quote : str -> string / work :=
-  | ""   -> "''"
-  | text ->
-    let into  := mut (texts.fresh ())
-    let plain := loop (0, true) with
-      | (i, plain) when i < str.len text ->
-        let (c, size) := texts.char_at text i
-        match c with
-          | 39 -> texts.add "'\\''" into
-          | _  -> texts.add_char c into
-        let safe := decide_bool (c = 43 ∨ c = 44 ∨ c = 64 ∨ c = 37)
-        next (i + size, plain ∧ (texts.in_name c ∨ (c ≤ 58 ∧ 45 ≤ c) ∨ safe))
-      | (_, plain) -> plain
-    match plain with
-      | true  -> "${text}"
-      | false -> "'${texts.content into}'"
+  | text -> match text with
+    | ""   -> "''"
+    | text ->
+      let plain := loop 0 with
+        | i when i < str.len text ->
+          let (c, size) := char_at text i
+          match in_name c ∨ among "+,-./:@%" c with
+            | true  -> next (i + size)
+            | false -> false
+        | _                       -> true
+      match plain with
+        | true  -> "${text}"
+        | false -> "'${swapped 39 "'\\''" text}'"
 
 let {pub} copy_all : u32 -> ref (vec string) -> mut (vec string) -> () / work :=
   | i from into when i < vec.len from ->
