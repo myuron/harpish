@@ -1,0 +1,2 @@
+# harpish が通した POSIX テスト。ここにあるものが通らなくなると、CI が落ちる。
+# 書き足すときは、tests/posix/run.py --record を使う。

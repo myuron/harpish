@@ -33,7 +33,21 @@
     },
     "root": {
       "inputs": {
-        "lyren": "lyren"
+        "lyren": "lyren",
+        "yash": "yash"
+      }
+    },
+    "yash": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798537599,
+        "narHash": "sha256-o4QmL59nEprK4r/hmBuX4In9Mp/6vWk7rvJF8RAApqQ=",
+        "type": "tarball",
+        "url": "https://github.com/magicant/yash/archive/7be452fb42aa5bd6c64e06239b2c2f75d2cad387.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://github.com/magicant/yash/archive/7be452fb42aa5bd6c64e06239b2c2f75d2cad387.tar.gz"
       }
     }
   },
