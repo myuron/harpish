@@ -1,0 +1,31 @@
+// Patterns of file names and of case.
+let env.core.bool.(false, true)
+let env.deps.app.pattern.(is_wild, matches, plain, without)
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite
+    with it "matches * and ?"
+      expect "${matches "a*c"   "abbc"}" "true"
+      expect "${matches "a*c"   "abbd"}" "false"
+      expect "${matches "*b*b*" "abcb"}" "true"
+      expect "${matches "?" "あ"}"       "true"
+      expect "${matches "?" ""}"         "false"
+    with it "matches sets"
+      expect "${matches "[a-c]x"      "bx"}" "true"
+      expect "${matches "[!a-c]x"     "bx"}" "false"
+      expect "${matches "[]a]" "]"}"         "true"
+      expect "${matches "[[:digit:]]" "7"}"  "true"
+      expect "${matches "[a" "[a"}" "true"
+    with it "takes a protected character as itself"
+      expect "${matches "\\*" "*"}" "true"
+      expect "${matches "\\*" "a"}" "false"
+      expect "${is_wild "\\*"}"     "false"
+      expect "${is_wild "a*"}"      "true"
+      expect (plain "a\\*b") "a*b"
+    with it "takes a part off"
+      expect (without true  false "*/" "a/b/c") "b/c"
+      expect (without true  true  "*/" "a/b/c") "c"
+      expect (without false false "/*" "a/b/c") "a/b"
+      expect (without false true  "/*" "a/b/c") "a"
+      expect (without true  false "x"  "a/b")   "a/b"

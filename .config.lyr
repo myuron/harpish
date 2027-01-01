@@ -6,10 +6,16 @@ let dev     := profile (name := "dev", backend := native)
 
 let product := build (target := "//app:harpish", profile := dev)
 
+let built   := task (name := "build", action := product)
+
 let steps   := [
-  task (name := "lint",  action := lint),
-  task (name := "build", action := product),
-  task (name := "test",  action := test "tests/refusal.lyr"),
+  task (name := "lint", action := lint),
+  built,
+  task (name := "test_arithmetic", action := test "tests/arithmetic.lyr"),
+  task (name := "test_pattern",    action := test "tests/pattern.lyr"),
+  task (name := "test_scripts", action := test "tests/scripts.lyr", after := [built]),
+  task (name := "test_syntax",  action := test "tests/syntax.lyr"),
+  task (name := "test_texts",   action := test "tests/texts.lyr"),
 ]
 
 let {pub} root := workspace (

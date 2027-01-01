@@ -1,9 +1,201 @@
-let env.package.refusal.(refusal)
-let env.std.host.(failure, warn)
+// harpish, a strictly conforming POSIX shell.
+let env.package.(
+  sys.files.(is_terminal),
+  book.(no_names, nth, push),
+  letters.(view),
+  rows.(
+    act, attempt, bool, err, fail, false, i32, mut, none, ok, ref, some, str, string,
+    true, u32, u64, unsafe, vec, work
+  ),
+  shell.(
+    from_input, has, interactive, monitors, restore, run, set_flag, shell, stop,
+    variable
+  ),
+  syntax.source,
+  syntax.source.(source),
+  sys.c, sys.files, sys.memory, sys.os, sys.process,
+  texts.(begins, seek),
+)
+let env.package.job
+let env.package.operands
+let env.package.place
+let env.package.run
+let env.package.script
+let env.package.settings
+let env.package.shell
+let env.package.trap
 
-// No input can be handled yet, so every run fails.
-let main :=
-  | () -> (
-    warn (refusal "harpish");
-    failure 2
+let main : () -> () / act :=
+  | () ->
+    let words := mut (no_names ())
+    loop argument_list () with
+      | at -> match memory.load at with
+        | 0    -> ()
+        | text ->
+          push (os.string_at text) words
+          next (at + 8)
+    let name := match vec.len words with
+      | 0 -> "harpish"
+      | _ -> "${nth 0 words}"
+    let s := mut (shell.fresh name)
+    s.mask := process.blocked ()
+    process.respond (process.child_signal ()) process.caught
+    shell.take_environment s
+    set_up s
+    let over := with attempt stop
+      start words s
+    run.close_down over s
+
+// The place of the first argument, which is the name of the program. On Linux the number
+// of them lies at the end of the stack, and the list behind it.
+let argument_list : () -> u64 / act :=
+  | () ->
+    let mac := os.choose false true
+    match mac with
+      | true  ->
+        let place := with unsafe
+          c.argv_place ()
+        memory.load place
+      | false -> memory.load (os.symbol "__libc_stack_end") + 8
+
+let set_up : mut shell -> () / act :=
+  | s ->
+    restore "IFS" (
+      some (variable (value := some " \t\n", exported := false, fixed := false))
+    ) s
+    restore "OPTIND" (
+      some (variable (value := some "1", exported := false, fixed := false))
+    ) s
+    usual "PS1" "$ " s
+    usual "PS2" "> " s
+    usual "PS4" "+ " s
+    shell.put "PPID" "${process.parent ()}" s
+    match place.logical s with
+      | some path -> shell.put "PWD" path s
+      | none      -> ()
+
+let usual : str -> str -> mut shell -> () / work :=
+  | name value s -> match shell.find name s with
+    | some _ -> ()
+    | none   -> shell.put name "${value}" s
+
+let start : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    // Job control starts later, when it is clear whether somebody types.
+    let pid := s.pid
+    s.pid := 0
+    let at := match settings.flags true 1 words s with
+      | some (at, _) -> at
+      | none         -> fail (stop (ends := true, status := 2))
+    s.pid := pid
+    let of_text := has shell.from_text s
+    let of_file := ¬of_text ∧ ¬(has from_input s) ∧ at < vec.len words
+    match ¬of_text ∧ ¬of_file ∧ is_terminal 0 ∧ is_terminal 2 with
+      | true  -> set_flag interactive true s
+      | false -> ()
+    let types := has interactive s
+    // Whether +m is among the options.
+    let turned_off := loop 1 with
+      | i when i < vec.len words -> match (nth i words, seek 109 0 (nth i words)) with
+        | (word, some _) when begins "+" word = true ∧ begins "+o" word = false -> true
+        | _ -> next (i + 1)
+      | _                        -> false
+    match types ∧ ¬turned_off with
+      | true  -> set_flag monitors true s
+      | false -> ()
+    trap.find_deaf s
+    match has monitors s with
+      | true  -> job.control true s
+      | false -> ()
+    match types with
+      | true  -> trap.calm true trap.enders s
+      | false -> ()
+    match (of_text, of_file, at < vec.len words) with
+      | (true, _, false) -> shell.refuse "-c: no commands" s
+      | (true, _, true)  ->
+        take_parameters (at + 2) words s
+        rename (at + 1) words s
+        greet types s
+        match at < vec.len words with
+          | true  -> script.text (nth at words) s
+          | false -> ()
+      | (_, true, true)  ->
+        take_parameters (at + 1) words s
+        rename at words s
+        match script.open (nth at words) s with
+          | none    ->
+            let there  := files.look true (nth at words)
+            let status := match there with
+              | some _ -> 128
+              | none   -> 127
+            fail (stop (ends := true, status := status))
+          | some fd ->
+            let from := mut (source.of_file fd)
+            script.all from s
+      | _ ->
+        set_flag from_input true s
+        take_parameters at words s
+        greet types s
+        let from := mut (source.of_file 0)
+        from.breaks := types
+        match types with
+          | false -> script.all from s
+          // Reads what somebody types. An error ends only the commands that had it.
+          | true  -> loop () with
+            | () ->
+              job.report s
+              let prompt := script.prompt "PS1" "$ " s
+              shell.tell prompt
+              from.prompt := script.prompt "PS2" "> " s
+              let over := with attempt stop
+                script.step from s
+              match over with
+                | ok true  -> next ()
+                | ok false -> ()
+                | err why when why.ends = true -> fail why
+                | err _ ->
+                  source.drop_text from
+                  s.tested := 0
+                  s.in_trap := none
+                  s.busy := 0
+                  s.loops := 0
+                  s.calls := 0
+                  s.standard := false
+                  s.leave := shell.staying
+                  next ()
+
+let take_parameters : u32 -> ref (vec string) -> mut shell -> () / work :=
+  | from words s -> operands.copy_all from words s.parameters
+
+let rename : u32 -> ref (vec string) -> mut shell -> () / work :=
+  | at words s when at < vec.len words -> (
+    s.name := "${nth at words}";
   )
+  | _ _ _ -> ()
+
+// An interactive shell runs the file that $ENV names, unless it has the rights of another
+// user.
+let greet : bool -> mut shell -> () / run :=
+  | false _ -> ()
+  | true s  -> match shell.find "ENV" s with
+    | none -> ()
+    | some text ->
+      let path   := script.expanded (view text) s
+      let raised := with unsafe
+        c.is_raised 23
+      match files.look true (view path) with
+        | some _ when raised = 0 -> match script.open (view path) s with
+          | none    -> ()
+          | some fd -> greet_from fd s
+        | _                      -> ()
+
+let greet_from : i32 -> mut shell -> () / run :=
+  | fd s ->
+    let from := mut (source.of_file fd)
+    let over := with attempt stop
+      script.all from s
+    files.close fd
+    s.leave := shell.staying
+    match over with
+      | err why when why.ends = true -> fail why
+      | _                            -> ()

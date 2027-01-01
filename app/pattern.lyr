@@ -1,0 +1,258 @@
+// Patterns of file names and of case: * ? and [ ].
+//
+// A pattern is a text in which a backslash protects the character behind it. A backslash
+// that came out of an expansion protects it, too, but it stays if the text is no pattern
+// in the end. So it stands there as escape_mark.
+let env.package.texts
+let env.package.builder
+let env.package.(
+  builder.(add_char, builder),
+  letters.(between, char_at, code_at, is_digit, view),
+  rows.(
+    arena, bool, bytes, decide_bool, diverge, false, mut, none, option, slice, some,
+    str, string, true, u32, work
+  ),
+)
+let env.package.letters
+
+// U+FDD0, which is no character of any text.
+let escape_mark : u32 := 0xfdd0
+
+// Whether the character may mean something in a pattern or at the start of a word.
+let is_special : u32 -> bool :=
+  | c when c < 128 -> ¬(letters.in_name c ∨ decide_bool (c = 47) ∨ c ≤ 32)
+  | c              -> decide_bool (c = escape_mark)
+
+// Puts text in, protected if it was quoted.
+let {pub} add_quoted : str -> mut builder -> () / work :=
+  | text into -> add text true into
+
+// Puts text from an expansion in, whose backslashes count only in a pattern.
+let {pub} add_expanded : str -> mut builder -> () / work :=
+  | text into -> add text false into
+
+let add : str -> bool -> mut builder -> () / work :=
+  | text quoted into -> loop 0 with
+    | i when i < str.len text ->
+      let (c, size) := char_at text i
+      add_one c quoted into
+      next (i + size)
+    | _                       -> ()
+
+let {pub} add_one : u32 -> bool -> mut builder -> () / work :=
+  | c true into when is_special c = true ->
+    add_char 92 into
+    add_char c  into
+  | 92 false into -> add_char escape_mark into
+  | 0xfdd0 _ into ->
+    add_char 92     into
+    add_char 0xfdd0 into
+  | c _ into -> add_char c into
+
+// The text that the pattern is if none of its characters has a meaning.
+let {pub} plain : str -> string / work :=
+  | pattern ->
+    let into := mut (builder.fresh ())
+    loop 0 with
+      | i when i < str.len pattern ->
+        let (c, size) := char_at pattern i
+        match c with
+          | 92 when i + 1 < str.len pattern ->
+            let (d, more) := char_at pattern (i + 1)
+            add_char d into
+            next (i + 1 + more)
+          | 0xfdd0 ->
+            add_char 92 into
+            next (i + size)
+          | _ ->
+            add_char c into
+            next (i + size)
+      | _                          -> ()
+    builder.text into
+
+// Whether the pattern has a * or ? or [ that counts.
+let {pub} is_wild : str -> bool / work :=
+  | pattern -> loop 0 with
+    | i when i < str.len pattern ->
+      let (c, size) := char_at pattern i
+      match c with
+        | 42 -> true
+        | 63 -> true
+        | 91 -> match texts.seek 93 i pattern with
+          | some _ -> true
+          | none   -> next (i + size)
+        | c when c = 92 ∨ c = escape_mark ->
+          let (_, more) := char_at pattern (i + size)
+          next (i + size + more)
+        | _                               -> next (i + size)
+    | _                          -> false
+
+let {pub} matches : str -> str -> bool / work :=
+  | p t ->
+    // After a * the last two numbers say where to go on if the rest does not match.
+    let no_star : option (u32, u32) := none
+    loop (0, 0, no_star) with
+      | (i, j, star) ->
+        let (c, size) := char_at p i
+        let onward := match i < str.len p with
+          | false -> match j < str.len t with
+            | true  -> none
+            | false -> some (i, j)
+          | true  -> match one p i t j with
+            | _ when c = 42 -> some (i, j)
+            | found         -> found
+        match (onward, star) with
+          | (some _, _) when str.len p ≤ i -> true
+          | (some (_, j), _) when c = 42   -> next (i + size, j, some (i + size, j))
+          | (some (i, j), _)               -> next (i, j, star)
+          | (none, some (i, j)) when j < str.len t ->
+            let (_, size) := char_at t j
+            next (i, j + size, some (i, j + size))
+          | _                                      -> false
+
+// Where both go on if the character of the text matches.
+let one : str -> u32 -> str -> u32 -> option (u32, u32) / work :=
+  | p i t j when j < str.len t ->
+    let (c, size) := char_at p i
+    let (d, step) := char_at t j
+    match c with
+      | 63 -> some (i + size, j + step)
+      | 91 -> match bracket p (i + 1) d with
+        | some (true,  next) -> some (next, j + step)
+        | some (false, _)    -> none
+        | none when d = 91   -> some (i + 1, j + step)
+        | none               -> none
+      | _  ->
+        let (wanted, next) := letter p i
+        match decide_bool (wanted = d) with
+          | true  -> some (next, j + step)
+          | false -> none
+  | _ _ _ _ -> none
+
+// The character at i without its protection, and where the next one starts.
+let letter : str -> u32 -> (u32, u32) :=
+  | p i ->
+    let (c, size) := char_at p i
+    match decide_bool ((c = 92 ∨ c = escape_mark) ∧ i + size < str.len p) with
+      | true  ->
+        let (d, more) := char_at p (i + size)
+        // Two backslashes out of an expansion are one that means itself.
+        let d := match d with
+          | 0xfdd0 when c = escape_mark -> 92
+          | _                           -> d
+        (d, i + size + more)
+      | false -> (c, i + size)
+
+// Whether the character is in the set behind "[", and where the set ends. Without a "]"
+// there is none.
+let bracket : str -> u32 -> u32 -> option (bool, u32) / work :=
+  | p i d ->
+    let c := code_at p i
+    match decide_bool (c = 33 ∨ c = 94) with
+      | true  -> match members p (i + 1) d true false with
+        | some (hit, next) -> some (¬hit, next)
+        | none             -> none
+      | false -> members p i d true false
+
+let members : str -> u32 -> u32 -> bool -> bool -> option (bool, u32) / work :=
+  | p i d is_first hit when i < str.len p ->
+    let c := code_at p i
+    let e := code_at p (i + 1)
+    match c with
+      | 93 when is_first = false -> some (hit, i + 1)
+      | 91 when e = 58 -> match named p (i + 2) 58 with
+        | some (name, next) ->
+          let has := in_class (view name) d
+          members p next d false (hit ∨ has)
+        | none -> range p i d hit
+      | _              -> range p i d hit
+  | _ _ _ _ _ -> none
+
+// One character, or two with a - between them.
+let range : str -> u32 -> u32 -> bool -> option (bool, u32) / work :=
+  | p i d hit ->
+    let (low, next) := element p i
+    let c := code_at p next
+    let e := code_at p (next + 1)
+    match decide_bool (c = 45 ∧ ¬(e = 93) ∧ next + 1 < str.len p) with
+      | true  ->
+        let (high, next) := element p (next + 1)
+        let has := decide_bool (low ≤ d ∧ d ≤ high)
+        members p next d false (hit ∨ has)
+      | false ->
+        let has := decide_bool (low = d)
+        members p next d false (hit ∨ has)
+
+// A character, which may stand as [.a.] or [=a=].
+let element : str -> u32 -> (u32, u32) / work :=
+  | p i ->
+    let c := code_at p i
+    let e := code_at p (i + 1)
+    match decide_bool (c = 91 ∧ (e = 46 ∨ e = 61)) with
+      | true  -> match named p (i + 2) e with
+        | some (name, next) ->
+          let d := code_at (view name) 0
+          (d, next)
+        | none -> letter p i
+      | false -> letter p i
+
+// The name up to the sign and a "]".
+let named : str -> u32 -> u32 -> option (string, u32) / work :=
+  | p i sign ->
+    let name := mut (builder.fresh ())
+    loop i with
+      | i when i < str.len p ->
+        let (c, _) := char_at p i
+        let e := code_at p (i + 1)
+        match decide_bool (c = sign ∧ e = 93) with
+          | true  -> some (builder.text name, i + 2)
+          | false ->
+            let (d, after) := letter p i
+            add_char d name
+            next after
+      | _                    -> none
+
+let in_class : str -> u32 -> bool :=
+  | "alpha" c  -> is_alpha c
+  | "digit" c  -> is_digit c
+  | "alnum" c  -> is_alpha c ∨ is_digit c
+  | "upper" c  -> 65 ≤ c ∧ c ≤ 90
+  | "lower" c  -> 97 ≤ c ∧ c ≤ 122
+  | "space" c  -> decide_bool (c = 32) ∨ (9 ≤ c ∧ c ≤ 13)
+  | "blank" c  -> decide_bool (c = 32) ∨ decide_bool (c = 9)
+  | "punct" c  -> 32 < c ∧ c < 127 ∧ ¬(is_alpha c ∨ is_digit c)
+  | "print" c  -> 32 ≤ c ∧ c < 127
+  | "graph" c  -> 32 < c ∧ c < 127
+  | "cntrl" c  -> c < 32 ∨ decide_bool (c = 127)
+  | "xdigit" c -> is_digit c ∨ (97 ≤ c ∧ c ≤ 102) ∨ (65 ≤ c ∧ c ≤ 70)
+  | _ _        -> false
+
+let is_alpha : u32 -> bool :=
+  | 95 -> false
+  | c  -> letters.starts_name c
+
+// The text without the part at its start, or its end, that matches: the shortest one, or the
+// longest. The places between its characters are tried one after another.
+let {pub} without : bool -> bool -> str -> str -> string / work :=
+  | at_start longest pattern text ->
+    let size  := str.len text
+    let up    := ¬(decide_bool (at_start = longest))
+    let first := match up with
+      | true  -> 0
+      | false -> size
+    loop first with
+      | at ->
+        let head := between text 0  at
+        let tail := between text at size
+        let fits := match at_start with
+          | true  -> matches pattern (view head)
+          | false -> matches pattern (view tail)
+        match (fits, up) with
+          | (true, _) -> match at_start with
+            | true  -> tail
+            | false -> head
+          | (_, true) when at < size ->
+            let (_, step) := char_at text at
+            next (at + step)
+          | (_, false) when 0 < at   -> next (letters.start_of text (at - 1))
+          | _                        -> "${text}"

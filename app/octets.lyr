@@ -1,0 +1,103 @@
+// Bytes of the system as texts, and back.
+//
+// A string is UTF-8, and a file name or the output of a program need not be. So a byte that
+// belongs to no character becomes one of the 128 private characters from U+10FF80 on, and
+// goes out as the byte that it was. Such a character in the input counts as four such bytes,
+// so nothing is lost.
+let env.package.builder
+let env.package.(
+  builder.(builder),
+  rows.(
+    alloc, arena, bool, bytes, decide_bool, diverge, err, fail, false, mut, ok, oom,
+    slice, state, str, string, true, u32, u8, vec, work
+  ),
+)
+
+// Puts the bytes behind what is there, as a text.
+let {pub} add : bytes -> mut builder -> () / work :=
+  | data into ->
+    let odd := has_private data 0
+    match str.from_utf8 data with
+      | ok text when ¬odd -> builder.add text into
+      | _ -> loop 0 with
+        | i when i < slice.len data ->
+          let size := character data i
+          match size with
+            | 0 ->
+              builder.add_char (0x10ff00 + u32 data[i]) into
+              next (i + 1)
+            | _ when i + size ≤ slice.len data ∧ i ≤ i + size ->
+              match str.from_utf8 data[i..i + size] with
+                | ok text -> builder.add text into
+                | err _   -> ()
+              next (i + size)
+            | _                                               -> ()
+        | _                         -> ()
+
+let {pub} text_of : bytes -> string / work :=
+  | data ->
+    let into := mut (builder.fresh ())
+    add data into
+    builder.text into
+
+// A private character starts with the byte 244, and hardly any text has one.
+let has_private : bytes -> u32 -> bool / diverge :=
+  | data i -> loop i with
+    | i when i < slice.len data -> match data[i] with
+      | 244 -> true
+      | _   -> next (i + 1)
+    | _                         -> false
+
+// The text with the characters that its single bytes make together.
+let {pub} whole : string -> string / work :=
+  | text -> match has_private (str.bytes (string.view text)) 0 with
+    | false -> text
+    | true  ->
+      let data : vec u8 := mut (vec.empty ())
+      bytes_of (string.view text) data
+      text_of (vec.view data)
+
+// How many bytes the character at i has, or 0 if none is there.
+let character : bytes -> u32 -> u32 :=
+  | data i when i < slice.len data ->
+    let size : u32 := match data[i] with
+      | b when b < 128 -> 1
+      | b when b < 224 -> 2
+      | b when b < 240 -> 3
+      | _              -> 4
+    match i + size ≤ slice.len data ∧ i ≤ i + size with
+      | false -> 0
+      | true  -> match str.from_utf8 data[i..i + size] with
+        | ok _ when is_private data i = true -> 0
+        | ok _  -> size
+        | err _ -> 0
+  | _ _ -> 0
+
+// U+10FF80 to U+10FFFF are the bytes 244, 143, 190 or 191 and any last one.
+let is_private : bytes -> u32 -> bool :=
+  | data i when i < slice.len data ∧ 4 ≤ slice.len data - i ->
+    decide_bool (data[i] = 244 ∧ data[i + 1] = 143 ∧ 190 ≤ data[i + 2])
+  | _ _ -> false
+
+// The bytes that a text stands for.
+let {pub} bytes_of : str -> mut (vec u8) -> () / work :=
+  | text into -> match has_private (str.bytes text) 0 with
+    | false -> match vec.append (str.bytes text) into with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+    | true  ->
+      let data := str.bytes text
+      loop 0 with
+        | i when i < slice.len data -> match is_private data i with
+          | true when 4 ≤ slice.len data - i ->
+            put (data[i + 2] - 190 << 6 | data[i + 3] & 63 | 128) into
+            next (i + 4)
+          | _ ->
+            put data[i] into
+            next (i + 1)
+        | _                         -> ()
+
+let put : u8 -> mut (vec u8) -> () / work :=
+  | byte into -> match vec.push byte into with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

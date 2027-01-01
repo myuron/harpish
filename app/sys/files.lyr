@@ -1,0 +1,171 @@
+// Files and descriptors.
+let env.package.(
+  sys.c.(fcntl),
+  sys.memory.(load_u32, release),
+  rows.(
+    act, bool, decide_bool, diverge, err, fail, false, i32, mut, none, ok, oom, option,
+    ref, result, some, str, string, true, u32, u64, unsafe, vec, work
+  ),
+  sys.c, sys.memory, sys.os,
+  sys.os.(answer, choose, errno, string_at, with_path),
+)
+
+// What the system says of a file. kind has the type in the bits 0o170000.
+let {pub} file := (
+  mode   : u32,
+  size   : u64,
+  device : u32,
+  number : u64,
+  // When it changed, in seconds and then billionths. The seconds are above a great number,
+  // so that years before 1970 have smaller ones than those behind it.
+  time : u64,
+  part : u64,
+)
+
+let {pub} is_directory : ref file -> bool :=
+  | f -> decide_bool (f.mode & 0xf000 = 0x4000)
+
+let {pub} is_regular : ref file -> bool :=
+  | f -> decide_bool (f.mode & 0xf000 = 0x8000)
+
+// The file, or the link itself if follow is false.
+let {pub} look : bool -> str -> option file / act :=
+  | follow path -> with unsafe
+    let into := memory.room 256
+    let name := os.lent path
+    let (here, itself) := choose (-100, 0x100) (-2, 0x20)
+    let how := match follow with
+      | true  -> 0
+      | false -> itself
+    let given := c.fstatat here name into how
+    let found := read_file given into
+    release name
+    release into
+    found
+
+let read_file : i32 -> u64 -> option file / act :=
+  | 0 at ->
+    some (
+      file (
+        mode   := load_u32 (at + choose 24 4) & 0xffff,
+        size   := memory.load (at + choose 48 96),
+        device := load_u32 at,
+        number := memory.load (at + 8),
+        time   := memory.load (at + choose 88 48) ^ 0x8000000000000000,
+        part   := memory.load (at + choose 96 56),
+      )
+    )
+  | _ _  -> none
+
+// Whether this process may read (4), write (2) or run (1) the file.
+let {pub} may : i32 -> str -> bool / act :=
+  | what path ->
+    let (here, effective) := choose (-100, 0x200) (-2, 0x10)
+    let given := with_path path (| at -> c.faccessat here at what effective)
+    decide_bool (given = 0)
+
+// The names in the directory, without "." and "..".
+let {pub} names_in : str -> mut (vec string) -> () / act :=
+  | path into ->
+    let directory := with_path path (| at -> c.opendir at)
+    match directory with
+      | 0 -> ()
+      | _ -> with unsafe
+        let place := choose (u64 19) 21
+        loop c.readdir directory with
+          | 0     -> ()
+          | entry ->
+            let name := string_at (entry + place)
+            match string.view name with
+              | "."  -> ()
+              | ".." -> ()
+              | _    -> match vec.push name into with
+                | ok _  -> ()
+                | err _ -> fail (oom ())
+            next (c.readdir directory)
+        let _ := c.closedir directory
+        ()
+
+// Ways to open a file
+
+let {pub} way := (
+  | reads
+  | writes
+  // Makes a new file and fails if one is there.
+  | makes
+  | appends
+  | both
+)
+
+let {pub} open : way -> str -> result i32 u32 / act :=
+  | how path ->
+    let flags := match how with
+      | reads   -> 0
+      | writes  -> choose (i32 0x241) 0x601
+      | makes   -> choose (i32 0xc1)  0xa01
+      | appends -> choose (i32 0x441) 0x209
+      | both    -> choose (i32 0x42)  0x202
+    let fd := with_path path (| at -> c.open at flags 438 0 0 0 0 0 438)
+    answer fd
+
+// A copy of the descriptor from 100 on, which other programs do not get and scripts
+// hardly name, or from 10 on if there are not so many.
+let {pub} copy_away : i32 -> result i32 u32 / act :=
+  | fd -> with unsafe
+    let how  := choose (i32 1030) 67
+    let high := fcntl fd how 100 0 0 0 0 0 100
+    match 0 ≤ high with
+      | true  -> ok high
+      | false -> answer (fcntl fd how 10 0 0 0 0 0 10)
+
+// Whether the descriptor may be read, or written.
+let {pub} allows : bool -> i32 -> bool / io :=
+  | reading fd -> with unsafe
+    let flags := fcntl fd 3 0 0 0 0 0 0 0
+    match flags < 0 with
+      | true  -> false
+      | false ->
+        let other := match reading with
+          | true  -> i32 1
+          | false -> 0
+        decide_bool (¬(flags & 3 = other))
+
+let {pub} copy_onto : i32 -> i32 -> result i32 u32 / (diverge, io) :=
+  | from to -> with unsafe
+    answer (c.dup2 from to)
+
+let {pub} close : i32 -> () / io :=
+  | fd -> with unsafe
+    let _ := c.close fd
+    ()
+
+// A pipe: where to read and where to write.
+let {pub} pipe : () -> result (i32, i32) u32 / (diverge, io) :=
+  | () -> with unsafe
+    let at    := memory.room 8
+    let given := c.pipe at
+    let both  := memory.load at
+    release at
+    match given with
+      | 0 -> ok (i32 (both & 0x7fffffff), i32 (both >> 32 & 0x7fffffff))
+      | _ -> err (errno ())
+
+let {pub} is_terminal : i32 -> bool / io :=
+  | fd -> with unsafe
+    let given := c.isatty fd
+    decide_bool (given = 1)
+
+// Directories
+
+let {pub} here : () -> option string / act :=
+  | () -> with unsafe
+    let at    := memory.room 65536
+    let given := c.getcwd at 65536
+    let found := match given with
+      | 0 -> none
+      | _ -> some (string_at at)
+    release at
+    found
+
+let {pub} go : str -> result i32 u32 / act :=
+  | path -> answer (with_path path (| at -> c.chdir at))

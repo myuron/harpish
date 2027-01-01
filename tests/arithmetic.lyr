@@ -1,0 +1,118 @@
+// The sums of $((…)), and the quotes around texts that the shell writes.
+let env.core.(
+  array.(slice),
+  bool.(decide_bool, false, true),
+  effect.(attempt),
+  mem.(mut),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.deps.(
+  app.arithmetic, app.operands,
+  app.rows.(act, work),
+  app.shell, app.sys.os, app.sys.process,
+)
+
+// The library's suite cannot stand beside functions of C, which a shell calls.
+let expect : string -> string -> mut u32 -> () / act :=
+  | given wanted wrong ->
+    match decide_bool (string.view given = string.view wanted) with
+      | true  -> ()
+      | false ->
+        wrong := wrong + 1
+        let text := "expected ${wanted}\n   found ${given}\n"
+        let _    := os.write_text 2 (string.view text)
+        ()
+
+let sum : str -> mut shell.shell -> string / act :=
+  | text s ->
+    let given := with attempt shell.stop
+      arithmetic.result_of text s
+    match given with
+      | ok n  -> "${n}"
+      | err _ -> "none"
+
+let number : str -> string / work :=
+  | text -> match arithmetic.decimal text with
+    | some n -> "${n}"
+    | none   -> "none"
+
+// A sum and its answer, in an order where one sum may need a variable of another.
+let sums : mut shell.shell -> mut u32 -> () / act :=
+  | s wrong ->
+    let cases := [
+      ("1 + 2 * 3", "7"),
+      ("(1 + 2) * 3 - -4", "13"),
+      ("7 / 2 + 7 % 4", "6"),
+      ("1 << 3 | 6 & 3 ^ 1", "11"),
+      ("1 < 2 == 1 && !0", "1"),
+      ("0 ? 1 : 2 ? 3 : 4", "3"),
+      ("~0", "-1"),
+      ("x = 5", "5"),
+      ("y = x += 2", "7"),
+      ("x * y", "49"),
+      ("unset + 1", "1"),
+      // The side that does not count changes nothing and fails at nothing.
+      ("1 || (x = 0)", "1"),
+      ("0 && 1 / 0", "0"),
+      ("x", "7"),
+      ("1 / 0", "none"),
+      ("1 +",   "none"),
+      // The quotient does not fit.
+      ("(1 << 63) / -1 == 1 << 63", "1"),
+      ("(1 << 63) % -1", "0"),
+      // The numbers that C knows.
+      ("0x1F + 010", "39"),
+      ("08", "none"),
+      ("0x", "none"),
+    ]
+    loop 0 with
+      | i when i < slice.len cases ->
+        let (text, wanted) := cases[i]
+        expect (sum text s) "${wanted}" wrong
+        next (i + 1)
+      | _                          -> ()
+
+// The decimal numbers of test.
+let numbers : mut u32 -> () / act :=
+  | wrong ->
+    let cases := [
+      ("08", "8"),
+      ("-010", "-10"),
+      (" 12 ", "12"),
+      ("0x1", "none"),
+      ("",    "none"),
+      ("9223372036854775807", "9223372036854775807"),
+      ("9223372036854775808",  "none"),
+      ("99999999999999999999", "none"),
+    ]
+    loop 0 with
+      | i when i < slice.len cases ->
+        let (text, wanted) := cases[i]
+        expect (number text) "${wanted}" wrong
+        next (i + 1)
+      | _                          -> ()
+
+// What the shell would read in another way gets quotes.
+let quotes : mut u32 -> () / act :=
+  | wrong ->
+    let cases := [("a-b.c", "a-b.c"), ("", "''"), ("a'b $c", "'a'\\''b $c'"),]
+    loop 0 with
+      | i when i < slice.len cases ->
+        let (text, wanted) := cases[i]
+        expect (operands.quote text) "${wanted}" wrong
+        next (i + 1)
+      | _                          -> ()
+
+let main : () -> () / act :=
+  | () ->
+    let wrong := mut (u32 0)
+    let s     := mut (shell.fresh "test")
+    sums s wrong
+    numbers wrong
+    quotes wrong
+    match u32 wrong with
+      | 0 -> ()
+      | _ -> process.leave 1

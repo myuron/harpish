@@ -1,0 +1,153 @@
+// What the commands that the shell runs by itself share.
+let env.package.(
+  book.(no_names, nth, push),
+  builder.(builder),
+  letters.(code_at, view),
+  rows.(
+    act, bool, decide_bool, err, false, mem, mut, none, ok, option, ref, some, str,
+    string, true, u32, vec, work
+  ),
+  shell.(fault, run, shell),
+  sys.os,
+  texts.(behind, pieces, seek),
+)
+let env.package.builder
+let env.package.letters
+let env.package.shell
+let env.package.texts
+
+let {pub} kind := (
+  // An error in one ends a shell that nobody types into.
+  | special
+  | regular
+  // Runs only if the path has a program with the name.
+  | replacing
+  | unknown
+)
+
+let {pub} kind_of : str -> kind / work :=
+  | name -> match number_of name with
+    | 0             -> unknown
+    | n when n < 16 -> special
+    | n when n < 30 ∨ n = 37 -> regular
+    | _                      -> replacing
+
+// A number for each name, from 1 on, or 0 for a name that the shell does not run by itself.
+let {pub} number_of : str -> u32 / work :=
+  | name -> match texts.place_in name 1 (pieces 32 names) with
+    | some n -> n
+    | none   -> 0
+
+let names :
+  str :=
+  ": . break continue eval exec exit export readonly return set shift times trap unset alias bg cd command fg getopts hash jobs kill read type umask unalias wait [ echo false printf pwd test true ulimit"
+
+// Writes to the output. An error there is one of the command.
+let {pub} say : string -> mut shell -> () / act :=
+  | text s -> match os.write_text 1 (view text) with
+    | ok _    -> ()
+    | err why ->
+      // One message is enough.
+      match s.status with
+        | 0 ->
+          let why := os.message why
+          shell.complain "the output: ${why}" s
+        | _ -> ()
+      (
+        s.status := 1;
+      )
+
+// Does something for each of the words from a place on.
+let {pub} each_word :
+  u32 -> ref (vec string) -> (str -> mut shell -> () / run) -> mut shell -> () / run :=
+  | i words act s when i < vec.len words ->
+    act (nth i words) s
+    each_word (i + 1) words act s
+  | _ _ _ _ -> ()
+
+// The letters of the options in front of the operands and where these begin, or none after
+// a message. The options with a letter of the text are allowed.
+let {pub} options :
+  str -> ref (vec string) -> mut shell -> option (string, u32) / run :=
+  | allowed words s ->
+    let empty : string := ""
+    loop (1, empty) with
+      | (i, found) when i < vec.len words -> match nth i words with
+        | "--" -> some (found, i + 1)
+        | "-"  -> some (found, i)
+        | word -> match behind "-" word with
+          | none -> some (found, i)
+          | some letters ->
+            // Where a letter is not allowed, or the end.
+            let bad := loop 0 with
+              | k when k < str.len letters ->
+                match seek (code_at letters k) 0 allowed with
+                  | some _ -> next (k + 1)
+                  | none   -> k
+              | k -> k
+            match bad < str.len letters with
+              | false -> next (i + 1, "${found}${letters}")
+              | true  ->
+                fault 2 "${nth 0 words}: ${word}: no such option" s
+                none
+      | (i, found) -> some (found, i)
+
+let {pub} holds : str -> str -> bool / work :=
+  | letter found ->
+    let c := letters.code_at letter 0
+    match seek c 0 found with
+      | some _ -> true
+      | none   -> false
+
+// Where the operands begin if there are no options: behind a "--".
+let {pub} first_operand : ref (vec string) -> u32 :=
+  | words when 1 < vec.len words ∧ nth 1 words = "--" -> 2
+  | _                                                 -> 1
+
+// The words from a place on.
+let {pub} rest_of : u32 -> ref (vec string) -> vec string / work :=
+  | from words ->
+    let into := mut (no_names ())
+    copy_all from words into
+    mem.replace into (no_names ())
+
+// The number that stands at the place, or the usual one.
+let {pub} count_of : u32 -> u32 -> ref (vec string) -> mut shell -> u32 / run :=
+  | at usual words s when at < vec.len words -> match shell.number (nth at words) with
+    | some n -> n
+    | none   ->
+      fault 2 "${nth 0 words}: ${nth at words}: no number" s
+      0
+  | _ usual _ _ -> usual
+
+// The text in quotes if the shell would else read it in another way.
+let {pub} quote : str -> string / work :=
+  | ""   -> "''"
+  | text ->
+    let into  := mut (builder.fresh ())
+    let plain := loop (0, true) with
+      | (i, plain) when i < str.len text ->
+        let (c, size) := letters.char_at text i
+        match c with
+          | 39 -> builder.add "'\\''" into
+          | _  -> builder.add_char c into
+        let safe := decide_bool (c = 43 ∨ c = 44 ∨ c = 64 ∨ c = 37)
+        next (i + size, plain ∧ (letters.in_name c ∨ (c ≤ 58 ∧ 45 ≤ c) ∨ safe))
+      | (_, plain) -> plain
+    match plain with
+      | true  -> "${text}"
+      | false -> "'${builder.view into}'"
+
+let {pub} copy_all : u32 -> ref (vec string) -> mut (vec string) -> () / work :=
+  | i from into when i < vec.len from ->
+    push "${nth i from}" into
+    copy_all (i + 1) from into
+  | _ _ _ -> ()
+
+let {pub} join : str -> ref (vec string) -> string / work :=
+  | gap words -> match vec.len words with
+    | 0 -> ""
+    | _ -> loop (1, "${nth 0 words}") with
+      | (i, found) when i < vec.len words ->
+        next (i + 1, "${found}${gap}${nth i words}")
+      | (_, found) -> found

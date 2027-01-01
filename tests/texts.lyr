@@ -1,0 +1,54 @@
+// Small pieces of texts, and bytes that are no text.
+let env.core.(
+  array.(slice, vec),
+  mem.(mut),
+  num.(u8),
+  option.(none, some),
+  text.(bytes, str, string),
+)
+let env.deps.(
+  app.letters.(between, char_at, code_at, is_name),
+  app.octets.(bytes_of, text_of),
+  app.texts.(begins, pair, pieces, trimmed, within),
+  app.rows.(work),
+)
+let env.std.(list.(cons, list, nil), testing.(expect, it, suite))
+
+let joined : list string -> string / work :=
+  | nil                 -> ""
+  | (cons (part, rest)) -> "${part}-${joined rest}"
+
+let main :=
+  | () -> with suite
+    with it "cuts at bytes"
+      expect (joined (pieces 58 "a::b")) "a--b-"
+      expect (trimmed " \t a b \n") "a b"
+      expect (trimmed "") ""
+      match pair "a=b=c" with
+        | some (name, value) -> expect "${name} ${value}" "a b=c"
+        | none               -> expect "nothing" "a pair"
+    with it "finds parts"
+      expect "${within "b c" "a b c d"}" "true"
+      expect "${within "x" "a"}" "false"
+      expect "${within "" "a"}"     "true"
+      expect "${begins "ab" "abc"}" "true"
+      expect "${begins "abc" "ab"}" "false"
+    with it "goes by characters"
+      expect (between "aあb" 1 4) "あ"
+      // Half of a character is no text.
+      expect (between "aあb" 1 3) ""
+      expect (between "ab"   1 9) ""
+      expect "${code_at "あ" 0}" "12354"
+      expect "${code_at "a" 1}"  "0"
+      expect "${is_name "_a1"}"  "true"
+      expect "${is_name "1a"}"   "false"
+    with it "keeps bytes that are no characters"
+      let into : vec u8 := mut (vec.empty ())
+      let _    := vec.push 97  into
+      let _    := vec.push 255 into
+      let _    := vec.push 128 into
+      let text := text_of (vec.view into)
+      let back : vec u8 := mut (vec.empty ())
+      bytes_of (string.view text) back
+      expect "${vec.len back}" "3"
+      expect "${back[1]} ${back[2]}" "255 128"

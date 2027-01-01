@@ -1,0 +1,99 @@
+// command and type: what a name stands for.
+let env.package.book
+let env.package.(
+  letters.(view),
+  operands.(each_word, holds, options, quote, say),
+  rows.(
+    act, attempt, bool, err, fail, false, mut, none, ok, option, ref, some, str, string,
+    true, vec
+  ),
+  shell.(run, shell),
+  syntax.commands, sys.files,
+  texts.(begins),
+)
+let env.package.operands
+let env.package.run
+let env.package.search
+let env.package.shell
+
+// -b, which yash has for built-ins alone, makes no difference here.
+let {pub} command : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "bpvV" words s with
+    | none -> ()
+    | some (found, from) ->
+      let rest  := mut (operands.rest_of from words)
+      let short := holds "v" (view found)
+      let long  := holds "V" (view found)
+      s.standard := holds "p" (view found)
+      match short ∨ long with
+        | true  -> each_word 0 rest (| name s -> describe long name s) s
+        | false -> match vec.len rest with
+          | 0 -> ()
+          | _ -> run.invoke false false rest s
+      (
+        s.standard := false;
+      )
+
+// Whether the names stand for commands. The shell looks them up again each time.
+let {pub} hash : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "r" words s with
+    | none -> ()
+    | some (_, from) -> each_word from words (
+      | name s -> (
+        match meaning false name s with
+          | some _ -> ()
+          | none   -> shell.fault 1 "hash: ${name}: no such command" s
+      )
+    ) s
+
+let {pub} types : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    each_word (operands.first_operand words) words (| name s -> describe true name s) s
+
+let describe : bool -> str -> mut shell -> () / run :=
+  | long name s -> match (meaning long name s, long) with
+    | (some text, _) -> say text s
+    | (none, true)   -> shell.fault 1 "${name}: no such command" s
+    | _ -> (
+      s.status := 1;
+    )
+
+let meaning : bool -> str -> ref shell -> option string / act :=
+  | long name s ->
+    let alias := match book.get name s.aliases with
+      | some text -> some "${view text}"
+      | none      -> none
+    let known := match book.get name s.functions with
+      | some _ -> true
+      | none   -> false
+    let kind  := operands.kind_of name
+    let found := match search.holds_slash name with
+      | false -> search.find name s
+      | true  -> match search.serves 1 name with
+        | false -> none
+        | true  -> match begins "/" name with
+          | true  -> some "${name}"
+          | false -> match files.here () with
+            | some here -> some "${here}/${name}"
+            | none      -> some "${name}"
+    match (alias, commands.is_reserved name, kind) with
+      | (some text, _, _) -> match long with
+        | true  -> some "${name}: an alias for ${text}\n"
+        | false ->
+          let value := quote (view text)
+          some "alias ${name}=${value}\n"
+      | (_, true, _)             -> told long name "a reserved word"    name
+      | (_, _, operands.special) -> told long name "a special built-in" name
+      | _ when known = true      -> told long name "a function"         name
+      | (_, _, operands.regular) -> told long name "a built-in"         name
+      | (_, _, kind) -> match found with
+        | none -> none
+        | some path -> match kind with
+          | operands.replacing ->
+            let what := "a built-in, as ${path} is there"
+            told long name (view what) (view path)
+          | _                  -> told long name (view path) (view path)
+
+let told : bool -> str -> str -> str -> option string / act :=
+  | true name what _ -> some "${name}: ${what}\n"
+  | false _ _ short  -> some "${short}\n"

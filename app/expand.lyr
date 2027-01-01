@@ -1,0 +1,459 @@
+// What words become: expansions, fields and the names of files.
+let env.package.arithmetic
+let env.package.(
+  book.(nth, push),
+  builder.(builder),
+  letters.(between, char_at, code_at, is_digit, is_name, view),
+  rows.(
+    act, bool, cons, decide_bool, diverge, false, list, mut, nil, none, option, ref,
+    some, state, str, string, true, u32, vec, work
+  ),
+  shell.(refuse, run, shell),
+  syntax.tree,
+  syntax.tree.(
+    cut_end, cut_start, double, length, or_assign, or_default, or_error, or_other, part,
+    plain
+  ),
+  sys.os,
+  texts.(pair, seek),
+)
+let env.package.builder
+let env.package.glob
+let env.package.pattern
+let env.package.run
+let env.package.shell
+
+// Where a part stands.
+let how := (
+  // In the word itself, whose letters are no subject of field splitting.
+  | outside
+  // In the word of ${…} without quotes.
+  | inside
+  | quoted
+)
+
+// The fields so far. Their texts are patterns, see env.package.pattern.
+let out := (
+  done  : vec string,
+  field : builder,
+  begun : bool,
+  // A blank ended the last field, and one other separator may still belong to it.
+  soft   : bool,
+  splits : bool,
+  // Whether the tildes of an assignment count.
+  homes : bool,
+  gaps  : string,
+)
+
+let empty_out : bool -> bool -> ref shell -> out / work :=
+  | splits homes s ->
+    out (
+      done   := vec.empty (),
+      field  := builder.fresh (),
+      begun  := false,
+      soft   := false,
+      splits := splits,
+      homes  := homes,
+      gaps   := shell.separators s,
+    )
+
+// The fields of a word, behind those in the vec.
+let {pub} add_fields : ref (list part) -> mut (vec string) -> mut shell -> () / run :=
+  | word into s ->
+    let o := mut (empty_out true false s)
+    parts outside word true o s
+    end_field o
+    let plainly := shell.has shell.no_glob s
+    loop 0 with
+      | i when i < vec.len o.done ->
+        let field := nth i o.done
+        let wild  := pattern.is_wild field
+        match wild ∧ ¬plainly with
+          | true  -> glob.add field into
+          | false -> push (pattern.plain field) into
+        next (i + 1)
+      | _                         -> ()
+
+let {pub} all_fields :
+  ref (list (list part)) -> mut (vec string) -> mut shell -> () / run :=
+  | nil _ _ -> ()
+  | (cons (word, rest)) into s ->
+    add_fields word into s
+    all_fields rest into s
+
+// The word as one text, without field splitting and file names.
+let {pub} text_of : ref (list part) -> mut shell -> string / run :=
+  | word s ->
+    let made := pattern_of word s
+    pattern.plain (view made)
+
+let {pub} pattern_of : ref (list part) -> mut shell -> string / run :=
+  | word s -> joined false word s
+
+// The value of an assignment, where a tilde counts behind each colon, too.
+let {pub} value_of : ref (list part) -> mut shell -> string / run :=
+  | word s ->
+    let made := joined true word s
+    pattern.plain (view made)
+
+let joined : bool -> ref (list part) -> mut shell -> string / run :=
+  | homes word s ->
+    let o := mut (empty_out false homes s)
+    parts outside word true o s
+    builder.text o.field
+
+// The text of a here-document, which has no quotes.
+let {pub} document : ref (list part) -> mut shell -> string / run :=
+  | word s ->
+    let o := mut (empty_out false false s)
+    parts quoted word false o s
+    pattern.plain (builder.view o.field)
+
+// name=value as a word of export and readonly.
+let {pub} add_declaration :
+  ref (list part) -> mut (vec string) -> mut shell -> () / run :=
+  | word into s -> match word with
+    | (cons (tree.literal text, rest)) -> match pair (view text) with
+      | some (name, _) -> match is_name (view name) with
+        | true  -> push (declared (view text) (str.len (view name) + 1) rest s) into
+        | false -> add_fields word into s
+      | none -> add_fields word into s
+    | _                                -> add_fields word into s
+
+// The value begins at the place.
+let declared : str -> u32 -> ref (list part) -> mut shell -> string / run :=
+  | text from rest s ->
+    let o       := mut (empty_out false true s)
+    let is_last := match rest with
+      | nil -> true
+      | _   -> false
+    written outside text 0 from o
+    literal outside text from true is_last o s
+    parts outside rest false o s
+    pattern.plain (builder.view o.field)
+
+let end_field : mut out -> () / work :=
+  | o when o.begun = true ->
+    push (builder.text o.field) o.done
+    vec.truncate 0 o.field.octets
+    (
+      o.begun := false;
+    )
+  | _                     -> ()
+
+let parts : how -> ref (list part) -> bool -> mut out -> mut shell -> () / run :=
+  | _ nil _ _ _ -> ()
+  | at (cons (x, rest)) is_first o s ->
+    let is_last := match rest with
+      | nil -> true
+      | _   -> false
+    one at x is_first is_last o s
+    parts at rest false o s
+
+let one : how -> ref part -> bool -> bool -> mut out -> mut shell -> () / run :=
+  | quoted (tree.literal text) _ _ o _ -> add_quoted (view text) o
+  | at (tree.literal text) is_first is_last o s ->
+    literal at (view text) 0 is_first is_last o s
+  | _ (tree.quoted text) _ _ o _ -> add_quoted (view text) o
+  | _ (double nil) _ _ o _   -> (
+    o.begun := true;
+  )
+  | _ (double inner) _ _ o s -> parts quoted inner false o s
+  | at (tree.parameter (name := name, use := use, colon := colon, word := word)) _ _ o
+    s -> parameter at (view name) use colon word o s
+  | at (tree.arithmetic sum) _ _ o s ->
+    let text  := document sum s
+    let given := arithmetic.result_of (view text) s
+    let shown := "${given}"
+    value at (view shown) o
+  | at (tree.substitution commands) _ _ o s ->
+    let given := run.output_of (view commands) s
+    value at (view given) o
+
+let add_quoted : str -> mut out -> () / work :=
+  | text o ->
+    o.begun := true
+    pattern.add_quoted text o.field
+
+// Text that an expansion gave.
+let value : how -> str -> mut out -> () / work :=
+  | quoted text o -> add_quoted text o
+  | _ text o when o.splits = false ->
+    o.begun := true
+    pattern.add_expanded text o.field
+  | _ text o ->
+    let gaps := "${view o.gaps}"
+    loop 0 with
+      | i when i < str.len text ->
+        let (c, size) := char_at text i
+        let blank := decide_bool (c = 32 ∨ c = 9 ∨ c = 10)
+        match (holds (view gaps) c, blank) with
+          | (false, _) ->
+            pattern.add_one c false o.field
+            o.begun := true
+            (
+              o.soft := false;
+            )
+          | (_, true)  -> match o.begun with
+            | true  ->
+              end_field o
+              (
+                o.soft := true;
+              )
+            | false -> ()
+          | _ -> match o.soft ∧ ¬o.begun with
+            | true  -> (
+              o.soft := false;
+            )
+            | false ->
+              o.begun := true
+              end_field o
+              (
+                o.soft := false;
+              )
+        next (i + size)
+      | _                       -> ()
+
+let {pub} holds : str -> u32 -> bool / diverge :=
+  | text c -> loop 0 with
+    | i when i < str.len text -> match char_at text i with
+      | (d, _) when d = c -> true
+      | (_, size)         -> next (i + size)
+    | _                       -> false
+
+// Text of the script from place i on, which may have a tilde.
+let literal : how -> str -> u32 -> bool -> bool -> mut out -> mut shell -> () / run :=
+  | at text i opens is_last o s when i < str.len text ->
+    let c    := code_at text i
+    let stop := match o.homes with
+      | true  -> until 58 i (str.len text) text
+      | false -> str.len text
+    match decide_bool (c = 126 ∧ opens = true) with
+      | false -> written at text i stop o
+      | true  ->
+        let end_of := until 47 (i + 1) stop text
+        match decide_bool (end_of < str.len text ∨ is_last = true) with
+          | false -> written at text i stop o
+          | true  ->
+            let user := between text (i + 1) end_of
+            match home (view user) s with
+              | some path ->
+                // One slash is enough between the two.
+                let size := str.len (view path)
+                let path := match decide_bool (
+                  0 < size
+                    ∧ code_at (view path) (size - 1) = 47
+                    ∧ code_at text end_of = 47
+                ) with
+                  | true  -> between (view path) 0 (size - 1)
+                  | false -> path
+                add_quoted (view path) o
+                written at text end_of stop o
+              | none -> written at text i stop o
+    match stop < str.len text with
+      | true  ->
+        written at text stop (stop + 1) o
+        literal at text (stop + 1) true is_last o s
+      | false -> ()
+  | _ _ _ _ _ _ _ -> ()
+
+// Where the byte stands in front of the end, or the end.
+let until : u32 -> u32 -> u32 -> str -> u32 / diverge :=
+  | byte from stop text -> match seek byte from text with
+    | some i when i < stop -> i
+    | _                    -> stop
+
+let written : how -> str -> u32 -> u32 -> mut out -> () / work :=
+  | at text from to o when from < to ->
+    let part := between text from to
+    match at with
+      | inside -> value inside (view part) o
+      | _ ->
+        o.begun := true
+        pattern.add_expanded (view part) o.field
+  | _ _ _ _ _ -> ()
+
+let home : str -> ref shell -> option string / act :=
+  | "" s   -> shell.find "HOME" s
+  | user _ -> os.home_of user
+
+// Parameters
+
+// The value of one parameter.
+let lookup : str -> ref shell -> option string / work :=
+  | "#" s -> some "${vec.len s.parameters}"
+  | "?" s -> some "${s.status}"
+  | "$" s -> some "${s.pid}"
+  | "0" s -> some "${view s.name}"
+  | "-" s ->
+    let letters := shell.letters_of s
+    some letters
+  | "!" s -> match s.background with
+    | 0   -> none
+    | pid -> some "${pid}"
+  | name s when 0 < str.len name ->
+    let c := code_at name 0
+    match is_digit c with
+      | false -> shell.find name s
+      | true  ->
+        let n := match shell.number name with
+          | some n -> n
+          | none   -> 0
+        match n with
+          | i when 0 < i ∧ i - 1 < vec.len s.parameters ->
+            some "${view s.parameters[i - 1]}"
+          | 0 -> some "${view s.name}"
+          | _ -> none
+  | _ _ -> none
+
+let parameter :
+  how -> str -> ref tree.use -> bool -> ref (list part) -> mut out -> mut shell ->
+    () / run :=
+  | at name use colon word o s -> match name with
+    | "@"  -> every at name use colon word o s
+    | "*"  -> every at name use colon word o s
+    | name ->
+      let found := lookup name s
+      used at name found use colon word o s
+
+let used :
+  how -> str -> option string -> ref tree.use -> bool -> ref (list part) -> mut out ->
+    mut shell -> () / run :=
+  | at name found use colon word o s ->
+    let has := match ref found with
+      | some text -> ¬colon ∨ 0 < str.len (view text)
+      | none      -> false
+    let text := match found with
+      | some text -> text
+      | none      -> ""
+    match use with
+      | plain  ->
+        known has name s
+        value at (view text) o
+      | length ->
+        known has name s
+        let count := loop (0, u32 0) with
+          | (i, n) when i < str.len (view text) ->
+            let (_, size) := char_at (view text) i
+            next (i + size, n + 1)
+          | (_, n) -> n
+        let shown := "${count}"
+        value at (view shown) o
+      | or_default -> match has with
+        | true  -> value at (view text) o
+        | false -> nested at word o s
+      | or_other   -> match has with
+        | true  -> nested at word o s
+        | false -> nothing at o
+      | or_assign  -> match has with
+        | true  -> value at (view text) o
+        | false -> match is_name name with
+          | false -> refuse "${name}: a parameter that takes no value" s
+          | true  ->
+            let made := nested_text at word s
+            shell.assign name "${view made}" s
+            value at (view made) o
+      | or_error   -> match has with
+        | true  -> value at (view text) o
+        | false ->
+          let made := nested_text at word s
+          let why  := match view made with
+            | "" -> "the parameter has no value"
+            | x  -> x
+          refuse "${name}: ${why}" s
+      | cut_start longest ->
+        known has name s
+        let pattern := pattern_of word s
+        let rest    := pattern.without true longest (view pattern) (view text)
+        value at (view rest) o
+      | cut_end longest   ->
+        known has name s
+        let pattern := pattern_of word s
+        let rest    := pattern.without false longest (view pattern) (view text)
+        value at (view rest) o
+
+// An empty expansion, which between quotes still makes a field.
+let nothing : how -> mut out -> () / state :=
+  | quoted o -> (
+    o.begun := true;
+  )
+  | _ _ -> ()
+
+// The word of an expansion, in the same quotes as the expansion.
+let nested : how -> ref (list part) -> mut out -> mut shell -> () / run :=
+  | quoted nil o _  -> (
+    o.begun := true;
+  )
+  | quoted word o s -> parts quoted word false o s
+  | _ word o s ->
+    let homes := o.homes
+    o.homes := false
+    parts inside word true o s
+    (
+      o.homes := homes;
+    )
+
+let nested_text : how -> ref (list part) -> mut shell -> string / run :=
+  | quoted word s -> document word s
+  | _ word s      -> text_of word s
+
+let known : bool -> str -> mut shell -> () / run :=
+  | false name s when shell.has shell.no_unset s = true ->
+    refuse "${name}: the parameter is not set" s
+  | _ _ _ -> ()
+
+// $@ and $*.
+let every :
+  how -> str -> ref tree.use -> bool -> ref (list part) -> mut out -> mut shell ->
+    () / run :=
+  | at name use colon word o s ->
+    let count := vec.len s.parameters
+    let has   := match count with
+      | 0 -> false
+      | 1 when 0 < vec.len s.parameters -> ¬colon ∨ 0 < str.len (view s.parameters[0])
+      | _                               -> true
+    match use with
+      | plain       -> each at name 0 use word o s
+      | cut_start _ -> each at name 0 use word o s
+      | cut_end _   -> each at name 0 use word o s
+      | length ->
+        let shown := "${count}"
+        value at (view shown) o
+      | or_default when has = true -> each at name 0 plain word o s
+      | or_error   when has = true -> each at name 0 plain word o s
+      | or_assign  when has = true -> each at name 0 plain word o s
+      | or_other   when has = true -> nested at word o s
+      | or_other -> nothing at o
+      | use      -> used at name none use false word o s
+
+let each :
+  how -> str -> u32 -> ref tree.use -> ref (list part) -> mut out -> mut shell ->
+    () / run :=
+  | at name i use word o s when i < vec.len s.parameters ->
+    match i with
+      | 0 -> ()
+      | _ -> match o.splits with
+        | true  -> match (at, name) with
+          | (quoted, "*") -> gap name o
+          | _ ->
+            end_field o
+            (
+              o.soft := false;
+            )
+        | false -> gap name o
+    let text := "${view s.parameters[i]}"
+    used at name (some text) use false word o s
+    each at name (i + 1) use word o s
+  // "$*" is a field also without parameters, and "$@" is not.
+  | quoted "*" 0 _ _ o _ -> (
+    o.begun := true;
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// What stands between two parameters in one field: the first separator, or a blank for $@.
+let gap : str -> mut out -> () / work :=
+  | "@" o -> pattern.add_quoted " " o.field
+  | _ o when 0 < str.len (view o.gaps) ->
+    let c := code_at (view o.gaps) 0
+    pattern.add_one c true o.field
+  | _ _ -> ()
