@@ -47,8 +47,8 @@ let main : () -> () / act :=
       start words s
     run.close_down over s
 
-// The place of the first argument, which is the name of the program. On Linux the list lies
-// in front of the one of the environment, and its length in front of it.
+// The place of the first argument, which is the name of the program. On Linux the number
+// of them lies at the end of the stack, and the list behind it.
 let argument_list : () -> u64 / act :=
   | () ->
     let mac := os.choose false true
@@ -56,13 +56,8 @@ let argument_list : () -> u64 / act :=
       | true  ->
         let place := with unsafe
           c.argv_place ()
-        memory.load (memory.load place)
-      | false ->
-        let around := memory.load (os.symbol "environ")
-        loop (around - 8, 0) with
-          | (at, n) -> match memory.load (at - 8) with
-            | size when size = n -> at
-            | _                  -> next (at - 8, n + 1)
+        memory.load place
+      | false -> memory.load (os.symbol "__libc_stack_end") + 8
 
 let set_up : mut shell -> () / act :=
   | s ->
