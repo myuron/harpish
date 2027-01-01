@@ -31,14 +31,12 @@ let {pub} execute : str -> ref (vec string) -> ref (vec string) -> u32 / act :=
 let row_of : ref (vec string) -> u64 / act :=
   | words ->
     let at := memory.room (u64 (vec.len words) * 8 + 8)
-    lay_row words 0 at
+    loop (0, at) with
+      | (i, at) when i < vec.len words ->
+        store at (lent (string.view words[i]))
+        next (i + 1, at + 8)
+      | (_, at) -> store at 0
     at
-
-let lay_row : ref (vec string) -> u32 -> u64 -> () / act :=
-  | words i at when i < vec.len words ->
-    store at (lent (string.view words[i]))
-    lay_row words (i + 1) (at + 8)
-  | _ _ at -> store at 0
 
 // What became of a process: nothing new, its end, or the signal that halted it. An end by
 // a signal is the status 384 and its number, which no exit can give.
@@ -161,14 +159,12 @@ let number : u32 -> i32 :=
 let blank : () -> u64 / act :=
   | () ->
     let at := memory.room 256
-    zeros at 32
+    loop (at, u32 32) with
+      | (_, 0)  -> ()
+      | (at, n) ->
+        store at 0
+        next (at + 8, n - 1)
     at
-
-let zeros : u64 -> u32 -> () / act :=
-  | _ 0  -> ()
-  | at n ->
-    store at 0
-    zeros (at + 8) (n - 1)
 
 let {pub} bit : u32 -> u64 :=
   | signal when 0 < signal ∧ signal ≤ 64 -> u64 1 << u64 (signal - 1)
@@ -232,9 +228,7 @@ let {pub} by_name : str -> option u32 / act :=
 
 let {pub} name_of : u32 -> option string / act :=
   | 0 -> some "EXIT"
-  | n -> nth n (names ())
-
-let nth : u32 -> list string -> option string :=
-  | 1 (cons (name, _)) -> some name
-  | n (cons (_, rest)) -> nth (n - 1) rest
-  | _ nil              -> none
+  | n -> loop (n, names ()) with
+    | (1, cons (name, _))    -> some name
+    | (n, cons (_,    rest)) -> next (n - 1, rest)
+    | _                      -> none

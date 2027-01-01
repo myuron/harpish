@@ -92,62 +92,54 @@ let {pub} can_seek : i32 -> bool / io :=
 // Puts the next line with its line feed into the vec and takes no byte behind it, since a
 // command may read on from there. false is the end of the file.
 let {pub} read_line : bool -> i32 -> mut (vec u8) -> bool / act :=
-  | true fd into  -> line_back   fd into false
-  | false fd into -> line_slowly fd into false
-
-let line_back : i32 -> mut (vec u8) -> bool -> bool / act :=
-  | fd into found -> with unsafe
-    let most : u64 := 4096
-    let at    := memory.room most
-    let count := size_of (c.read fd at most)
-    let feed  := match count with
-      | 0 -> 0
-      | _ -> c.memchr at 10 count
-    let taken := match feed with
-      | 0 -> count
-      | _ -> feed - at + 1
-    gather at taken into
-    release at
-    match count with
-      | 0               -> found
-      | _ when feed = 0 -> line_back fd into true
-      | _ ->
-        let back := i64 (taken & 0xffff) - i64 (count & 0xffff)
-        let _    := lseek fd back 1
-        true
-
-let line_slowly : i32 -> mut (vec u8) -> bool -> bool / act :=
-  | fd into found -> match read_some fd 1 into with
-    | ok 0  -> found
-    | err 4 -> line_slowly fd into found
-    | err _ -> found
-    | ok _  -> match ends_line into with
-      | true  -> true
-      | false -> line_slowly fd into true
-
-let ends_line : ref (vec u8) -> bool :=
-  | data when 0 < vec.len data -> decide_bool (data[vec.len data - 1] = 10)
-  | _                          -> false
+  | true fd into  -> loop false with
+    | found ->
+      let at    := memory.room 4096
+      let count := with unsafe
+        size_of (c.read fd at 4096)
+      let feed := match count with
+        | 0 -> 0
+        | _ -> with unsafe
+          c.memchr at 10 count
+      let taken := match feed with
+        | 0 -> count
+        | _ -> feed - at + 1
+      gather at taken into
+      release at
+      match count with
+        | 0               -> found
+        | _ when feed = 0 -> next true
+        | _ ->
+          let back := i64 (taken & 0xffff) - i64 (count & 0xffff)
+          let _    := with unsafe
+            lseek fd back 1
+          true
+  | false fd into -> loop false with
+    | found -> match read_some fd 1 into with
+      | ok 1  -> match 0 < vec.len into with
+        | true when into[vec.len into - 1] = 10 -> true
+        | _                                     -> next true
+      | err 4 -> next found
+      | _     -> found
 
 // Writes all bytes, or gives the error that stopped it.
 let {pub} write : i32 -> bytes -> result () u32 / act :=
   | fd data -> with unsafe
     let at    := copied data
-    let given := write_from fd at (u64 (slice.len data))
+    let given := loop (at, u64 (slice.len data)) with
+      | (_, 0)     -> ok ()
+      | (at, left) ->
+        let count := with unsafe
+          c.write fd at left
+        match count < 0 with
+          | false -> next (at + size_of count, left - size_of count)
+          | true  ->
+            let cause := errno ()
+            match cause with
+              | 4 -> next (at, left)
+              | _ -> err cause
     release at
     given
-
-let write_from : i32 -> u64 -> u64 -> result () u32 / act :=
-  | _ _ 0 -> ok ()
-  | fd at left -> with unsafe
-    let count := c.write fd at left
-    match count < 0 with
-      | false -> write_from fd (at + size_of count) (left - size_of count)
-      | true  ->
-        let cause := errno ()
-        match cause with
-          | 4 -> write_from fd at left
-          | _ -> err cause
 
 let {pub} write_text : i32 -> str -> result () u32 / act :=
   | fd text ->

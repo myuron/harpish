@@ -31,15 +31,12 @@ let {pub} load_u32 : u64 -> u32 / diverge, io :=
 let part : u64 -> u64 -> u64 / diverge, io :=
   | at size ->
     let known := room 1
-    let word  := join at size known 0
+    // The bytes in front of the place, the last one first, behind those of the word.
+    let word := loop (size, u64 0) with
+      | (0, word) -> word
+      | (n, word) -> next (n - 1, word << 8 | u64 (byte (at + n - 1) known 128 0))
     release known
     word
-
-// The bytes in front of the place, the last one first, behind those of the word.
-let join : u64 -> u64 -> u64 -> u64 -> u64 / diverge, io :=
-  | _ 0 _ word -> word
-  | at n known word ->
-    join at (n - 1) known (word << 8 | u64 (byte (at + n - 1) known 128 0))
 
 // The byte, of which the bits above the step are found already.
 let byte : u64 -> u64 -> u32 -> u32 -> u32 / diverge, io :=
@@ -52,14 +49,11 @@ let byte : u64 -> u64 -> u32 -> u32 -> u32 / diverge, io :=
       | false -> byte at known (step >> 1) (found + step)
 
 let {pub} store : u64 -> u64 -> () / diverge, io :=
-  | at word -> put at word 8
-
-// The lowest bytes of the word, as many as size says.
-let put : u64 -> u64 -> u32 -> () / diverge, io :=
-  | _ _ 0 -> ()
-  | at word size ->
-    put_byte at (u32 (word & 255))
-    put (at + 1) (word >> 8) (size - 1)
+  | at word -> loop (at, word, u32 8) with
+    | (_, _, 0)     -> ()
+    | (at, word, n) ->
+      put_byte at (u32 (word & 255))
+      next (at + 1, word >> 8, n - 1)
 
 let put_byte : u64 -> u32 -> () / io :=
   | at byte -> with unsafe
@@ -70,29 +64,23 @@ let put_byte : u64 -> u32 -> () / io :=
 let {pub} copied : bytes -> u64 / diverge, io :=
   | data ->
     let at := room (u64 (slice.len data) + 1)
-    put_bytes data 0 at
+    loop (0, at) with
+      | (i, at) when i < slice.len data ->
+        put_byte at (u32 data[i])
+        next (i + 1, at + 1)
+      | (_, at) -> put_byte at 0
     at
-
-// The bytes from place i on, and a zero.
-let put_bytes : bytes -> u32 -> u64 -> () / diverge, io :=
-  | data i at when i < slice.len data ->
-    put_byte at (u32 data[i])
-    put_bytes data (i + 1) (at + 1)
-  | _ _ at -> put_byte at 0
 
 // Appends count bytes of C.
 let {pub} gather :
   u64 -> u64 -> mut (vec u8) -> () / alloc, diverge, fail oom, io, state :=
   | at count into ->
     let known := room 1
-    gather_from at count known into
+    loop (at, count) with
+      | (_, 0)  -> ()
+      | (at, n) ->
+        match vec.push (u8 (byte at known 128 0 & 255)) into with
+          | ok _  -> ()
+          | err _ -> fail (oom ())
+        next (at + 1, n - 1)
     release known
-
-let gather_from :
-  u64 -> u64 -> u64 -> mut (vec u8) -> () / alloc, diverge, fail oom, io, state :=
-  | _ 0 _ _ -> ()
-  | at count known into ->
-    match vec.push (u8 (byte at known 128 0 & 255)) into with
-      | ok _  -> ()
-      | err _ -> fail (oom ())
-    gather_from (at + 1) (count - 1) known into
