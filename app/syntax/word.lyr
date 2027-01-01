@@ -45,12 +45,10 @@ let {pub} word : place -> mut source -> list part / reading :=
     )
     scan at s w
     flush w
-    gathered w.found nil
-
-let gathered : mut (vec part) -> list part -> list part / work :=
-  | found done -> match vec.pop found with
-    | some x -> gathered found (cons (x, done))
-    | none   -> done
+    let none_yet : list part := nil
+    loop (vec.pop w.found, none_yet) with
+      | (some x, done) -> next (vec.pop w.found, cons (x, done))
+      | (none, done)   -> done
 
 let flush : mut heap_of -> () / work :=
   | w when 0 < vec.len w.letters.octets ->
@@ -70,7 +68,8 @@ let add_part : part -> mut heap_of -> () / work :=
     add x w
 
 // Goes past a byte, which goes into the text.
-let take_byte : u32 -> mut source -> mut builder -> () / act :=
+let take_byte : u32 -> mut source -> mut builder -> () / reading :=
+  | 256 s _  -> broken "a quote or an expansion has no end" s
   | c s into ->
     step s
     put c into
@@ -118,14 +117,25 @@ let is_double : place -> bool :=
   | _      -> true
 
 let read : place -> u32 -> mut source -> mut heap_of -> () / reading :=
-  | _ 256 s _ -> broken "a quote or an expansion has no end" s
   | at 92 s w -> escape at s w
   | at 36 s w -> dollar at s w
   | at 96 s w ->
     let line := s.line
     step s
-    let text := mut (builder.fresh ())
-    until_backquote (is_double at) s text
+    let text   := mut (builder.fresh ())
+    let double := is_double at
+    loop next_raw s with
+      | 96 -> step s
+      | 92 ->
+        step s
+        let d := next_raw s
+        match decide_bool (d = 36 ∨ d = 96 ∨ d = 92 ∨ (d = 34 ∧ double = true)) with
+          | true  -> take_byte d s text
+          | false -> put 92 text
+        next (next_raw s)
+      | c  ->
+        take_byte c s text
+        next (next_raw s)
     add_part (substitution (builder.text text)) w
   | in_document 34 s w -> take 34 s w
   | _ 34 s w  ->
@@ -138,7 +148,11 @@ let read : place -> u32 -> mut source -> mut heap_of -> () / reading :=
     | false ->
       step s
       let text := mut (builder.fresh ())
-      single_quoted s text
+      loop next_raw s with
+        | 39 -> step s
+        | c  ->
+          take_byte c s text
+          next (next_raw s)
       add_part (quoted (builder.text text)) w
   | in_arithmetic 40 s w ->
     w.open := w.open + 1
@@ -147,16 +161,6 @@ let read : place -> u32 -> mut source -> mut heap_of -> () / reading :=
     w.open := w.open - 1
     take 41 s w
   | _ c s w -> take c s w
-
-let single_quoted : mut source -> mut builder -> () / reading :=
-  | s text ->
-    let c := next_raw s
-    match c with
-      | 256 -> broken "a single quote has no end" s
-      | 39  -> step s
-      | _   ->
-        take_byte c s text
-        single_quoted s text
 
 let escape : place -> mut source -> mut heap_of -> () / reading :=
   | at s w ->
@@ -171,7 +175,11 @@ let escape : place -> mut source -> mut heap_of -> () / reading :=
         | _   ->
           let text := mut (builder.fresh ())
           take_byte c s text
-          rest_of_character s text
+          loop source.ahead 0 s with
+            | c when 128 ≤ c ∧ c < 192 ->
+              take_byte c s text
+              next (source.ahead 0 s)
+            | _                        -> ()
           add_part (quoted (builder.text text)) w
 
 // The letters before which a backslash goes away between double quotes: $ ` \ " }
@@ -183,14 +191,6 @@ let is_escaped : place -> u32 -> bool :=
   | _ 34              -> true
   | braced_double 125 -> true
   | _ _               -> false
-
-// A character of several bytes stays whole.
-let rest_of_character : mut source -> mut builder -> () / reading :=
-  | s text -> match source.ahead 0 s with
-    | c when 128 ≤ c ∧ c < 192 ->
-      take_byte c s text
-      rest_of_character s text
-    | _                        -> ()
 
 let dollar : place -> mut source -> mut heap_of -> () / reading :=
   | at s w ->
@@ -207,7 +207,17 @@ let dollar : place -> mut source -> mut heap_of -> () / reading :=
       | 39 when is_double at = false ->
         step s
         let text := mut (builder.fresh ())
-        escaped_quoted s text
+        loop next_raw s with
+          | 39 -> step s
+          | 92 ->
+            step s
+            let d := next_raw s
+            step s
+            c_escape d s text
+            next (next_raw s)
+          | c  ->
+            take_byte c s text
+            next (next_raw s)
         add_part (quoted (octets.whole (builder.text text))) w
       | _ when starts_name c = true  ->
         let name := mut (builder.fresh ())
@@ -367,24 +377,6 @@ let substituted : mut source -> part / reading :=
           substitution text
         | _  -> broken "$( has no end" s
 
-// `…`, whose text loses some of its backslashes before it is read as a script.
-let until_backquote : bool -> mut source -> mut builder -> () / reading :=
-  | double s text ->
-    let c := next_raw s
-    match c with
-      | 256 -> broken "a backquote has no end" s
-      | 96  -> step s
-      | 92  ->
-        step s
-        let d := next_raw s
-        match decide_bool (d = 36 ∨ d = 96 ∨ d = 92 ∨ (d = 34 ∧ double = true)) with
-          | true  -> take_byte d s text
-          | false -> put 92 text
-        until_backquote double s text
-      | _   ->
-        take_byte c s text
-        until_backquote double s text
-
 // Reads a here-document with the aliases and the store of the source around it.
 let {pub} document : str -> u32 -> mut source -> list part / reading :=
   | text line s ->
@@ -401,23 +393,6 @@ let lend : mut source -> mut source -> () / state :=
   | own s ->
     mem.swap own.aliases s.aliases
     mem.swap own.store   s.store
-
-// $'…' with the escapes of C.
-let escaped_quoted : mut source -> mut builder -> () / reading :=
-  | s text ->
-    let c := next_raw s
-    match c with
-      | 256 -> broken "a quote has no end" s
-      | 39  -> step s
-      | 92  ->
-        step s
-        let d := next_raw s
-        step s
-        c_escape d s text
-        escaped_quoted s text
-      | _   ->
-        take_byte c s text
-        escaped_quoted s text
 
 let c_escape : u32 -> mut source -> mut builder -> () / reading :=
   | c _ text when 0 < escaped c -> put (escaped c) text

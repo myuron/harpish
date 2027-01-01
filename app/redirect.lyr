@@ -20,30 +20,32 @@ let env.package.shell
 // Does all of them, from the left to the right. false says that one failed, with a message.
 // Unless they stay, finish takes them back.
 let {pub} all : ref (list redirect) -> bool -> mut shell -> bool / run :=
-  | nil _ _ -> true
-  | (cons (x, rest)) stays s -> match one x stays s with
-    | true  -> all rest stays s
-    | false -> false
+  | redirects stays s -> loop redirects with
+    | nil -> true
+    | (cons (x, rest)) -> match one x stays s with
+      | true  -> next rest
+      | false -> false
 
 // Ends the redirections that came behind the mark. They stay, or their descriptors become
 // what they were.
 let {pub} finish : bool -> u32 -> mut shell -> () / act :=
-  | stays mark s when mark < vec.len s.saved -> match vec.pop s.saved with
-    | some old ->
-      match old.copy < 0 with
-        | true  -> match stays with
-          | true  -> ()
-          | false -> files.close old.fd
-        | false ->
-          match stays with
+  | stays mark s -> loop () with
+    | () when mark < vec.len s.saved -> match vec.pop s.saved with
+      | some old ->
+        match old.copy < 0 with
+          | true  -> match stays with
             | true  -> ()
-            | false ->
-              let _ := copy_onto old.copy old.fd
-              ()
-          files.close old.copy
-      finish stays mark s
-    | none     -> ()
-  | _ _ _ -> ()
+            | false -> files.close old.fd
+          | false ->
+            match stays with
+              | true  -> ()
+              | false ->
+                let _ := copy_onto old.copy old.fd
+                ()
+            files.close old.copy
+        next ()
+      | none     -> ()
+    | _                              -> ()
 
 let one : ref redirect -> bool -> mut shell -> bool / run :=
   | (tree.redirect_of (fd := fd, kind := kind, target := target)) stays s ->

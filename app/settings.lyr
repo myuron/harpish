@@ -118,7 +118,19 @@ let each_flag :
           fault 2 "${nth (i + 1) words}: no such option" s
           none
       | (111, _) ->
-        show_options on (pieces 32 shell.names_in_order) s
+        loop pieces 32 shell.names_in_order with
+          | nil -> ()
+          | (cons (name, rest)) ->
+            let is_on := match by_name (view name) with
+              | some flag -> shell.has flag s
+              | none      -> false
+            let line := match (on, is_on) with
+              | (true, true)   -> "${name} on\n"
+              | (true, false)  -> "${name} off\n"
+              | (false, true)  -> "set -o ${name}\n"
+              | (false, false) -> "set +o ${name}\n"
+            say line s
+            next rest
         some (i + 1)
       | (_, some flag) when starting = true ∨ flag < shell.interactive ->
         turn flag on s
@@ -134,20 +146,6 @@ let turn : u32 -> bool -> mut shell -> () / act :=
     match decide_bool (flag = shell.monitors) ∧ 0 < s.pid with
       | true  -> job.control on s
       | false -> ()
-
-let show_options : bool -> list string -> mut shell -> () / act :=
-  | _ nil _ -> ()
-  | plainly (cons (name, rest)) s ->
-    let is_on := match by_name (view name) with
-      | some flag -> shell.has flag s
-      | none      -> false
-    let line := match (plainly, is_on) with
-      | (true, true)   -> "${name} on\n"
-      | (true, false)  -> "${name} off\n"
-      | (false, true)  -> "set -o ${name}\n"
-      | (false, false) -> "set +o ${name}\n"
-    say line s
-    show_options plainly rest s
 
 let {pub} alias : ref (vec string) -> mut shell -> () / run :=
   | words s ->

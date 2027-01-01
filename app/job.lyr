@@ -279,20 +279,21 @@ let sign_of : u32 -> ref shell -> string / work :=
 // The places of the current job and the one before. Halted jobs come first.
 let {pub} leading : ref shell -> (u32, u32) / work :=
   | s ->
-    let first  := best 0 0xffffffff 0xffffffff 0 s
-    let second := best 0 0xffffffff first 0 s
+    let first  := best 0xffffffff s
+    let second := best first s
     (first, second)
 
-let best : u32 -> u32 -> u32 -> u32 -> ref shell -> u32 / work :=
-  | i found without most s when i < vec.len s.jobs ->
-    let more := match state_of_all s.jobs[i].members with
-      | halted _ -> u32 0x40000000
-      | _        -> 0
-    let worth := s.jobs[i].age + more
-    match decide_bool (most < worth ∧ ¬(i = without)) with
-      | true  -> best (i + 1) i     without worth s
-      | false -> best (i + 1) found without most  s
-  | _ found _ _ _ -> found
+let best : u32 -> ref shell -> u32 / work :=
+  | without s -> loop (0, u32 0xffffffff, u32 0) with
+    | (i, found, most) when i < vec.len s.jobs ->
+      let more := match state_of_all s.jobs[i].members with
+        | halted _ -> u32 0x40000000
+        | _        -> 0
+      let worth := s.jobs[i].age + more
+      match decide_bool (most < worth ∧ ¬(i = without)) with
+        | true  -> next (i + 1, i,     worth)
+        | false -> next (i + 1, found, most)
+    | (_, found, _) -> found
 
 let state_text : state_of -> string / act :=
   | running               -> "Running"
@@ -317,12 +318,11 @@ let {pub} set_told : u32 -> mut shell -> () / state :=
   | _ _ -> ()
 
 let {pub} place_of : u32 -> u32 -> ref shell -> u32 / work :=
-  | n i s when i < vec.len s.jobs ->
-    let m := s.jobs[i].number
-    match decide_bool (m = n) with
-      | true  -> i
-      | false -> place_of n (i + 1) s
-  | _ _ _ -> 0xffffffff
+  | n i s -> loop i with
+    | i when i < vec.len s.jobs -> match s.jobs[i].number with
+      | m when m = n -> i
+      | _            -> next (i + 1)
+    | _                         -> 0xffffffff
 
 // Tells about the jobs that ended or halted since the last time, and forgets those that
 // ended.
@@ -341,11 +341,12 @@ let {pub} report : mut shell -> () / act :=
 
 // Forgets jobs that ended and that the user has seen.
 let {pub} clean : u32 -> mut shell -> () / act :=
-  | i s when i < vec.len s.jobs ->
-    let gone := s.jobs[i].told ∧ ¬s.jobs[i].behind
-    match (gone, state_of_all s.jobs[i].members) with
-      | (true, over _) ->
-        let _ := take_at i s.jobs
-        clean i s
-      | _              -> clean (i + 1) s
-  | _ _ -> ()
+  | i s -> loop i with
+    | i when i < vec.len s.jobs ->
+      let gone := s.jobs[i].told ∧ ¬s.jobs[i].behind
+      match (gone, state_of_all s.jobs[i].members) with
+        | (true, over _) ->
+          let _ := take_at i s.jobs
+          next i
+        | _              -> next (i + 1)
+    | _                         -> ()

@@ -424,7 +424,12 @@ let simple :
             | operands.special ->
               assign_all assigned s
               match nth 0 fields with
-                | "exec" -> export_all assigned s
+                // The program gets them.
+                | "exec" -> loop assigned with
+                  | nil -> ()
+                  | (cons (tree.assign (name := name, value := _), rest)) ->
+                    shell.mark true false (view name) s
+                    next rest
                 | _      -> ()
               s.special := true
               with_redirects bare redirects last fields old s
@@ -490,29 +495,11 @@ let assign_all : ref (list assignment) -> mut shell -> () / run :=
     assign (view name) made s
     assign_all rest s
 
-// The program of exec gets the assignments in front of it.
-let export_all : ref (list assignment) -> mut shell -> () / work :=
-  | nil _ -> ()
-  | (cons (tree.assign (name := name, value := _), rest)) s ->
-    shell.mark true false (view name) s
-    export_all rest s
-
 // A variable that an assignment in front of a command hides.
 let kept := (
   name : string,
   old  : option shell.variable
 )
-
-let lend : ref (list assignment) -> mut (vec kept) -> mut shell -> () / run :=
-  | nil _ _ -> ()
-  | (cons (tree.assign (name := name, value := value), rest)) old s ->
-    let made := expand.value_of value s
-    let here := shell.copy_of (view name) s
-    trace_text "${view name}=${operands.quote (view made)}" s
-    push (kept (name := "${view name}", old := here)) old
-    assign (view name) made s
-    shell.mark true false (view name) s
-    lend rest old s
 
 // Redirections come before the assignments that only the command sees.
 let with_redirects :
@@ -531,7 +518,16 @@ let with_redirects :
           )
       | true  ->
         let over := with attempt stop
-          lend assigned old s
+          loop assigned with
+            | nil -> ()
+            | (cons (tree.assign (name := name, value := value), rest)) ->
+              let made := expand.value_of value s
+              let here := shell.copy_of (view name) s
+              trace_text "${view name}=${operands.quote (view made)}" s
+              push (kept (name := "${view name}", old := here)) old
+              assign (view name) made s
+              shell.mark true false (view name) s
+              next rest
           trace words s
           s.special := special
           invoke true last words s

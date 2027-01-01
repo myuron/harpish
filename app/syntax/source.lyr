@@ -279,24 +279,21 @@ let put_alias : ref string -> str -> u32 -> mut source -> () / act :=
     builder.add text s.text
     let end_of := builder.len s.text
     builder.add (view rest) s.text
-    move_stops 0 stop end_of s
+    // What ended behind the name ends behind the text now, and as far from it.
+    loop 0 with
+      | i when i < vec.len s.splices ->
+        let old := s.splices[i].stop
+        s.splices[i].stop := match old < stop with
+          | true  -> end_of
+          | false -> end_of + (old - stop)
+        next (i + 1)
+      | _                            -> ()
     let blank := ends_blank text
     let _     := vec.push (
       splice (name := "${name}", stop := end_of, blank := blank)
     ) s.splices
     // An empty text is over at once.
     leave_splices s
-
-// What ended behind the name ends behind the text now, and as far from it.
-let move_stops : u32 -> u32 -> u32 -> mut source -> () / act :=
-  | i old new_stop s when i < vec.len s.splices ->
-    let stop  := s.splices[i].stop
-    let moved := match stop < old with
-      | true  -> new_stop
-      | false -> new_stop + (stop - old)
-    s.splices[i].stop := moved
-    move_stops (i + 1) old new_stop s
-  | _ _ _ _ -> ()
 
 let ends_blank : str -> bool :=
   | data when 0 < str.len data -> match code_at data (str.len data - 1) with

@@ -206,8 +206,8 @@ let main : () -> () / act :=
     // says where a script is wrong
     expect (parsed "a\n)") "2: unexpected \")\"" wrong
     expect (parsed "if a; then fi") "1: unexpected \"fi\"" wrong
-    expect (parsed "a 'b") "1: a single quote has no end" wrong
-    expect (parsed "{ a")  "1: the input ends too early"  wrong
+    expect (parsed "a 'b") "1: a quote or an expansion has no end" wrong
+    expect (parsed "{ a") "1: the input ends too early" wrong
     match u32 wrong with
       | 0 -> ()
       | _ -> process.leave 1

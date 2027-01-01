@@ -71,22 +71,19 @@ let {pub} names_in : str -> mut (vec string) -> () / act :=
       | 0 -> ()
       | _ -> with unsafe
         let place := choose (u64 19) 21
-        names_from directory place into
+        loop c.readdir directory with
+          | 0     -> ()
+          | entry ->
+            let name := string_at (entry + place)
+            match string.view name with
+              | "."  -> ()
+              | ".." -> ()
+              | _    -> match vec.push name into with
+                | ok _  -> ()
+                | err _ -> fail (oom ())
+            next (c.readdir directory)
         let _ := c.closedir directory
         ()
-
-let names_from : u64 -> u64 -> mut (vec string) -> () / act, unsafe :=
-  | directory place into -> match c.readdir directory with
-    | 0     -> ()
-    | entry ->
-      let name := string_at (entry + place)
-      match string.view name with
-        | "."  -> ()
-        | ".." -> ()
-        | _    -> match vec.push name into with
-          | ok _  -> ()
-          | err _ -> fail (oom ())
-      names_from directory place into
 
 // Ways to open a file
 

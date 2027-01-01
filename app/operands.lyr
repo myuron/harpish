@@ -4,8 +4,8 @@ let env.package.(
   builder.(builder),
   letters.(code_at, view),
   rows.(
-    act, bool, err, false, mem, mut, none, ok, option, ref, some, str, string, true,
-    u32, vec, work
+    act, bool, decide_bool, err, false, mem, mut, none, ok, option, ref, some, str,
+    string, true, u32, vec, work
   ),
   shell.(fault, run, shell),
   sys.os,
@@ -69,29 +69,28 @@ let {pub} each_word :
 // a message. The options with a letter of the text are allowed.
 let {pub} options :
   str -> ref (vec string) -> mut shell -> option (string, u32) / run :=
-  | allowed words s -> options_from allowed 1 "" words s
-
-let options_from :
-  str -> u32 -> string -> ref (vec string) -> mut shell -> option (string, u32) / run :=
-  | allowed i found words s when i < vec.len words -> match nth i words with
-    | "--" -> some (found, i + 1)
-    | "-"  -> some (found, i)
-    | word -> match behind "-" word with
-      | none -> some (found, i)
-      | some letters -> match all_in allowed 0 letters with
-        | true  -> options_from allowed (i + 1) "${found}${letters}" words s
-        | false ->
-          fault 2 "${nth 0 words}: ${word}: no such option" s
-          none
-  | _ i found _ _ -> some (found, i)
-
-let all_in : str -> u32 -> str -> bool / work :=
-  | allowed i letters when i < str.len letters ->
-    let letter := letters.between letters i (i + 1)
-    match holds (view letter) allowed with
-      | true  -> all_in allowed (i + 1) letters
-      | false -> false
-  | _ _ _ -> true
+  | allowed words s ->
+    let empty : string := ""
+    loop (1, empty) with
+      | (i, found) when i < vec.len words -> match nth i words with
+        | "--" -> some (found, i + 1)
+        | "-"  -> some (found, i)
+        | word -> match behind "-" word with
+          | none -> some (found, i)
+          | some letters ->
+            // Where a letter is not allowed, or the end.
+            let bad := loop 0 with
+              | k when k < str.len letters ->
+                match seek (code_at letters k) 0 allowed with
+                  | some _ -> next (k + 1)
+                  | none   -> k
+              | k -> k
+            match bad < str.len letters with
+              | false -> next (i + 1, "${found}${letters}")
+              | true  ->
+                fault 2 "${nth 0 words}: ${word}: no such option" s
+                none
+      | (i, found) -> some (found, i)
 
 let {pub} holds : str -> str -> bool / work :=
   | letter found ->
@@ -123,33 +122,21 @@ let {pub} count_of : u32 -> u32 -> ref (vec string) -> mut shell -> u32 / run :=
 
 // The text in quotes if the shell would else read it in another way.
 let {pub} quote : str -> string / work :=
-  | "" -> "''"
-  | text when is_plain text 0 = true -> "${text}"
+  | ""   -> "''"
   | text ->
-    let into := mut (builder.fresh ())
-    quote_each text 0 into
-    "'${builder.view into}'"
-
-let quote_each : str -> u32 -> mut builder -> () / work :=
-  | data i into when i < str.len data ->
-    let (c, size) := letters.char_at data i
-    match c with
-      | 39 -> builder.add "'\\''" into
-      | _  -> builder.add_char c into
-    quote_each data (i + size) into
-  | _ _ _ -> ()
-
-let is_plain : str -> u32 -> bool :=
-  | data i when i < str.len data -> match code_at data i with
-    | c
-      when letters.in_name c = true
-        ∨ (c ≤ 58 ∧ 45 ≤ c)
-        ∨ c = 43
-        ∨ c = 44
-        ∨ c = 64
-        ∨ c = 37 -> is_plain data (i + 1)
-    | _ -> false
-  | _ _ -> true
+    let into  := mut (builder.fresh ())
+    let plain := loop (0, true) with
+      | (i, plain) when i < str.len text ->
+        let (c, size) := letters.char_at text i
+        match c with
+          | 39 -> builder.add "'\\''" into
+          | _  -> builder.add_char c into
+        let safe := decide_bool (c = 43 ∨ c = 44 ∨ c = 64 ∨ c = 37)
+        next (i + size, plain ∧ (letters.in_name c ∨ (c ≤ 58 ∧ 45 ≤ c) ∨ safe))
+      | (_, plain) -> plain
+    match plain with
+      | true  -> "${text}"
+      | false -> "'${builder.view into}'"
 
 let {pub} copy_all : u32 -> ref (vec string) -> mut (vec string) -> () / work :=
   | i from into when i < vec.len from ->
@@ -158,12 +145,9 @@ let {pub} copy_all : u32 -> ref (vec string) -> mut (vec string) -> () / work :=
   | _ _ _ -> ()
 
 let {pub} join : str -> ref (vec string) -> string / work :=
-  | gap words -> join_from gap 0 "" words
-
-let join_from : str -> u32 -> string -> ref (vec string) -> string / work :=
-  | gap i found words when i < vec.len words ->
-    let found := match i with
-      | 0 -> "${nth i words}"
-      | _ -> "${found}${gap}${nth i words}"
-    join_from gap (i + 1) found words
-  | _ _ found _ -> found
+  | gap words -> match vec.len words with
+    | 0 -> ""
+    | _ -> loop (1, "${nth 0 words}") with
+      | (i, found) when i < vec.len words ->
+        next (i + 1, "${found}${gap}${nth i words}")
+      | (_, found) -> found

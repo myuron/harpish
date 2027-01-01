@@ -42,10 +42,11 @@ let {pub} text_of : bytes -> string / work :=
 
 // A private character starts with the byte 244, and hardly any text has one.
 let has_private : bytes -> u32 -> bool / diverge :=
-  | data i when i < slice.len data -> match data[i] with
-    | 244 -> true
-    | _   -> has_private data (i + 1)
-  | _ _ -> false
+  | data i -> loop i with
+    | i when i < slice.len data -> match data[i] with
+      | 244 -> true
+      | _   -> next (i + 1)
+    | _                         -> false
 
 // The text with the characters that its single bytes make together.
 let {pub} whole : string -> string / work :=
