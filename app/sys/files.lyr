@@ -16,7 +16,8 @@ let {pub} file := (
   size   : u64,
   device : u32,
   number : u64,
-  // When it changed, in seconds and then billionths.
+  // When it changed, in seconds and then billionths. The seconds are above a great number,
+  // so that years before 1970 have smaller ones than those behind it.
   time : u64,
   part : u64,
 )
@@ -50,7 +51,7 @@ let read_file : i32 -> u64 -> option file / act :=
         size   := memory.load (at + choose 48 96),
         device := load_u32 at,
         number := memory.load (at + 8),
-        time   := memory.load (at + choose 88 48),
+        time   := memory.load (at + choose 88 48) ^ 0x8000000000000000,
         part   := memory.load (at + choose 96 56),
       )
     )
