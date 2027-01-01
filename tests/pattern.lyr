@@ -1,31 +1,27 @@
 // Patterns of file names and of case.
+let env.core.bool.(false, true)
 let env.deps.app.pattern.(is_wild, matches, plain, without)
-let env.core.(bool.(bool, false, true), text.(string))
 let env.std.testing.(expect, it, suite)
-
-let told : bool -> string / alloc, fail oom :=
-  | true  -> "yes"
-  | false -> "no"
 
 let main :=
   | () -> with suite
     with it "matches * and ?"
-      expect (told (matches "a*c"   "abbc")) "yes"
-      expect (told (matches "a*c"   "abbd")) "no"
-      expect (told (matches "*b*b*" "abcb")) "yes"
-      expect (told (matches "?"     "あ"))   "yes"
-      expect (told (matches "?"     ""))     "no"
+      expect "${matches "a*c"   "abbc"}" "true"
+      expect "${matches "a*c"   "abbd"}" "false"
+      expect "${matches "*b*b*" "abcb"}" "true"
+      expect "${matches "?" "あ"}"       "true"
+      expect "${matches "?" ""}"         "false"
     with it "matches sets"
-      expect (told (matches "[a-c]x"      "bx")) "yes"
-      expect (told (matches "[!a-c]x"     "bx")) "no"
-      expect (told (matches "[]a]"        "]"))  "yes"
-      expect (told (matches "[[:digit:]]" "7"))  "yes"
-      expect (told (matches "[a" "[a")) "yes"
+      expect "${matches "[a-c]x"      "bx"}" "true"
+      expect "${matches "[!a-c]x"     "bx"}" "false"
+      expect "${matches "[]a]" "]"}"         "true"
+      expect "${matches "[[:digit:]]" "7"}"  "true"
+      expect "${matches "[a" "[a"}" "true"
     with it "takes a protected character as itself"
-      expect (told (matches "\\*" "*")) "yes"
-      expect (told (matches "\\*" "a")) "no"
-      expect (told (is_wild "\\*")) "no"
-      expect (told (is_wild "a*"))  "yes"
+      expect "${matches "\\*" "*"}" "true"
+      expect "${matches "\\*" "a"}" "false"
+      expect "${is_wild "\\*"}"     "false"
+      expect "${is_wild "a*"}"      "true"
       expect (plain "a\\*b") "a*b"
     with it "takes a part off"
       expect (without true  false "*/" "a/b/c") "b/c"

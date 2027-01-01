@@ -7,8 +7,12 @@ let dev     := profile (name := "dev", backend := native)
 let product := build (target := "//app:harpish", profile := dev)
 
 let steps   := [
-  task (name := "lint",  action := lint),
-  task (name := "build", action := product),
+  task (name := "lint",            action := lint),
+  task (name := "build",           action := product),
+  task (name := "test_arithmetic", action := test "tests/arithmetic.lyr"),
+  task (name := "test_pattern",    action := test "tests/pattern.lyr"),
+  task (name := "test_syntax",     action := test "tests/syntax.lyr"),
+  task (name := "test_texts",      action := test "tests/texts.lyr"),
 ]
 
 let {pub} root := workspace (
