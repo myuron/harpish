@@ -8,13 +8,15 @@ let env.package.(
   operands.(say),
   rows.(
     bool, decide_bool, div, diverge, false, i64, mod, mut, none, ref, some, str, string,
-    true, u32, u64, vec, work
+    true, u32, u64, u8, vec, work
   ),
   shell.(fault, run, shell),
 )
 let env.package.letters
 let env.package.operands
 let env.package.texts
+let env.package.octets
+let env.package.run
 
 let {pub} echo : ref (vec string) -> mut shell -> () / run :=
   | words s ->
@@ -35,6 +37,8 @@ let printing := (
   next : u32,
   // \c ends all.
   ends : bool,
+  // The program printf has to do it.
+  passes : bool,
 )
 
 let {pub} printf : ref (vec string) -> mut shell -> () / run :=
@@ -43,7 +47,14 @@ let {pub} printf : ref (vec string) -> mut shell -> () / run :=
     match at < vec.len words with
       | false -> fault 2 "printf: no format" s
       | true  ->
-        let p := mut (printing (out := builder.fresh (), next := at + 1, ends := false))
+        let p := mut (
+          printing (
+            out    := builder.fresh (),
+            next   := at + 1,
+            ends   := false,
+            passes := false
+          )
+        )
         let format := nth at words
         // The format again and again as long as it takes operands.
         loop p.next with
@@ -61,7 +72,11 @@ let {pub} printf : ref (vec string) -> mut shell -> () / run :=
             match ¬p.ends ∧ before < p.next ∧ p.next < vec.len words with
               | true  -> next p.next
               | false -> ()
-        say (builder.text p.out) s
+        match p.passes with
+          | true  ->
+            let words := mut (operands.rest_of 0 words)
+            run.program false words s
+          | false -> say (builder.text p.out) s
 
 // What stands behind a backslash, and where the text goes on. In %b octal numbers have a 0
 // in front, and \c ends the output.
@@ -171,14 +186,13 @@ let convert :
         put_text (view text) shape p
       | 99  ->
         let text := operand words p
-        let (d, size) := char_at (view text) 0
-        let first := match d with
-          | 0 -> ""
-          | _ -> between (view text) 0 size
-        put_text (view first) shape p
+        shape.most := 1
+        put_text (view text) shape p
       | 98  ->
         let text  := operand words p
-        let inner := mut (printing (out := builder.fresh (), next := 0, ends := false))
+        let inner := mut (
+          printing (out := builder.fresh (), next := 0, ends := false, passes := false)
+        )
         loop 0 with
           | i when i < str.len (view text) ∧ inner.ends = false ->
             let (c, size) := char_at (view text) i
@@ -196,6 +210,12 @@ let convert :
         let signed := decide_bool (c = 100 ∨ c = 105)
         let (minus, n) := number_of signed words p s
         put_number c minus n shape p
+      // The shell knows no fractions, and the program of this name does.
+      | c when 97 ≤ (c | 32) ∧ (c | 32) ≤ 103 ->
+        p.ends := true
+        (
+          p.passes := true;
+        )
       | _ ->
         p.ends := true
         fault 1 "printf: a bad conversion in ${format}" s
@@ -242,34 +262,36 @@ let number_of :
           | true  -> (minus, most)
           | false -> (minus, n)
 
+// Widths and precisions count bytes.
 let put_text : str -> ref shape -> mut printing -> () / work :=
   | text shape p ->
-    // Precisions count bytes, and a character stays whole.
-    let part := match shape.most < str.len text with
-      | true  -> between text 0 (letters.start_of text shape.most)
-      | false -> "${text}"
-    padded "" (view part) false shape p
+    let data : vec u8 := mut (vec.empty ())
+    octets.bytes_of text data
+    match shape.most < vec.len data with
+      | true  -> vec.truncate shape.most data
+      | false -> ()
+    let part := octets.text_of (vec.view data)
+    padded "" (view part) (vec.len data) false shape p
 
 // The start of a number stays in front of its zeros.
-let padded : str -> str -> bool -> ref shape -> mut printing -> () / work :=
-  | start text zero shape p ->
-    let size := str.len start + str.len text
+let padded : str -> str -> u32 -> bool -> ref shape -> mut printing -> () / work :=
+  | start text size zero shape p ->
+    let size := str.len start + size
     let gap  := match size < shape.width with
       | true  -> shape.width - size
       | false -> 0
-    match (shape.left, zero) with
-      | (true, _) ->
-        builder.add start p.out
-        builder.add text  p.out
-        add_many 32 gap p.out
-      | (_, true) ->
-        builder.add start p.out
-        add_many 48 gap p.out
+    let blanks := match shape.left ∨ zero with
+      | true  -> 0
+      | false -> gap
+    add_many 32 blanks p.out
+    builder.add start p.out
+    match shape.left with
+      | true  ->
         builder.add text p.out
-      | _ ->
         add_many 32 gap p.out
-        builder.add start p.out
-        builder.add text  p.out
+      | false ->
+        add_many 48 (gap - blanks) p.out
+        builder.add text p.out
 
 let add_many : u32 -> u32 -> mut builder -> () / work :=
   | c count into -> loop count with
@@ -316,4 +338,4 @@ let put_number : u32 -> bool -> u64 -> ref shape -> mut printing -> () / work :=
         | false -> "0"
       | _           -> sign
     let zero := shape.zero ∧ decide_bool (shape.most = 0xffffffff)
-    padded start (view text) zero shape p
+    padded start (view text) (str.len (view text)) zero shape p

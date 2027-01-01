@@ -204,6 +204,9 @@ let {pub} open : str -> mut shell -> option i32 / act :=
     | ok fd   ->
       let copy := files.copy_away fd
       files.close fd
-      match copy with
-        | ok fd -> some fd
-        | err _ -> none
+      match (copy, files.look true path) with
+        | (_, some f) when files.is_directory f = true ->
+          shell.complain "${path}: a directory" s
+          none
+        | (ok fd, _) -> some fd
+        | _          -> none

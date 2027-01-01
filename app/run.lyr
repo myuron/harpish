@@ -596,7 +596,7 @@ let call : rc tree.command -> mut (vec string) -> mut shell -> () / run :=
 
 // Programs
 
-let program : bool -> mut (vec string) -> mut shell -> () / run :=
+let {pub} program : bool -> mut (vec string) -> mut shell -> () / run :=
   | true words s  -> execute words s
   | false words s ->
     let pid  := child true 0 (| s -> execute words s) s

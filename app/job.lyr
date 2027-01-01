@@ -165,12 +165,13 @@ let {pub} state_of_all : ref (vec member) -> state_of / work :=
 // Says why a command ended if somebody types and a signal did it.
 let tell_end : u32 -> ref shell -> () / act :=
   | status s when 384 < status ∧ has interactive s = true ∧ s.subshell = false ->
-    match status with
+    match (status, trap.command_of 2 s) with
       // With job control the signal did not reach the shell, which also stops for it.
-      | 386 ->
+      | (386, none) ->
         let _ := process.send 2 (process.itself ())
         ()
-      | n   -> tell "${signal_text (n - 384)}\n"
+      | (386, _)    -> tell "\n"
+      | (n, _) -> tell "${signal_text (n - 384)}\n"
   | _ _ -> ()
 
 // Jobs

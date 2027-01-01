@@ -123,7 +123,12 @@ let start : ref (vec string) -> mut shell -> () / run :=
         take_parameters (at + 1) words s
         rename at words s
         match script.open (nth at words) s with
-          | none    -> fail (stop (ends := true, status := 127))
+          | none    ->
+            let there  := files.look true (nth at words)
+            let status := match there with
+              | some _ -> 128
+              | none   -> 127
+            fail (stop (ends := true, status := status))
           | some fd ->
             let from := mut (source.of_file fd)
             script.all from s
