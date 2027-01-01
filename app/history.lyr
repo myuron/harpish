@@ -188,8 +188,12 @@ let choose : u32 -> str -> str -> vec string -> mut shell -> () / run :=
     let lists  := among letters 108
     let direct := among letters 115 ∨ decide_bool (editor = "-")
     let all    := vec.len s.past.lines
-    let size   := match s.past.own < all with
-      | true  -> all - s.past.own
+    // A list among edited commands shows the ones in front of it.
+    let own := match lists ∧ s.past.repeats with
+      | true  -> 0
+      | false -> s.past.own
+    let size := match own < all with
+      | true  -> all - own
       | false -> 0
     let part  := pair (nth 0 words)
     let words := match ref part with
@@ -268,9 +272,10 @@ let edit : str -> str -> mut shell -> () / run :=
           | ok fd   ->
             let given := write_text fd text
             close fd
-            s.past.held := ""
             match given with
-              | ok _    -> edit_file editor (view path) s
+              | ok _    ->
+                s.past.held := ""
+                edit_file editor (view path) s
               | err why ->
                 remove (view path)
                 fault 1 "fc: ${path}: ${message why}" s
