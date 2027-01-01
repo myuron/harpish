@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix flake check --all-systems --no-build --no-update-lock-file
+      - name: Build the dev shell
+        run: nix develop -c lyr --help
+      # まだソースがないので、雛形のプロジェクトで Lyren が動くことを確かめる。
+      # harpish のソースができたら、そのチェックに置き換える。
+      - name: Try Lyren on a new project
+        working-directory: ${{ runner.temp }}
+        run: |
+          nix develop "$GITHUB_WORKSPACE" -c bash -euo pipefail -c '
+            lyr new smoke
+            cd smoke
+            lyr check
+            lyr build
+            test "$(.work/dev/app/main)" = "Hello, smoke!"
+            lyr test
+          '

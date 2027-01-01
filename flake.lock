@@ -1,0 +1,42 @@
+{
+  "nodes": {
+    "lyren": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1798657744,
+        "narHash": "sha256-MEsTiNzhME5KLMGd8XCsgWjOJabKiVEQby0Ld+bZxkc=",
+        "type": "tarball",
+        "url": "https://github.com/lyren-lang/lyren/archive/f77d4f5e14caac7ca4b54f7575b47b1267affd494c3089a07c9d167af5bb1850.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://github.com/lyren-lang/lyren/archive/f77d4f5e14caac7ca4b54f7575b47b1267affd494c3089a07c9d167af5bb1850.tar.gz"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1798263493,
+        "narHash": "sha256-Xzd94Vb2UCVgPn2bCJ3LAsga+oRiIb8/d8sUdNqcZNY=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "dc6ea0273c338051f4e9a3cbfc6f6525e1a04aa0",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "lyren": "lyren"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
