@@ -8,7 +8,7 @@ let env.package.(
     bool, decide_bool, diverge, false, mut, none, option, some, str, string, true, u32,
     work
   ),
-  texts.(add_char, builder, char_at, code_at, cut, is_digit, octet, view),
+  texts.(add_char, builder, char_at, code_at, cut, fresh, is_digit, octet, view),
 )
 let env.package.texts
 
@@ -60,7 +60,7 @@ let {pub} add_one : u32 -> bool -> mut builder -> () / work :=
 // The text that the pattern is if none of its characters has a meaning.
 let {pub} plain : str -> string / work :=
   | pattern ->
-    let into := mut (texts.fresh ())
+    let into := mut (fresh ())
     loop (0, 0) with
       | (from, i) -> match octet pattern i with
         | c when i < str.len pattern ∧ ¬(c = 92 ∨ c = 0xef) -> next (from, i + 1)
@@ -211,7 +211,7 @@ let element : str -> u32 -> (u32, u32) / work :=
 // The name up to the sign and a "]".
 let named : str -> u32 -> u32 -> option (string, u32) / work :=
   | p i sign ->
-    let name := mut (texts.fresh ())
+    let name := mut (fresh ())
     loop i with
       | i when i < str.len p ->
         let (c, _) := char_at p i

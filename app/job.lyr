@@ -82,6 +82,12 @@ let enter_subshell : mut shell -> () / act :=
   | s ->
     drop_traps s
     calm false s.calm s
+    // Nobody takes back what was redirected around the subshell.
+    loop vec.pop s.saved with
+      | some old ->
+        close old.copy
+        next (vec.pop s.saved)
+      | none     -> ()
     s.subshell := true
     s.catches := false
     s.parks := false

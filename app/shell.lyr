@@ -72,8 +72,7 @@ let {pub} shell := (
   caught  : vec u8,
   hidden  : vec kept,
   // Whether programs start without an end that the shell waits for. Then parked becomes the
-  // number of the process. Before, it tells of a descriptor that the program must not have:
-  // one less than the negative number of it.
+  // number of the process.
   parks  : bool,
   parked : i32,
   // Whether an error of the builtin that runs ends the shell.
@@ -276,7 +275,8 @@ let {pub} find : str -> ref shell -> option string / work :=
 
 // The value of a variable without a copy. It gives none for LINENO, which find knows.
 let {pub} peek : str -> ref shell -> option str / diverge :=
-  | name s -> match get name s.variables with
+  | "LINENO" _ -> none
+  | name s     -> match get name s.variables with
     | some v -> match ref v.value with
       | some text -> some (view text)
       | none      -> none
@@ -335,10 +335,10 @@ let put_at : option u32 -> str -> string -> mut shell -> () / work :=
           variable (value := value, exported := shared, fixed := false)
         ) s.variables
     match name with
-      | "OPTIND" -> (
+      | "OPTIND" when s.catches = false -> (
         s.option_at := 0;
       )
-      | _        -> changed name s
+      | _                               -> changed name s
 
 // Keeps what the shell knows of some variables in step with them.
 let changed : str -> mut shell -> () / work :=

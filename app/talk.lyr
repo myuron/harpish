@@ -3,15 +3,15 @@ let env.package.(
   builtin.(copy_all, rest_of, say),
   expand.(decimal, digits, holds),
   rows.(
-    act, bool, decide_bool, div, err, false, i32, mod, mut, no_names, none, nth, ok,
-    option, ref, some, str, string, true, u32, u64, u8, vec, work
+    act, bool, decide_bool, div, diverge, err, false, i32, mod, mut, no_names, none,
+    nth, ok, option, ref, some, str, string, true, u32, u64, u8, vec, work
   ),
   shell.(complain, fault, give, number, run, shell, staying),
   sys.os,
   sys.os.(await, file, look, may, read_some),
   texts.(
-    add_char, begins, between, builder, char_at, code_at, content, cut, digit_value,
-    octet, seek, text_of, view
+    add, add_char, begins, between, builder, char_at, code_at, content, cut,
+    digit_value, fresh, octet, seek, text_of, view
   ),
 )
 let env.package.builtin
@@ -51,12 +51,7 @@ let {pub} printf : ref (vec string) -> mut shell -> () / run :=
       | false -> fault 2 "printf: no format" s
       | true  ->
         let p := mut (
-          printing (
-            out    := texts.fresh (),
-            next   := at + 1,
-            ends   := false,
-            passes := false
-          )
+          printing (out := fresh (), next := at + 1, ends := false, passes := false)
         )
         let format := nth at words
         // The format again and again as long as it takes operands.
@@ -194,7 +189,7 @@ let convert :
       | 98  ->
         let text  := operand words p
         let inner := mut (
-          printing (out := texts.fresh (), next := 0, ends := false, passes := false)
+          printing (out := fresh (), next := 0, ends := false, passes := false)
         )
         loop 0 with
           | i when i < str.len (view text) ∧ inner.ends = false ->
@@ -287,14 +282,14 @@ let padded : str -> str -> u32 -> bool -> ref shape -> mut printing -> () / work
       | true  -> 0
       | false -> gap
     add_many 32 blanks p.out
-    texts.add start p.out
+    add start p.out
     match shape.left with
       | true  ->
-        texts.add text p.out
+        add text p.out
         add_many 32 gap p.out
       | false ->
         add_many 48 (gap - blanks) p.out
-        texts.add text p.out
+        add text p.out
 
 let add_many : u32 -> u32 -> mut builder -> () / work :=
   | c count into -> loop count with
@@ -329,7 +324,7 @@ let put_number : u32 -> bool -> u64 -> ref shape -> mut printing -> () / work :=
     let text := match (shape.most, plain) with
       | (0, 0) -> ""
       | (most, _) when most < 0xffffffff ∧ str.len (view text) < most ->
-        let zeros := mut (texts.fresh ())
+        let zeros := mut (fresh ())
         add_many 48 (most - str.len (view text)) zeros
         "${content zeros}${text}"
       | _                                                             -> text
@@ -620,8 +615,11 @@ let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / run :=
           | err 4 -> next ()
           | ok n when 0 < n ∧ 0 < vec.len data ->
             let last   := vec.len data - 1
-            let masked := is_masked raw last data
-            match data[last] with
+            let c      := data[last]
+            let masked := match decide_bool (c = 10 ∨ c = until) with
+              | true  -> ¬raw ∧ is_masked last data
+              | false -> false
+            match c with
               // A line goes on behind a backslash.
               | 10 when masked = true ->
                 vec.truncate (last - 1) data
@@ -630,13 +628,18 @@ let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / run :=
                 vec.truncate last data
                 true
               | _ -> next ()
-          | _                                  -> false
+          | _ ->
+            // Nothing is behind the last backslash.
+            match ¬raw ∧ is_masked (vec.len data) data with
+              | true  -> vec.truncate (vec.len data - 1) data
+              | false -> ()
+            false
 
 // Whether a backslash that counts stands in front of the place.
-let is_masked : bool -> u32 -> ref (vec u8) -> bool :=
-  | false at data when 0 < at ∧ at ≤ vec.len data ∧ data[at - 1] = 92 ->
-    ¬(is_masked false (at - 1) data)
-  | _ _ _ -> false
+let is_masked : u32 -> ref (vec u8) -> bool / diverge :=
+  | at data -> loop (at, false) with
+    | (n, odd) when 0 < n ∧ n ≤ vec.len data ∧ data[n - 1] = 92 -> next (n - 1, ¬odd)
+    | (_, odd) -> odd
 
 // The character at a place of the line and its size. One behind a backslash never parts words.
 let unit : u32 -> bool -> str -> (u32, u32) :=
@@ -677,13 +680,13 @@ let field : u32 -> bool -> str -> str -> (u32, u32) / work :=
 let value_in : u32 -> u32 -> bool -> str -> string / work :=
   | from to true  text -> between text from to
   | from to false text ->
-    let value := mut (texts.fresh ())
+    let value := mut (fresh ())
     loop (from, from) with
       | (from, look) -> match seek 92 look text with
         | some at when at < to ->
-          texts.add (cut text from at) value
+          add (cut text from at) value
           next (at + 1, at + 2)
-        | _                    -> texts.add (cut text from to) value
+        | _                    -> add (cut text from to) value
     texts.text value
 
 // The options of a script, one for each call

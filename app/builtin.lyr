@@ -7,7 +7,7 @@ let env.package.(
   ),
   run.(holds_slash, names_of),
   shell.(by_name, fault, give, returning, run, shell, stop, value_of),
-  syntax.commands, syntax.source, sys.c, sys.os,
+  syntax.source, sys.c, sys.os,
   sys.os.(choose, is_directory, look, message, store),
   talk.(test),
   texts.(begins, behind, between, code_at, octet, pair, pieces, seek, view, within),
@@ -274,7 +274,7 @@ let meaning : bool -> str -> ref shell -> option string / act :=
           | false -> match os.here () with
             | some here -> some "${here}/${name}"
             | none      -> some "${name}"
-    match (alias, commands.is_reserved name, kind) with
+    match (alias, source.is_reserved name, kind) with
       | (some text, _, _) -> match long with
         | true  -> some "${name}: an alias for ${text}\n"
         | false ->
@@ -559,6 +559,8 @@ let enter : bool -> str -> bool -> mut shell -> () / run :=
         let why := message why
         fault 2 "cd: ${path}: ${why}" s
       | ok target ->
+        // $PATH may name places below this one.
+        s.places := rows.fresh ()
         let here := match real with
           | false -> target
           | true  -> match os.here () with

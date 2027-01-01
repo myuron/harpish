@@ -239,6 +239,41 @@ let main : () -> () / act :=
     expect
       "d=$(mktemp); printf '1::x:y: :\\na\\\\\\nb c \\nrest' >$d\n{ IFS=: read a b c; echo \"[$a][$b][$c]\"; read a; echo \"[$a]\"; cat; } <$d; rm $d"
       "[1][][x:y: :]\n[ab c]\nrest" wrong
+    // reads no pipe of the shell if the input is closed
+    expect "exec 0<&-; x=$(cat 2>/dev/null); echo $?" "1\n" wrong
+    // keeps its own descriptors from redirections
+    expect
+      "exec 2>/dev/null; x=$(cat <&3); echo $?; x=$(ls -d / >&4); echo \"$? [$x]\"; echo a | cat <&3 | cat"
+      "1\n1 []\n" wrong
+    // leaves the descriptors of a program alone while a trap is set
+    expect
+      "trap 'echo t' TERM; x=$(sh -c 'echo hi >&3' 3>&1); echo \"$? [$x]\"" "0 [hi]\n"
+      wrong
+    // gives the status of an outer command substitution
+    expect
+      "echo f | { read f; x=$(cat $(env echo $f) </none/none) 2>/dev/null; echo $?; } 2>/dev/null"
+      "1\n" wrong
+    // leaves no end of a pipe to a script without #!
+    expect
+      "d=$(mktemp); chmod +x $d; printf 'exec >/dev/null\\n(sleep 9; :) 2>/dev/null &\\necho $! >&2' >$d\nx=$($d 2>&1); $d 2>$d.pid | cat; kill $x $(cat $d.pid); rm $d $d.pid; echo end"
+      "end\n" wrong
+    // does not wait for what runs on behind a command substitution
+    expect
+      "x=$( { sleep 9; :; } >/dev/null 2>&1 & echo $!); kill $x; echo end" "end\n" wrong
+    // shows $PS4 with a command in it
+    expect "(PS4='$(echo p) '; set -x; echo a) 2>&1" "p echo a\na\n" wrong
+    // reads long runs of backslashes
+    expect
+      "d=$(mktemp); head -c 200000 /dev/zero | tr '\\0' '\\\\' >$d; echo >>$d; read x <$d; echo \${#x}; rm $d\nprintf 'a  \\\\' | { read x; echo \"[$x]\"; }"
+      "100000\n[a]\n" wrong
+    // knows its line, and the place of getopts behind a command substitution
+    expect
+      "LINENO=5; echo $((LINENO)); set -- -ab; getopts ab o; x=$(echo $((OPTIND=1))); getopts ab o; echo $o"
+      "1\nb\n" wrong
+    // looks for a program again behind cd
+    expect
+      "d=$(mktemp -d); mkdir $d/c; for i in t c/t; do echo \"echo $i\" >$d/$i; chmod +x $d/$i; done\nPATH=:$PATH; cd $d; t; cd c; t; rm -r $d"
+      "t\nc/t\n" wrong
     match u32 wrong with
       | 0 -> ()
       | _ -> os.leave 1

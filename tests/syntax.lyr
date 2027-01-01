@@ -1,7 +1,7 @@
 // The parser: each form of the grammar, shown as a text that says what it became.
 let env.core.(
   bool.(decide_bool, false, true),
-  effect.(attempt),
+  effect.(attempt, fail),
   mem.(mut, ref),
   num.(u32),
   option.(none, some),
@@ -10,9 +10,9 @@ let env.core.(
 )
 let env.deps.(
   app.rows,
-  app.rows.(act, cons, list, nil, work),
-  app.sys.os, app.syntax.commands, app.syntax.source,
-  app.syntax.source.(syntax_error),
+  app.rows.(act, cons, list, nil, turned, work),
+  app.sys.os, app.syntax.source,
+  app.syntax.source.(source, syntax_error),
   app.syntax.tree,
   app.syntax.tree.(body, command, item, link, part, redirect, use),
 )
@@ -130,6 +130,16 @@ let shown_arms : ref (list tree.arm) -> string / work :=
 let parsed : str -> string / act :=
   | text -> parsed_with "" "" text
 
+// The commands up to the end, the last one first.
+let all : mut source -> list item -> list item / (act, fail syntax_error) :=
+  | from done -> match source.next_command from with
+    | none      -> turned done nil
+    | some list -> all from (joined list done)
+
+let joined : list item -> list item -> list item / work :=
+  | nil done              -> done
+  | (cons (x, rest)) done -> joined rest (cons (x, done))
+
 // The same with an alias.
 let parsed_with : str -> str -> str -> string / act :=
   | name value text ->
@@ -138,7 +148,7 @@ let parsed_with : str -> str -> str -> string / act :=
       | 0 -> ()
       | _ -> rows.put name "${value}" from.aliases
     let found := with attempt syntax_error
-      commands.script_of from
+      all from nil
     match found with
       | ok list -> items list
       | err why -> "${why.line}: ${why.reason}"

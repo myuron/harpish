@@ -277,11 +277,26 @@ let {pub} keep_from_programs : i32 -> () / io :=
     let _ := fcntl fd 2 1 0 0 0 0 0 1
     ()
 
+// Whether programs do not get the descriptor, as it belongs to the shell.
+let is_hidden : i32 -> bool / io :=
+  | fd -> with unsafe
+    let flags := fcntl fd 1 0 0 0 0 0 0 0
+    decide_bool (flags = 1)
+
+// Closes what programs do not get, from a descriptor on.
+let {pub} close_hidden : i32 -> () / (diverge, io) :=
+  | 256 -> ()
+  | fd  ->
+    match is_hidden fd with
+      | true  -> close fd
+      | false -> ()
+    close_hidden (fd + 1)
+
 // Whether the descriptor may be read, or written.
 let {pub} allows : bool -> i32 -> bool / io :=
   | reading fd -> with unsafe
     let flags := fcntl fd 3 0 0 0 0 0 0 0
-    match flags < 0 with
+    match flags < 0 ∨ is_hidden fd with
       | true  -> false
       | false ->
         let other := match reading with

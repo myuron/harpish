@@ -25,7 +25,7 @@ POSIX テストの結果の読み方は [tests/posix/README.md](tests/posix/READ
 | 場所 | 役割 |
 | --- | --- |
 | `app/main.lyr` | 起動と、コマンドの読み取り元の選択 |
-| `app/syntax/` | 構文解析。字句は `source.lyr`、文法は `commands.lyr`、結果の木は `tree.lyr` |
+| `app/syntax/` | 構文解析。字句と文法は `source.lyr`、結果の木は `tree.lyr` |
 | `app/run.lyr` | 木の実行、リダイレクト、コマンド置換、スクリプト |
 | `app/expand.lyr`、`pattern.lyr` | 単語の展開と計算、パターン |
 | `app/job.lyr` | 子プロセス、ジョブ、シグナルと、そのコマンド |
@@ -36,9 +36,9 @@ POSIX テストの結果の読み方は [tests/posix/README.md](tests/posix/READ
 
 ### 速くするための工夫
 
-- `$(…)` と、パイプラインの最後でない所では、`echo`、`printf`、`test`、`pwd` などを、子プロセスを作らずに走らせる。変えた変数は、終わったら元に戻す。
+- `$(…)` の中が `echo`、`printf`、`test`、`pwd` など1つだけのときは、子プロセスを作らずに走らせる。パイプラインの最後でない所でも、同じようにする。変えた変数は、終わったら元に戻す。リダイレクト、前に置いた代入、中の `$(…)` があるときは、今までどおり子プロセスを作る。
 - ほかのプログラムは `posix_spawn` で始める。`trap` やジョブ制御を使っているときは、`fork` する。
-- `PATH` から見つけたプログラムの場所を覚える。`PATH` を変えるか、`hash` を使うと忘れる。
+- `PATH` から見つけたプログラムの場所を覚える。`PATH` を変えるか、`cd` か `hash` を使うと忘れる。
 - 1文字ずつではなく、変わらない部分をまとめて写す。
 
 速さの測り方と結果は [bench/README.md](bench/README.md) にあります。
