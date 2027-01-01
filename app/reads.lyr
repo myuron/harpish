@@ -16,7 +16,14 @@ let env.package.shell
 let {pub} read : ref (vec string) -> mut shell -> () / run :=
   | words s ->
     // -d takes the next word, or the rest of its own.
-    let (raw, until, at) := flags 1 false 10 words
+    let (raw, until, at) := loop (false, u8 10, 1) with
+      | (raw, until, i) -> match nth i words with
+        | "-r" -> next (true, until, i + 1)
+        | "--" -> (raw, until, i + 1)
+        | "-d" when i + 1 < vec.len words ->
+          let c := letters.code_at (nth (i + 1) words) 0
+          next (raw, u8 (c & 255), i + 2)
+        | _ -> (raw, until, i)
     match at < vec.len words with
       | false -> fault 2 "read: no variable" s
       | true  ->
@@ -24,65 +31,73 @@ let {pub} read : ref (vec string) -> mut shell -> () / run :=
         let ended := line raw until data
         let text  := octets.text_of (vec.view data)
         let found : vec u32 := mut (vec.empty ())
-        characters raw (view text) 0 found
+        loop 0 with
+          | i when i < str.len (view text) ->
+            let (c, size) := char_at (view text) i
+            match c with
+              | 92 when raw = false ->
+                let (d, more) := char_at (view text) (i + 1)
+                push (d | protected) found
+                next (i + 1 + more)
+              | _ ->
+                push c found
+                next (i + size)
+          | _ -> ()
         let gaps := shell.separators s
         let from := past_blanks 0 found (view gaps)
-        each at from words found (view gaps) s
+        loop (at, from) with
+          | (n, from) when n < vec.len words ->
+            let (stop, after) := field from found (view gaps)
+            // The last variable gets all that is left, without the blanks at its end.
+            let stop := match n + 1 < vec.len words ∨ vec.len found ≤ after with
+              | true  -> stop
+              | false -> loop vec.len found with
+                | 0 -> 0
+                | n -> match is_blank_gap (at_place (n - 1) found) (view gaps) with
+                  | true  -> next (n - 1)
+                  | false -> n
+            let value := mut (builder.fresh ())
+            loop from with
+              | i when i < stop ->
+                builder.add_char (at_place i found & 0x7fffffff) value
+                next (i + 1)
+              | _ -> ()
+            shell.assign (nth n words) (builder.text value) s
+            next (n + 1, after)
+          | _ -> ()
         match ended with
           | true  -> ()
           | false -> (
             s.status := 1;
           )
 
-let flags : u32 -> bool -> u8 -> ref (vec string) -> (bool, u8, u32) / work :=
-  | i raw until words when i < vec.len words -> match nth i words with
-    | "-r" -> flags (i + 1) true until words
-    | "--" -> (raw, until, i + 1)
-    | "-d" when i + 1 < vec.len words ->
-      let c := letters.code_at (nth (i + 1) words) 0
-      flags (i + 2) raw (u8 (c & 255)) words
-    | _                               -> (raw, until, i)
-  | i raw until _ -> (raw, until, i)
-
 // Takes bytes up to the delimiter, and none behind it. false says that the input ended.
 let line : bool -> u8 -> mut (vec u8) -> bool / act :=
-  | raw until data -> match read_some 0 1 data with
-    | err 4 -> line raw until data
-    | ok 1  ->
-      let last := vec.len data - 1
-      match last < vec.len data with
-        | false -> false
-        | true  -> match data[last] with
-          | 92 when raw = false -> match read_some 0 1 data with
-            | ok 1 when last + 1 < vec.len data ->
-              // A line goes on behind a backslash.
-              match data[last + 1] with
-                | 10 -> vec.truncate last data
-                | _  -> ()
-              line raw until data
-            | _ ->
+  | raw until data -> loop () with
+    | () -> match read_some 0 1 data with
+      | err 4 -> next ()
+      | ok 1  ->
+        let last := vec.len data - 1
+        match last < vec.len data with
+          | false -> false
+          | true  -> match data[last] with
+            | 92 when raw = false -> match read_some 0 1 data with
+              | ok 1 when last + 1 < vec.len data ->
+                // A line goes on behind a backslash.
+                match data[last + 1] with
+                  | 10 -> vec.truncate last data
+                  | _  -> ()
+                next ()
+              | _ ->
+                vec.truncate last data
+                false
+            | c when c = until ->
               vec.truncate last data
-              false
-          | c when c = until    ->
-            vec.truncate last data
-            true
-          | _                   -> line raw until data
-    | _     -> false
+              true
+            | _ -> next ()
+      | _ -> false
 
 let protected : u32 := 0x80000000
-
-let characters : bool -> str -> u32 -> mut (vec u32) -> () / work :=
-  | raw data i into when i < str.len data ->
-    let (c, size) := char_at data i
-    match c with
-      | 92 when raw = false ->
-        let (d, more) := char_at data (i + 1)
-        push (d | protected) into
-        characters raw data (i + 1 + more) into
-      | _ ->
-        push c into
-        characters raw data (i + size) into
-  | _ _ _ _ -> ()
 
 let at_place : u32 -> ref (vec u32) -> u32 :=
   | i found when i < vec.len found -> found[i]
@@ -97,15 +112,17 @@ let is_blank_gap : u32 -> str -> bool / work :=
   | _ _ -> false
 
 let past_blanks : u32 -> ref (vec u32) -> str -> u32 / work :=
-  | i found gaps -> match is_blank_gap (at_place i found) gaps with
-    | true  -> past_blanks (i + 1) found gaps
-    | false -> i
+  | from found gaps -> loop from with
+    | i -> match is_blank_gap (at_place i found) gaps with
+      | true  -> next (i + 1)
+      | false -> i
 
-let to_gap : u32 -> ref (vec u32) -> str -> u32 / work :=
-  | i found gaps when i < vec.len found -> match is_gap found[i] gaps with
-    | true  -> i
-    | false -> to_gap (i + 1) found gaps
-  | i _ _ -> i
+// Where the field that starts at the place ends, and where the next one starts.
+let field : u32 -> ref (vec u32) -> str -> (u32, u32) / work :=
+  | from found gaps -> loop from with
+    | i -> match i < vec.len found ∧ ¬(is_gap (at_place i found) gaps) with
+      | true  -> next (i + 1)
+      | false -> (i, past_gap i found gaps)
 
 let past_gap : u32 -> ref (vec u32) -> str -> u32 / work :=
   | i found gaps ->
@@ -114,34 +131,3 @@ let past_gap : u32 -> ref (vec u32) -> str -> u32 / work :=
       | true  -> past_blanks (i + 1) found gaps
       | false -> i
 
-let text_between : u32 -> u32 -> ref (vec u32) -> string / work :=
-  | from to found ->
-    let text := mut (builder.fresh ())
-    put from to found text
-    builder.text text
-
-let put : u32 -> u32 -> ref (vec u32) -> mut builder -> () / work :=
-  | i to found text when i < to ->
-    builder.add_char (at_place i found & 0x7fffffff) text
-    put (i + 1) to found text
-  | _ _ _ _ -> ()
-
-// The last variable gets all that is left, without the blanks at its end.
-let each :
-  u32 -> u32 -> ref (vec string) -> ref (vec u32) -> str -> mut shell -> () / run :=
-  | n from words found gaps s when n < vec.len words ->
-    let stop := to_gap from found gaps
-    let next := past_gap stop found gaps
-    let stop := match n + 1 < vec.len words ∨ vec.len found ≤ next with
-      | true  -> stop
-      | false -> without_blanks (vec.len found) found gaps
-    let value := text_between from stop found
-    shell.assign (nth n words) value s
-    each (n + 1) next words found gaps s
-  | _ _ _ _ _ _ -> ()
-
-let without_blanks : u32 -> ref (vec u32) -> str -> u32 / work :=
-  | 0 _ _ -> 0
-  | n found gaps -> match is_blank_gap (at_place (n - 1) found) gaps with
-    | true  -> without_blanks (n - 1) found gaps
-    | false -> n
