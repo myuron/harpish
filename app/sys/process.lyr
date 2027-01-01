@@ -101,6 +101,18 @@ let {pub} send : i32 -> i32 -> result i32 u32 / (diverge, io) :=
   | signal pid -> with unsafe
     answer (c.kill pid signal)
 
+// Ends this process by the signal, which one of its children has died of. That one may
+// leave a picture of its memory, and a second one of the shell would only take time.
+let {pub} die_of : u32 -> () / act :=
+  | signal ->
+    respond signal usual
+    block 0
+    with unsafe
+      let at := blank ()
+      let _  := c.limit 4 (choose 0 at)
+      let _  := c.kill (c.getpid ()) (number signal)
+      leave (128 + signal)
+
 // Signals
 
 let {pub} response := (

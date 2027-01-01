@@ -148,11 +148,7 @@ let die : u32 -> () / act :=
     let signal := status - 384
     match is_deadly signal with
       | false -> leave (128 + signal)
-      | true  ->
-        process.respond signal process.usual
-        process.block 0
-        let _ := process.send (i32 (signal & 127)) (process.itself ())
-        leave (128 + signal)
+      | true  -> process.die_of signal
   | status -> leave status
 
 let is_deadly : u32 -> bool / act :=

@@ -722,6 +722,25 @@ let {pub} times : u64 -> i64 / unsafe := match env.target.name with
       failure    := "infallible"
     )
 
+// Limits what the process may do, of which the shell only takes away the picture of its
+// memory that some signals leave. Both systems call this one 4, but on Linux it needs
+// another function, as setrlimit does not stop a program that wants to have the picture.
+let {pub} limit : i32 -> u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "prctl",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "setrlimit",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
 // 1 for the input 1 on macOS and 0 on Linux, as the arms of a match can only choose a
 // function of C.
 let {pub} one_on_mac : i32 -> i32 / unsafe := match env.target.name with
