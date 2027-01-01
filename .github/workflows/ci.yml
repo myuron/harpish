@@ -1,10 +1,8 @@
-name: CI
+name: Probe
 
 on:
-  pull_request:
   push:
-    branches: [main]
-
+    branches: [process-probe]
 permissions:
   contents: read
 
