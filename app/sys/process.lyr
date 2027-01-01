@@ -148,13 +148,14 @@ let {pub} respond : u32 -> response -> () / act :=
       let _ := sigaction (number signal) at 0
       release at
 
-let {pub} is_ignored : u32 -> bool / act :=
+// What a signal does: 0 is the usual thing and 1 nothing.
+let {pub} handler_of : u32 -> u64 / act :=
   | signal -> with unsafe
     let at      := blank ()
     let _       := sigaction (number signal) 0 at
     let handler := memory.load at
     release at
-    decide_bool (handler = 1)
+    handler
 
 let number : u32 -> i32 :=
   | signal -> i32 (signal & 127)

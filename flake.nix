@@ -27,6 +27,20 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           posix-tests = pkgs.callPackage ./nix/posix-tests.nix { src = yash; };
+
+          # Mac では、Lyren の作ったプログラムが、起動してすぐ SIGPIPE を無視する設定に
+          # 変える。Linux で C の関数を呼ぶプログラムは、変えない。シェルは、起動したとき
+          # の設定を見分けて子に渡すので、Mac でも変えさせない。
+          lyren-tools = lyren.packages.${system}.lyren.overrideAttrs (
+            old:
+            nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+              postPatch = old.postPatch + ''
+                substituteInPlace coda/system/macos/start.lyr \
+                  --replace-fail 'match cells.load4 b tables.sends with' \
+                    'match 1 + cells.load4 b tables.sends with'
+              '';
+            }
+          );
         in
         {
           # C の関数を呼ぶプログラムを、Lyren は Linux では /usr/bin/cc で、Mac では
@@ -34,7 +48,7 @@
           # /usr/bin/cc が Nix の ld を拾い、起動しないプログラムができる。
           default = pkgs.mkShellNoCC {
             packages = [
-              lyren.packages.${system}.lyren
+              lyren-tools
 
               # 動きを見比べるシェル
               pkgs.bashInteractive

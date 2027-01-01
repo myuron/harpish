@@ -158,14 +158,16 @@ let {pub} stoppers : () -> u64 / act :=
       | none   -> 20
     process.bit stop | process.bit 21 | process.bit 22
 
-// Remembers the signals that are ignored at the start of the shell.
+// Remembers the signals that are ignored at the start of the shell. On macOS Lyren itself
+// waits for BUS and SEGV, which have to end the shell as they end any program.
 let {pub} find_deaf : mut shell -> () / act :=
   | s -> loop 1 with
     | 32 -> ()
     | n  ->
-      match process.is_ignored n with
-        | true  -> (
+      match process.handler_of n with
+        | 0 -> ()
+        | 1 -> (
           s.deaf := s.deaf | process.bit n;
         )
-        | false -> ()
+        | _ -> respond n usual
       next (n + 1)
