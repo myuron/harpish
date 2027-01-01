@@ -1,0 +1,20 @@
+let env.std.build.(
+  build, full, lint, member, native, profile, task, test, workspace,
+)
+
+let dev     := profile (name := "dev", backend := native)
+
+let product := build (target := "//app:harpish", profile := dev)
+
+let steps   := [
+  task (name := "lint",  action := lint),
+  task (name := "build", action := product),
+  task (name := "test",  action := test "tests/refusal.lyr"),
+]
+
+let {pub} root := workspace (
+  members  := [member (name := "app", path := "app")],
+  profiles := [dev, profile (name := "release", backend := native)],
+  tasks    := [task (name := "check", after := steps), ..steps],
+  dialect  := full,
+)
