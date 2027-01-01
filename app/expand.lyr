@@ -1,23 +1,22 @@
 // What words become: expansions, sums, fields and the names of files.
 let env.package.(
-  pattern.(is_wild, without),
+  pattern.(add_expanded, add_one, is_wild, matches, without),
   rows.(
-    act, bool, cons, decide_bool, div, diverge, err, fail, false, i64, list, mut, nil,
-    no_names, none, nth, ok, oom, option, push, quot, ref, rem, some, state, str,
-    string, true, u32, u64, vec, work
+    act, add_at, bool, cons, decide_bool, div, diverge, false, i64, list, mut, nil,
+    no_names, none, nth, option, push, quot, ref, rem, some, state, str, string, sure,
+    true, u32, u64, vec, work
   ),
   run.(output_of),
-  shell.(refuse, run, shell),
+  shell.(assign, find, letters_of, no_glob, no_unset, refuse, run, separators, shell),
   syntax.tree,
   syntax.tree.(
     arithmetic, cut_end, cut_start, double, length, or_assign, or_default, or_error,
     or_other, part, plain, substitution
   ),
-  sys.os,
-  sys.os.(look),
+  sys.os.(home_of, is_directory, look, names_in),
   texts.(
-    between, builder, char_at, code_at, cut, in_name, is_digit, is_name, octet, pair,
-    seek, starts_name, trimmed, view
+    add, among, between, builder, char_at, code_at, cut, digit_value, fresh, in_name,
+    is_digit, is_name, octet, pair, seek, starts_name, trimmed, view
   ),
 )
 let env.package.pattern
@@ -37,11 +36,11 @@ let how := (
 
 // The fields so far. Their texts are patterns, see env.package.pattern, unless they are raw.
 let out := (
-  done  : vec string,
-  field : builder,
-  begun : bool,
+  done  : vec string := vec.empty (),
+  field : builder    := fresh (),
+  begun : bool       := false,
   // A blank ended the last field, and one other separator may still belong to it.
-  soft   : bool,
+  soft   : bool := false,
   splits : bool,
   raw    : bool,
   // Whether the tildes of an assignment count.
@@ -51,16 +50,7 @@ let out := (
 
 let empty_out : bool -> bool -> bool -> ref shell -> out / work :=
   | splits raw homes s ->
-    out (
-      done   := vec.empty (),
-      field  := texts.fresh (),
-      begun  := false,
-      soft   := false,
-      splits := splits,
-      raw    := raw,
-      homes  := homes,
-      gaps   := shell.separators s,
-    )
+    out (splits := splits, raw := raw, homes := homes, gaps := separators s)
 
 // The fields of a word, behind those in the vec.
 let {pub} add_fields : ref (list part) -> mut (vec string) -> mut shell -> () / run :=
@@ -81,12 +71,11 @@ let {pub} add_fields : ref (list part) -> mut (vec string) -> mut shell -> () / 
 let end_out : mut out -> mut (vec string) -> ref shell -> () / act :=
   | o into s ->
     end_field o
-    let plainly := shell.has shell.no_glob s
+    let plainly := shell.has no_glob s
     loop 0 with
       | i when i < vec.len o.done ->
         let field := nth i o.done
-        let wild  := is_wild field
-        match wild ∧ ¬plainly with
+        match (is_wild field) ∧ ¬plainly with
           | true  -> add_paths field into
           | false -> push (pattern.plain field) into
         next (i + 1)
@@ -94,27 +83,28 @@ let end_out : mut out -> mut (vec string) -> ref shell -> () / act :=
 
 // Whether the text stays one field as it is. Any separator but a blank takes the long way.
 let is_tame : str -> ref shell -> bool / diverge :=
-  | text s when s.blanks = true -> loop str.len text with
+  | text s when s.blanks -> loop str.len text with
     | 0 -> 0 < str.len text
     | n -> match octet text (n - 1) with
-      | c when in_name c = true ∨ (43 ≤ c ∧ c ≤ 58) -> next (n - 1)
-      | _                                           -> false
+      | c when in_name c ∨ (43 ≤ c ∧ c ≤ 58) -> next (n - 1)
+      | _                                    -> false
   | _ _ -> false
 
 // The value of a word that is nothing but one expansion or one text, without a copy of it in
 // between, and whether it has quotes. Any other word gives none, and nothing of it has run.
 let lone : ref (list part) -> mut shell -> (option string, bool) / run :=
-  | (cons (x, nil)) s -> match x with
-    | tree.quoted text -> (some "${text}", true)
-    | double nil       -> (some "",        true)
-    | double (cons (tree.literal text, nil)) -> (some "${text}", true)
-    | double (cons (x, nil))                 -> (single x s, true)
-    | x -> (single x s, false)
-  | _ _ -> (none, false)
+  | word s -> match word with
+    | cons (x, nil) -> match x with
+      | tree.quoted text -> (some "${text}", true)
+      | double nil       -> (some "",        true)
+      | double (cons (tree.literal text, nil)) -> (some "${text}", true)
+      | double (cons (x, nil))                 -> (single x s, true)
+      | x -> (single x s, false)
+    | _             -> (none, false)
 
 let single : ref part -> mut shell -> option string / run :=
-  | (tree.parameter (name := name, use := plain, colon := _, word := _)) s ->
-    match octet (view name) 0 with
+  | part s -> match part with
+    | tree.parameter (name, plain, _, _) -> match octet (view name) 0 with
       // $* and $@
       | 42 -> none
       | 64 -> none
@@ -125,26 +115,24 @@ let single : ref part -> mut shell -> option string / run :=
           | none   ->
             known false (view name) s
             some ""
-  | (arithmetic sum) s ->
-    let given := total sum s
-    some "${given}"
-  | (substitution commands) s ->
-    let given := output_of (view commands) s
-    some given
-  | _ _ -> none
+    | arithmetic sum        -> some "${total sum s}"
+    | substitution commands -> some (output_of (view commands) s)
+    | _                     -> none
 
 let total : ref (list part) -> mut shell -> i64 / run :=
-  | (cons (tree.literal text, nil)) s -> result_of (view text) s
-  | sum s ->
-    let text := document sum s
-    result_of (view text) s
+  | sum s -> match sum with
+    | cons (tree.literal text, nil) -> result_of (view text) s
+    | sum ->
+      let text := document sum s
+      result_of (view text) s
 
 let {pub} all_fields :
   ref (list (list part)) -> mut (vec string) -> mut shell -> () / run :=
-  | nil _ _ -> ()
-  | (cons (word, rest)) into s ->
-    add_fields word into s
-    all_fields rest into s
+  | words into s -> match words with
+    | nil -> ()
+    | cons (word, rest) ->
+      add_fields word into s
+      all_fields rest into s
 
 // The word as one text, without field splitting and file names.
 let {pub} text_of : ref (list part) -> mut shell -> string / run :=
@@ -196,22 +184,23 @@ let declared : str -> u32 -> ref (list part) -> mut shell -> string / run :=
     texts.text o.field
 
 let end_field : mut out -> () / work :=
-  | o when o.begun = true ->
+  | o when o.begun ->
     push (texts.text o.field) o.done
     vec.truncate 0 o.field.octets
     (
       o.begun := false;
     )
-  | _                     -> ()
+  | _              -> ()
 
 let parts : how -> ref (list part) -> bool -> mut out -> mut shell -> () / run :=
-  | _ nil _ _ _ -> ()
-  | at (cons (x, rest)) is_first o s ->
-    let is_last := match rest with
-      | nil -> true
-      | _   -> false
-    one at x is_first is_last o s
-    parts at rest false o s
+  | at part is_first o s -> match part with
+    | nil -> ()
+    | cons (x, rest) ->
+      let is_last := match rest with
+        | nil -> true
+        | _   -> false
+      one at x is_first is_last o s
+      parts at rest false o s
 
 let one : how -> ref part -> bool -> bool -> mut out -> mut shell -> () / run :=
   | quoted (tree.literal text) _ _ o _ -> add_quoted (view text) o
@@ -222,11 +211,10 @@ let one : how -> ref part -> bool -> bool -> mut out -> mut shell -> () / run :=
     o.begun := true;
   )
   | _ (double inner) _ _ o s -> parts quoted inner false o s
-  | at (tree.parameter (name := name, use := use, colon := colon, word := word)) _ _ o
-    s -> parameter at (view name) use colon word o s
+  | at (tree.parameter (name, use, colon, word)) _ _ o s ->
+    parameter at (view name) use colon word o s
   | at (arithmetic sum) _ _ o s ->
-    let given := total sum s
-    let shown := "${given}"
+    let shown := "${total sum s}"
     value at (view shown) o
   | at (substitution commands) _ _ o s ->
     let given := output_of (view commands) s
@@ -239,46 +227,47 @@ let add_part : str -> bool -> mut out -> () / work :=
   | text protected o ->
     o.begun := true
     match (o.raw, protected) with
-      | (true, _) -> texts.add text o.field
-      | (_, true) -> pattern.add_quoted   text o.field
-      | _         -> pattern.add_expanded text o.field
+      | (true, _) -> add text o.field
+      | (_, true) -> pattern.add_quoted text o.field
+      | _         -> add_expanded text o.field
 
 // Text that an expansion gave.
 let value : how -> str -> mut out -> () / work :=
-  | quoted text o -> add_quoted text o
-  | _ text o when o.splits = false -> add_part text false o
-  | _ text o ->
-    let gaps := "${view o.gaps}"
-    loop 0 with
-      | i when i < str.len text ->
-        let (c, size) := char_at text i
-        let blank := decide_bool (c = 32 ∨ c = 9 ∨ c = 10)
-        match (holds (view gaps) c, blank) with
-          | (false, _) ->
-            pattern.add_one c false o.field
-            o.begun := true
-            (
-              o.soft := false;
-            )
-          | (_, true)  -> match o.begun with
-            | true  ->
-              end_field o
-              (
-                o.soft := true;
-              )
-            | false -> ()
-          | _ -> match o.soft ∧ ¬o.begun with
-            | true  -> (
-              o.soft := false;
-            )
-            | false ->
+  | at text o -> match at with
+    | quoted           -> add_quoted text o
+    | _ when ¬o.splits -> add_part text false o
+    | _ ->
+      let gaps := "${o.gaps}"
+      loop 0 with
+        | i when i < str.len text ->
+          let (c, size) := char_at text i
+          let blank := among " \t\n" c
+          match (holds (view gaps) c, blank) with
+            | (false, _) ->
+              add_one c false o.field
               o.begun := true
-              end_field o
               (
                 o.soft := false;
               )
-        next (i + size)
-      | _                       -> ()
+            | (_, true)  -> match o.begun with
+              | true  ->
+                end_field o
+                (
+                  o.soft := true;
+                )
+              | false -> ()
+            | _ -> match o.soft ∧ ¬o.begun with
+              | true  -> (
+                o.soft := false;
+              )
+              | false ->
+                o.begun := true
+                end_field o
+                (
+                  o.soft := false;
+                )
+          next (i + size)
+        | _                       -> ()
 
 let {pub} holds : str -> u32 -> bool / diverge :=
   | text c -> loop 0 with
@@ -336,46 +325,43 @@ let written : how -> str -> u32 -> u32 -> mut out -> () / work :=
   | _ _ _ _ _ -> ()
 
 let home : str -> ref shell -> option string / act :=
-  | "" s   -> shell.find "HOME" s
-  | user _ -> os.home_of user
+  | user s -> match user with
+    | ""   -> find "HOME" s
+    | user -> home_of user
 
 // Parameters
 
 // The value of one parameter.
 let lookup : str -> ref shell -> option string / work :=
-  | name s when starts_name (octet name 0) = true -> shell.find name s
-  | "#" s -> some "${vec.len s.parameters}"
-  | "?" s -> some "${s.status}"
-  | "$" s -> some "${s.pid}"
-  | "0" s -> some "${view s.name}"
-  | "-" s ->
-    let letters := shell.letters_of s
-    some letters
-  | "!" s -> match s.background with
-    | 0   -> none
-    | pid -> some "${pid}"
-  | name s when 0 < str.len name -> match is_digit (octet name 0) with
-    | false -> none
-    | true  ->
-      let n := match shell.number name with
-        | some n -> n
-        | none   -> 0
-      match n with
-        | i when 0 < i ∧ i - 1 < vec.len s.parameters ->
-          some "${view s.parameters[i - 1]}"
-        | 0 -> some "${view s.name}"
-        | _ -> none
-  | _ _ -> none
+  | name s -> match name with
+    | name when starts_name (octet name 0) -> find name s
+    | "#" -> some "${vec.len s.parameters}"
+    | "?" -> some "${s.status}"
+    | "$" -> some "${s.pid}"
+    | "0" -> some "${s.name}"
+    | "-" -> some (letters_of s)
+    | "!" -> match s.background with
+      | 0   -> none
+      | pid -> some "${pid}"
+    | name when 0 < str.len name -> match is_digit (octet name 0) with
+      | false -> none
+      | true  ->
+        let n := match shell.number name with
+          | some n -> n
+          | none   -> 0
+        match n with
+          | i when 0 < i ∧ i - 1 < vec.len s.parameters ->
+            some "${view s.parameters[i - 1]}"
+          | 0 -> some "${s.name}"
+          | _ -> none
+    | _                          -> none
 
 let parameter :
   how -> str -> ref tree.use -> bool -> ref (list part) -> mut out -> mut shell ->
     () / run :=
   | at name use colon word o s -> match name with
-    | "@"  -> every at name use colon word o s
-    | "*"  -> every at name use colon word o s
-    | name ->
-      let found := lookup name s
-      used at name found use colon word o s
+    | name when name = "@" ∨ name = "*" -> every at name use colon word o s
+    | name -> used at name (lookup name s) use colon word o s
 
 let used :
   how -> str -> option string -> ref tree.use -> bool -> ref (list part) -> mut out ->
@@ -388,50 +374,40 @@ let used :
       | some text -> text
       | none      -> ""
     match use with
-      | plain  ->
-        known has name s
-        value at (view text) o
-      | length ->
-        known has name s
-        let count := loop (0, u32 0) with
-          | (i, n) when i < str.len (view text) ->
-            let (_, size) := char_at (view text) i
-            next (i + size, n + 1)
-          | (_, n) -> n
-        let shown := "${count}"
-        value at (view shown) o
-      | or_default -> match has with
-        | true  -> value at (view text) o
-        | false -> nested at word o s
-      | or_other   -> match has with
-        | true  -> nested at word o s
-        | false -> nothing at o
-      | or_assign  -> match has with
-        | true  -> value at (view text) o
-        | false -> match is_name name with
-          | false -> refuse "${name}: a parameter that takes no value" s
-          | true  ->
-            let made := nested_text at word s
-            shell.assign name "${view made}" s
-            value at (view made) o
-      | or_error   -> match has with
-        | true  -> value at (view text) o
-        | false ->
+      | or_other when has    -> nested at word o s
+      | or_other             -> nothing at o
+      | or_default when ¬has -> nested at word o s
+      | or_assign  when ¬has -> match is_name name with
+        | false -> refuse "${name}: a parameter that takes no value" s
+        | true  ->
           let made := nested_text at word s
-          let why  := match view made with
-            | "" -> "the parameter has no value"
-            | x  -> x
-          refuse "${name}: ${why}" s
-      | cut_start longest ->
+          assign name "${made}" s
+          value at (view made) o
+      | or_error when ¬has   ->
+        let made := nested_text at word s
+        refuse (
+          match view made with
+            | "" -> "${name}: the parameter has no value"
+            | x  -> "${name}: ${x}"
+        ) s
+      | use ->
         known has name s
-        let pattern := pattern_of word s
-        let rest    := without true longest (view pattern) (view text)
-        value at rest o
-      | cut_end longest   ->
-        known has name s
-        let pattern := pattern_of word s
-        let rest    := without false longest (view pattern) (view text)
-        value at rest o
+        match use with
+          | length ->
+            let count := loop (0, u32 0) with
+              | (i, n) when i < str.len (view text) ->
+                let (_, size) := char_at (view text) i
+                next (i + size, n + 1)
+              | (_, n) -> n
+            let shown := "${count}"
+            value at (view shown) o
+          | cut_start longest ->
+            let pattern := pattern_of word s
+            value at (without true longest (view pattern) (view text)) o
+          | cut_end longest   ->
+            let pattern := pattern_of word s
+            value at (without false longest (view pattern) (view text)) o
+          | _                 -> value at (view text) o
 
 // An empty expansion, which between quotes still makes a field.
 let nothing : how -> mut out -> () / state :=
@@ -459,9 +435,9 @@ let nested_text : how -> ref (list part) -> mut shell -> string / run :=
   | _ word s      -> text_of word s
 
 let known : bool -> str -> mut shell -> () / run :=
-  | false name s when shell.has shell.no_unset s = true ->
-    refuse "${name}: the parameter is not set" s
-  | _ _ _ -> ()
+  | has name s -> match has with
+    | false when shell.has no_unset s -> refuse "${name}: the parameter is not set" s
+    | _                               -> ()
 
 // $@ and $*.
 let every :
@@ -474,18 +450,15 @@ let every :
       | 1 when 0 < vec.len s.parameters -> ¬colon ∨ 0 < str.len (view s.parameters[0])
       | _                               -> true
     match use with
-      | plain       -> each at name 0 use word o s
-      | cut_start _ -> each at name 0 use word o s
-      | cut_end _   -> each at name 0 use word o s
       | length ->
         let shown := "${count}"
         value at (view shown) o
-      | or_default when has = true -> each at name 0 plain word o s
-      | or_error   when has = true -> each at name 0 plain word o s
-      | or_assign  when has = true -> each at name 0 plain word o s
-      | or_other   when has = true -> nested at word o s
-      | or_other -> nothing at o
-      | use      -> used at name none use false word o s
+      | or_other when has -> nested at word o s
+      | _ when has        -> each at name 0 use word o s
+      | plain             -> each at name 0 use word o s
+      | cut_start _       -> each at name 0 use word o s
+      | cut_end _         -> each at name 0 use word o s
+      | _                 -> used at name none use false word o s
 
 let each :
   how -> str -> u32 -> ref tree.use -> ref (list part) -> mut out -> mut shell ->
@@ -513,17 +486,18 @@ let each :
 
 // What stands between two parameters in one field: the first separator, or a blank for $@.
 let gap : str -> mut out -> () / work :=
-  | "@" o -> add_quoted " " o
-  | _ o when 0 < str.len (view o.gaps) ->
-    let (_, size) := char_at (view o.gaps) 0
-    let gap := between (view o.gaps) 0 size
-    add_quoted (view gap) o
-  | _ _ -> ()
+  | name o -> match name with
+    | "@" -> add_quoted " " o
+    | _ when 0 < str.len (view o.gaps) ->
+      let (_, size) := char_at (view o.gaps) 0
+      let gap := between (view o.gaps) 0 size
+      add_quoted (view gap) o
+    | _                                -> ()
 
 // Names of files
 
 // Puts the paths that the pattern matches into the vec, or its text if there are none.
-let {pub} add_paths : str -> mut (vec string) -> () / act :=
+let add_paths : str -> mut (vec string) -> () / act :=
   | pattern into ->
     let found := mut (no_names ())
     walk "" pattern found
@@ -534,9 +508,7 @@ let {pub} add_paths : str -> mut (vec string) -> () / act :=
         move found into
 
 let move : mut (vec string) -> mut (vec string) -> () / work :=
-  | from into -> match vec.pour 0 from into with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
+  | from into -> sure (vec.pour 0 from into)
 
 // Goes on with the rest of the pattern behind a path that is there.
 let walk : str -> str -> mut (vec string) -> () / act :=
@@ -554,8 +526,7 @@ let walk : str -> str -> mut (vec string) -> () / act :=
     let more := between rest after size
     match is_wild (view part) with
       | false ->
-        let name := pattern.plain (view part)
-        let next := "${path}${name}${gap}"
+        let next := "${path}${pattern.plain (view part)}${gap}"
         match after < size with
           | true  -> walk (view next) (view more) found
           | false -> match look false (view next) with
@@ -566,27 +537,24 @@ let walk : str -> str -> mut (vec string) -> () / act :=
         let place := match path with
           | ""   -> "."
           | path -> path
-        os.names_in place names
+        names_in place names
         loop vec.pop names with
           | none -> ()
           | some name ->
-            let fits := shown (view name) (view part)
-              ∧ pattern.matches (view part) (view name)
+            let fits := shown (view name) (view part) ∧ matches (view part) (view name)
             let path := "${path}${name}"
             match (fits, view gap) with
               | (false, _) -> ()
               | (_, "")    -> put_path path found
               | _ -> match look true (view path) with
-                | some f when os.is_directory f = true ->
+                | some f when is_directory f ->
                   let path := "${path}${gap}"
                   walk (view path) (view more) found
-                | _                                    -> ()
+                | _                          -> ()
             next (vec.pop names)
 
 let put_path : string -> mut (vec string) -> () / work :=
-  | path found ->
-    let at := rows.place (view path) 0 (vec.len found) found
-    rows.add_at at path found
+  | path found -> add_at (rows.place (view path) 0 (vec.len found) found) path found
 
 // A name with a dot in front has to have it in the pattern, too.
 let shown : str -> str -> bool :=
@@ -618,14 +586,10 @@ let bad : str -> mut shell -> a / run :=
   | text s -> refuse "${text}: a bad sum" s
 
 let whole : str -> mut u32 -> bool -> mut shell -> i64 / run :=
-  | text at live s ->
-    let first := choice text at live s
-    number_in text first live s
+  | text at live s -> number_in text (choice text at live s) live s
 
 let peek : str -> ref u32 -> u32 :=
-  | text at ->
-    let c := octet text (u32 at)
-    c
+  | text at -> (octet text (u32 at))
 
 let skip : str -> mut u32 -> () / state, diverge :=
   | text at -> loop () with
@@ -679,10 +643,8 @@ let choice : str -> mut u32 -> bool -> mut shell -> operand / run :=
                 | true  ->
                   let given := match operator with
                     | 61 -> right
-                    | _  ->
-                      let old := variable name s
-                      applied operator old right s
-                  shell.assign name "${given}" s
+                    | _  -> applied operator (variable name s) right s
+                  assign name "${given}" s
                   number given
 
 // The operator at a place and its size. Two signs make one number, the first one times 256.
@@ -691,31 +653,32 @@ let operator_at : str -> u32 -> (u32, u32) :=
     let c := code_at text at
     let d := code_at text (at + 1)
     match c with
-      | c when d = c ∧ (c = 124 ∨ c = 38 ∨ c = 61 ∨ c = 60 ∨ c = 62) -> (c * 257, 2)
-      | c when d = 61 ∧ (c = 33 ∨ c = 60 ∨ c = 62) -> (c * 256 + d, 2)
+      | c when among "|&=<>" c ∧ decide_bool (d = c)  -> (c * 257, 2)
+      | c when among "!<>"   c ∧ decide_bool (d = 61) -> (c * 256 + d, 2)
       | c -> (c, 1)
 
 // How tight the operator binds, from 1 on, or 0 if it does not stand between two operands.
 let tightness : u32 -> u32 :=
-  | 0x7c7c -> 1
-  | 0x2626 -> 2
-  | 124    -> 3
-  | 94     -> 4
-  | 38     -> 5
-  | 0x3d3d -> 6
-  | 0x213d -> 6
-  | 60     -> 7
-  | 62     -> 7
-  | 0x3c3d -> 7
-  | 0x3e3d -> 7
-  | 0x3c3c -> 8
-  | 0x3e3e -> 8
-  | 43     -> 9
-  | 45     -> 9
-  | 42     -> 10
-  | 47     -> 10
-  | 37     -> 10
-  | _      -> 0
+  | sign -> match sign with
+    | 0x7c7c -> 1
+    | 0x2626 -> 2
+    | 124    -> 3
+    | 94     -> 4
+    | 38     -> 5
+    | 0x3d3d -> 6
+    | 0x213d -> 6
+    | 60     -> 7
+    | 62     -> 7
+    | 0x3c3d -> 7
+    | 0x3e3d -> 7
+    | 0x3c3c -> 8
+    | 0x3e3e -> 8
+    | 43     -> 9
+    | 45     -> 9
+    | 42     -> 10
+    | 47     -> 10
+    | 37     -> 10
+    | _      -> 0
 
 // Whether the operator can stand in front of a = that assigns.
 let assigns : u32 -> bool :=
@@ -742,16 +705,16 @@ let binary : str -> u32 -> mut u32 -> bool -> mut shell -> operand / run :=
               | 0x7c7c -> live ∧ decide_bool (x = 0)
               | 0x2626 -> live ∧ decide_bool (¬(x = 0))
               | _      -> live
-            let right := binary text (tight + 1) at goes_on s
-            let y     := number_in text right goes_on s
+            let y     := number_in text (binary text (tight + 1) at goes_on s) goes_on s
             let given := match live with
               | true  -> applied operator x y s
               | false -> i64 0
             next (number given)
 
 let truth : bool -> i64 :=
-  | true  -> 1
-  | false -> 0
+  | yes -> match yes with
+    | true  -> 1
+    | false -> 0
 
 let applied : u32 -> i64 -> i64 -> mut shell -> i64 / run :=
   | 0x7c7c x y _ -> truth (decide_bool (¬(x = 0 ∧ y = 0)))
@@ -782,24 +745,7 @@ let first_operand : str -> mut u32 -> bool -> mut shell -> operand / run :=
     skip text at
     let c := peek text at
     match c with
-      | 43  ->
-        at := at + 1
-        let x := first_operand text at live s
-        number (number_in text x live s)
-      | 45  ->
-        at := at + 1
-        let x := first_operand text at live s
-        number (0 - number_in text x live s)
-      | 126 ->
-        at := at + 1
-        let x := first_operand text at live s
-        number (number_in text x live s ^ (-1))
-      | 33  ->
-        at := at + 1
-        let x := first_operand text at live s
-        let x := number_in text x live s
-        number (truth (decide_bool (x = 0)))
-      | 40  ->
+      | 40 ->
         at := at + 1
         let inner := choice text at live s
         skip text at
@@ -808,7 +754,7 @@ let first_operand : str -> mut u32 -> bool -> mut shell -> operand / run :=
             at := at + 1
             inner
           | _  -> bad text s
-      | c when in_name c = true ->
+      | c when in_name c ->
         let from := u32 at
         let to   := loop from with
           | i -> match in_name (code_at text i) with
@@ -820,7 +766,18 @@ let first_operand : str -> mut u32 -> bool -> mut shell -> operand / run :=
             | some n -> number n
             | none   -> bad text s
           | false -> named (from, to)
-      | _                       -> bad text s
+      | c when among "+-~!" c ->
+        at := at + 1
+        let x := first_operand text at live s
+        let x := number_in text x live s
+        number (
+          match c with
+            | 43  -> x
+            | 45  -> 0 - x
+            | 126 -> x ^ (-1)
+            | _   -> truth (decide_bool (x = 0))
+        )
+      | _                     -> bad text s
 
 let number_in : str -> operand -> bool -> mut shell -> i64 / run :=
   | _ (number n) _ _               -> n
@@ -838,9 +795,8 @@ let variable : str -> mut shell -> i64 / run :=
 
 // The value of a variable that is no usual number.
 let unusual : str -> mut shell -> i64 / run :=
-  | name s -> match shell.find name s with
-    | none when shell.has shell.no_unset s = true ->
-      refuse "${name}: the variable is not set" s
+  | name s -> match find name s with
+    | none when shell.has no_unset s -> refuse "${name}: the variable is not set" s
     | none -> 0
     | some text -> match signed (view text) with
       | some n -> n
@@ -897,7 +853,7 @@ let {pub} base_at : str -> u32 -> (u32, u32) :=
 // What the digits from a place on make, where they end, and whether it is too much.
 let {pub} digits : str -> u32 -> u32 -> (u64, u32, bool) / diverge :=
   | text from base -> loop (from, u64 0, false) with
-    | (i, n, over) -> match texts.digit_value (octet text i) with
+    | (i, n, over) -> match digit_value (octet text i) with
       | value when value < base ->
         let more := n * u64 base + u64 value
         // A number below 2^59 has room for one more digit.

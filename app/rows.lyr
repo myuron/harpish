@@ -27,8 +27,9 @@ let {pub} act : effect := (work, io)
 
 // The list in the other order.
 let {pub} turned : list a -> list a -> list a / (alloc, fail oom) :=
-  | nil done              -> done
-  | (cons (x, rest)) done -> turned rest (cons (x, done))
+  | todo done -> match todo with
+    | nil            -> done
+    | cons (x, rest) -> turned rest (cons (x, done))
 
 let {pub} book :=
   | v -> (names : vec string, values : vec v)
@@ -38,6 +39,10 @@ let {pub} fresh : () -> book v / alloc :=
 
 // Texts that are still to come.
 let {pub} no_names : () -> vec string / alloc :=
+  | () -> vec.empty ()
+
+// Bytes that are still to come.
+let {pub} no_bytes : () -> vec u8 / alloc :=
   | () -> vec.empty ()
 
 // Where the name stands or belongs.
@@ -85,10 +90,14 @@ let {pub} nth : u32 -> ref (vec string) -> str :=
   | i texts when i < vec.len texts -> string.view texts[i]
   | _ _ -> ""
 
-let {pub} push : a -> mut (vec a) -> () / work :=
-  | x into -> match vec.push x into with
-    | ok _  -> ()
+// What a call gave. Only a lack of memory lets one fail that goes through here.
+let {pub} sure : result a e -> a / fail oom :=
+  | given -> match given with
+    | ok x  -> x
     | err _ -> fail (oom ())
+
+let {pub} push : a -> mut (vec a) -> () / work :=
+  | x into -> sure (vec.push x into)
 
 let {pub} add_at : u32 -> a -> mut (vec a) -> () / work :=
   | at x into ->
@@ -108,6 +117,4 @@ let {pub} shared : ref (rc a) -> rc a / work :=
   | x ->
     let more := with attempt out_of_range
       rc.clone x
-    match more with
-      | ok y  -> y
-      | err _ -> fail (oom ())
+    sure more
