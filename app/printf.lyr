@@ -57,7 +57,7 @@ let {pub} printf : ref (vec string) -> mut shell -> () / run :=
                   | _  ->
                     add_char c p.out
                     next (i + size)
-              | _ -> ()
+              | _                                          -> ()
             match ¬p.ends ∧ before < p.next ∧ p.next < vec.len words with
               | true  -> next p.next
               | false -> ()
@@ -85,9 +85,11 @@ let escape : bool -> str -> u32 -> mut printing -> u32 / work :=
             | d when 0 < most ∧ d < 8 -> next (i + 1, most - 1, n * 8 + d)
             | _ ->
               // A byte above 127 is no character by itself, and octets makes it one of these.
-              add_char (match n < 128 with
-                | true  -> n
-                | false -> 0x10ff00 + (n & 255)) p.out
+              add_char (
+                match n < 128 with
+                  | true  -> n
+                  | false -> 0x10ff00 + (n & 255)
+              ) p.out
               i
       | 0 ->
         add_char 92 p.out
@@ -147,10 +149,10 @@ let convert :
           | c when c = 43 ∨ c = 32 -> (
             shape.sign := c;
           )
-          | _ -> ()
+          | _                      -> ()
         match c with
           | c when c = 45 ∨ c = 48 ∨ c = 43 ∨ c = 32 ∨ c = 35 -> next (i + 1)
-          | _ -> i
+          | _                                                 -> i
     let (width, i) := size_at format i words p s
     let c := code_at format i
     let (most, i) := match c with
@@ -187,7 +189,7 @@ let convert :
               | _  ->
                 add_char c inner.out
                 next (i + size)
-          | _ -> ()
+          | _                                                   -> ()
         put_text (builder.view inner.out) shape p
         (
           p.ends := p.ends ∨ inner.ends;
@@ -210,7 +212,7 @@ let size_at :
     | _  -> loop (i, 0) with
       | (i, n) -> match digit_value (code_at format i) with
         | d when d < 10 ∧ n < 100000 -> next (i + 1, n * 10 + i64 d)
-        | _ -> (n, i)
+        | _                          -> (n, i)
 
 let number_of : ref (vec string) -> mut printing -> mut shell -> i64 / run :=
   | words p s ->
@@ -307,4 +309,3 @@ let put_number : u32 -> i64 -> ref shape -> mut printing -> () / work :=
 let plain_of : i64 -> u64 :=
   | n when 0 ≤ n -> u64 n
   | _            -> 0
-

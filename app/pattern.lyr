@@ -24,18 +24,19 @@ let is_special : u32 -> bool :=
 
 // Puts text in, protected if it was quoted.
 let {pub} add_quoted : str -> mut builder -> () / work :=
-  | text into -> add_from text 0 true into
+  | text into -> add text true into
 
 // Puts text from an expansion in, whose backslashes count only in a pattern.
 let {pub} add_expanded : str -> mut builder -> () / work :=
-  | text into -> add_from text 0 false into
+  | text into -> add text false into
 
-let add_from : str -> u32 -> bool -> mut builder -> () / work :=
-  | data i quoted into when i < str.len data ->
-    let (c, size) := char_at data i
-    add_one c quoted into
-    add_from data (i + size) quoted into
-  | _ _ _ _ -> ()
+let add : str -> bool -> mut builder -> () / work :=
+  | text quoted into -> loop 0 with
+    | i when i < str.len text ->
+      let (c, size) := char_at text i
+      add_one c quoted into
+      next (i + size)
+    | _                       -> ()
 
 let {pub} add_one : u32 -> bool -> mut builder -> () / work :=
   | c true into when is_special c = true ->
@@ -51,62 +52,60 @@ let {pub} add_one : u32 -> bool -> mut builder -> () / work :=
 let {pub} plain : str -> string / work :=
   | pattern ->
     let into := mut (builder.fresh ())
-    plain_from pattern 0 into
+    loop 0 with
+      | i when i < str.len pattern ->
+        let (c, size) := char_at pattern i
+        match c with
+          | 92 when i + 1 < str.len pattern ->
+            let (d, more) := char_at pattern (i + 1)
+            add_char d into
+            next (i + 1 + more)
+          | 0xfdd0 ->
+            add_char 92 into
+            next (i + size)
+          | _ ->
+            add_char c into
+            next (i + size)
+      | _                          -> ()
     builder.text into
-
-let plain_from : str -> u32 -> mut builder -> () / work :=
-  | data i into when i < str.len data ->
-    let (c, size) := char_at data i
-    match c with
-      | 92 when i + 1 < str.len data ->
-        let (d, more) := char_at data (i + 1)
-        add_char d into
-        plain_from data (i + 1 + more) into
-      | 0xfdd0 ->
-        add_char 92 into
-        plain_from data (i + size) into
-      | _ ->
-        add_char c into
-        plain_from data (i + size) into
-  | _ _ _ -> ()
 
 // Whether the pattern has a * or ? or [ that counts.
 let {pub} is_wild : str -> bool / work :=
-  | pattern -> wild_from pattern 0
-
-let wild_from : str -> u32 -> bool / work :=
-  | data i when i < str.len data ->
-    let (c, size) := char_at data i
-    match c with
-      | 42 -> true
-      | 63 -> true
-      | 91 -> true
-      | c when c = 92 ∨ c = escape_mark ->
-        let (_, more) := char_at data (i + size)
-        wild_from data (i + size + more)
-      | _                               -> wild_from data (i + size)
-  | _ _ -> false
+  | pattern -> loop 0 with
+    | i when i < str.len pattern ->
+      let (c, size) := char_at pattern i
+      match c with
+        | 42 -> true
+        | 63 -> true
+        | 91 -> true
+        | c when c = 92 ∨ c = escape_mark ->
+          let (_, more) := char_at pattern (i + size)
+          next (i + size + more)
+        | _                               -> next (i + size)
+    | _                          -> false
 
 let {pub} matches : str -> str -> bool / work :=
-  | pattern text -> from pattern 0 text 0 none
-
-// After a * the last two numbers say where to go on if the rest does not match.
-let from : str -> u32 -> str -> u32 -> option (u32, u32) -> bool / work :=
-  | p i t j star when i < str.len p ->
-    let (c, size) := char_at p i
-    match c with
-      | 42 -> from p (i + size) t j (some (i + size, j))
-      | _  -> match one p i t j with
-        | some (i, j) -> from p i t j star
-        | none        -> again p t star
-  | p _ t j star when j < str.len t -> again p t star
-  | _ _ _ _ _ -> true
-
-let again : str -> str -> option (u32, u32) -> bool / work :=
-  | p t (some (i, j)) when j < str.len t ->
-    let (_, size) := char_at t j
-    from p i t (j + size) (some (i, j + size))
-  | _ _ _ -> false
+  | p t ->
+    // After a * the last two numbers say where to go on if the rest does not match.
+    let no_star : option (u32, u32) := none
+    loop (0, 0, no_star) with
+      | (i, j, star) ->
+        let (c, size) := char_at p i
+        let onward := match i < str.len p with
+          | false -> match j < str.len t with
+            | true  -> none
+            | false -> some (i, j)
+          | true  -> match one p i t j with
+            | _ when c = 42 -> some (i, j)
+            | found         -> found
+        match (onward, star) with
+          | (some _, _) when str.len p ≤ i -> true
+          | (some (_, j), _) when c = 42   -> next (i + size, j, some (i + size, j))
+          | (some (i, j), _)               -> next (i, j, star)
+          | (none, some (i, j)) when j < str.len t ->
+            let (_, size) := char_at t j
+            next (i, j + size, some (i, j + size))
+          | _                                      -> false
 
 // Where both go on if the character of the text matches.
 let one : str -> u32 -> str -> u32 -> option (u32, u32) / work :=
@@ -198,21 +197,17 @@ let element : str -> u32 -> (u32, u32) / work :=
 let named : str -> u32 -> u32 -> option (string, u32) / work :=
   | p i sign ->
     let name := mut (builder.fresh ())
-    match named_from p i sign name with
-      | some next -> some (builder.text name, next)
-      | none      -> none
-
-let named_from : str -> u32 -> u32 -> mut builder -> option u32 / work :=
-  | p i sign name when i < str.len p ->
-    let (c, size) := char_at p i
-    let e := code_at p (i + 1)
-    match decide_bool (c = sign ∧ e = 93) with
-      | true  -> some (i + 2)
-      | false ->
-        let (d, next) := letter p i
-        add_char d name
-        named_from p next sign name
-  | _ _ _ _ -> none
+    loop i with
+      | i when i < str.len p ->
+        let (c, _) := char_at p i
+        let e := code_at p (i + 1)
+        match decide_bool (c = sign ∧ e = 93) with
+          | true  -> some (builder.text name, i + 2)
+          | false ->
+            let (d, after) := letter p i
+            add_char d name
+            next after
+      | _                    -> none
 
 let in_class : str -> u32 -> bool :=
   | "alpha" c  -> is_alpha c
@@ -237,33 +232,24 @@ let is_alpha : u32 -> bool :=
 // longest. The places between its characters are tried one after another.
 let {pub} without : bool -> bool -> str -> str -> string / work :=
   | at_start longest pattern text ->
-    let up := ¬(decide_bool (at_start = longest))
-    try_place at_start up pattern text (
-      match up with
-        | true  -> 0
-        | false -> str.len text
-    )
-
-let try_place : bool -> bool -> str -> str -> u32 -> string / work :=
-  | at_start up pattern text at ->
-    let head := between text 0 at
-    let tail := between text at (str.len text)
-    let fits := matches pattern (
-      match at_start with
-        | true  -> view head
-        | false -> view tail
-    )
-    match (fits, up) with
-      | (true, _) -> match at_start with
-        | true  -> tail
-        | false -> head
-      | (false, true) when at < str.len text ->
-        try_place at_start up pattern text (after text at)
-      | (false, false) when 0 < at ->
-        try_place at_start up pattern text (letters.start_of text (at - 1))
-      | _                          -> "${text}"
-
-let after : str -> u32 -> u32 :=
-  | text at ->
-    let (_, size) := char_at text at
-    at + size
+    let size  := str.len text
+    let up    := ¬(decide_bool (at_start = longest))
+    let first := match up with
+      | true  -> 0
+      | false -> size
+    loop first with
+      | at ->
+        let head := between text 0  at
+        let tail := between text at size
+        let fits := match at_start with
+          | true  -> matches pattern (view head)
+          | false -> matches pattern (view tail)
+        match (fits, up) with
+          | (true, _) -> match at_start with
+            | true  -> tail
+            | false -> head
+          | (_, true) when at < size ->
+            let (_, step) := char_at text at
+            next (at + step)
+          | (_, false) when 0 < at   -> next (letters.start_of text (at - 1))
+          | _                        -> "${text}"

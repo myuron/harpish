@@ -23,7 +23,7 @@ let {pub} read : ref (vec string) -> mut shell -> () / run :=
         | "-d" when i + 1 < vec.len words ->
           let c := letters.code_at (nth (i + 1) words) 0
           next (raw, u8 (c & 255), i + 2)
-        | _ -> (raw, until, i)
+        | _                               -> (raw, until, i)
     match at < vec.len words with
       | false -> fault 2 "read: no variable" s
       | true  ->
@@ -42,7 +42,7 @@ let {pub} read : ref (vec string) -> mut shell -> () / run :=
               | _ ->
                 push c found
                 next (i + size)
-          | _ -> ()
+          | _                              -> ()
         let gaps := shell.separators s
         let from := past_blanks 0 found (view gaps)
         loop (at, from) with
@@ -61,10 +61,10 @@ let {pub} read : ref (vec string) -> mut shell -> () / run :=
               | i when i < stop ->
                 builder.add_char (at_place i found & 0x7fffffff) value
                 next (i + 1)
-              | _ -> ()
+              | _               -> ()
             shell.assign (nth n words) (builder.text value) s
             next (n + 1, after)
-          | _ -> ()
+          | _                                -> ()
         match ended with
           | true  -> ()
           | false -> (
@@ -91,11 +91,11 @@ let line : bool -> u8 -> mut (vec u8) -> bool / act :=
               | _ ->
                 vec.truncate last data
                 false
-            | c when c = until ->
+            | c when c = until    ->
               vec.truncate last data
               true
-            | _ -> next ()
-      | _ -> false
+            | _                   -> next ()
+      | _     -> false
 
 let protected : u32 := 0x80000000
 
@@ -130,4 +130,3 @@ let past_gap : u32 -> ref (vec u32) -> str -> u32 / work :=
     match is_gap (at_place i found) gaps with
       | true  -> past_blanks (i + 1) found gaps
       | false -> i
-
