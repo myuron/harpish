@@ -1,0 +1,102 @@
+// What the parser makes of a script.
+//
+// A tree never holds a loan, and running one only reads it. The bodies of functions and the
+// texts of here-documents stand in a store beside it, and the tree has their numbers, since
+// both have to outlive the command that they came with.
+let env.package.rows.(alloc, bool, i32, list, option, string, u32, vec)
+
+// A piece of a word.
+let {pub} part := (
+  | literal      string
+  // Text that a backslash or single quotes protect.
+  | quoted       string
+  | double       (list part)
+  // $name, ${name} and ${name…word}. With a colon an empty value counts as none.
+  | parameter    (name : string, use : use, colon : bool, word : list part)
+  | arithmetic   (list part)
+  // The text of its commands, which are read when they run.
+  | substitution string
+)
+
+let {pub} use := (
+  | plain
+  | length
+  | or_default
+  | or_assign
+  | or_error
+  | or_other
+  // Without the shortest or, if true, the longest part that matches.
+  | cut_start bool
+  | cut_end   bool
+)
+
+// Pipelines joined by && and ||, and the text that they came from.
+let {pub} item := (
+  | item_of (links : list link, behind : bool, text : string)
+)
+
+let {pub} link := (
+  | link_of (runs : condition, negated : bool, commands : list command)
+)
+
+let {pub} condition := (
+  | always
+  | if_true
+  | if_false
+)
+
+let {pub} command := (
+  | simple     (
+    assigned  : list assignment,
+    words     : list (list part),
+    redirects : list redirect,
+    line      : u32
+  )
+  | compound   (body : body, redirects : list redirect, line : u32)
+  // The name and the number of the body in the store.
+  | definition (string, u32)
+)
+
+let {pub} assignment := (
+  | assign (name : string, value : list part)
+)
+
+let {pub} body := (
+  | group    (list item)
+  | subshell (list item)
+  // Without "in" the words are none.
+  | for_each (name : string, words : option (list (list part)), body : list item)
+  | case_of  (word : list part, arms : list arm)
+  // An elif is an if of its own in otherwise.
+  | if_then  (test : list item, body : list item, otherwise : list item)
+  | repeat   (until : bool, test : list item, body : list item)
+)
+
+let {pub} arm := (
+  // ;& goes on with the next body.
+  | arm_of (patterns : list (list part), body : list item, falls : bool)
+)
+
+let {pub} redirect := (
+  | redirect_of (fd : i32, kind : redirect_kind, target : list part)
+)
+
+let {pub} redirect_kind := (
+  | read_from
+  | write_to
+  | write_over
+  | append_to
+  | read_write
+  | copy_input
+  | copy_output
+  // The number of the text in the store.
+  | document u32
+)
+
+let {pub} store := (
+  bodies    : vec (rc command),
+  documents : vec (rc (list part)),
+)
+
+let {pub} empty_store : () -> store / alloc :=
+  | () -> store (bodies := vec.empty (), documents := vec.empty ())

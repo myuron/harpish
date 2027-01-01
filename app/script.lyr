@@ -1,0 +1,220 @@
+// Whole scripts: files, the input, and the texts of eval, sh -c and traps.
+let env.package.(
+  book.(no_names, push),
+  letters.(view),
+  rows.(
+    act, attempt, bool, decide_bool, err, false, i32, list, mem, mut, nil, none, ok,
+    option, ref, some, state, str, string, true, u32, vec, work
+  ),
+  shell.(run, shell, stop),
+  syntax.commands, syntax.source,
+  syntax.source.(source, syntax_error),
+  syntax.word, sys.files, sys.os, sys.process,
+)
+let env.package.expand
+let env.package.run
+let env.package.shell
+let env.package.texts
+let env.package.trap
+
+let {pub} text : str -> mut shell -> () / run :=
+  | commands s ->
+    let line := s.line
+    let from := mut (source.of_text commands line)
+    all from s
+    (
+      s.line := line;
+    )
+
+// Runs one complete command after another, and reads none before it has to.
+let {pub} all : mut source -> mut shell -> () / run :=
+  | from s -> match step from s with
+    | true  -> all from s
+    // A script without commands has done its work.
+    | false -> match from.ran with
+      | true  -> ()
+      | false -> (
+        s.status := 0;
+      )
+
+// The same for one command. false is the end, or that a command leaves the script.
+let {pub} step : mut source -> mut shell -> bool / run :=
+  | from s ->
+    let bodies    := vec.len s.store.bodies
+    let documents := vec.len s.store.documents
+    lend from s
+    from.shows := shell.has shell.shows_input s
+    let next := with attempt syntax_error
+      commands.next_command from
+    lend from s
+    match next with
+      | err why -> shell.refuse "line ${why.line}: ${view why.reason}" s
+      | ok none -> false
+      | ok (some list) ->
+        match shell.has shell.reads_only s ∧ ¬(shell.has shell.interactive s) with
+          | true  -> ()
+          | false ->
+            match ref list with
+              | nil -> ()
+              | _   -> (
+                from.ran := true;
+              )
+            run.items list s
+        // Without a new function nothing refers to the texts any more.
+        match decide_bool (vec.len s.store.bodies = bodies) with
+          | true  -> vec.truncate documents s.store.documents
+          | false -> ()
+        match ref s.leave with
+          | shell.staying -> true
+          | _             -> false
+
+let lend : mut source -> mut shell -> () / state :=
+  | from s ->
+    mem.swap from.aliases s.aliases
+    mem.swap from.store   s.store
+
+// The value of a variable such as PS1 with its expansions, or a usual one.
+let {pub} prompt : str -> str -> mut shell -> string / act :=
+  | name usual s -> match shell.find name s with
+    | none      -> "${usual}"
+    | some text -> expanded (view text) s
+
+let {pub} expanded : str -> mut shell -> string / act :=
+  | text s ->
+    let from := mut (source.of_text text 1)
+    lend from s
+    let parts := with attempt syntax_error
+      word.word word.in_document from
+    lend from s
+    match parts with
+      | err _    -> "${text}"
+      | ok parts ->
+        let status := s.status
+        let made   := with attempt stop
+          expand.document parts s
+        s.status := status
+        match made with
+          | ok made -> made
+          | err _   -> "${text}"
+
+// The variables that programs get, as name=value.
+let {pub} environment : mut (vec string) -> ref shell -> () / work :=
+  | into s ->
+    let names := mut (no_names ())
+    names_of true false names s
+    values 0 names into s
+
+let values : u32 -> ref (vec string) -> mut (vec string) -> ref shell -> () / work :=
+  | i names into s when i < vec.len names ->
+    match shell.find (view names[i]) s with
+      | some value -> push "${view names[i]}=${value}" into
+      | none       -> ()
+    values (i + 1) names into s
+  | _ _ _ _ -> ()
+
+// The names of the variables that are exported, or read-only, or all.
+let {pub} names_of : bool -> bool -> mut (vec string) -> ref shell -> () / work :=
+  | exported fixed into s -> names_from exported fixed 0 into s
+
+let names_from : bool -> bool -> u32 -> mut (vec string) -> ref shell -> () / work :=
+  | exported fixed i into s
+    when i < vec.len s.variables.names ∧ i < vec.len s.variables.values ->
+      match (
+        s.variables.values[i].exported ∨ ¬exported
+      ) ∧ (s.variables.values[i].fixed ∨ ¬fixed) with
+        | true  -> push "${view s.variables.names[i]}" into
+        | false -> ()
+      names_from exported fixed (i + 1) into s
+  | _ _ _ _ _ -> ()
+
+// Runs the commands of a trap for the end and leaves the process.
+let {pub} finish : mut shell -> () / act :=
+  | s ->
+    match ¬s.stale with
+      | true  -> match trap.command_of 0 s with
+        | some _ ->
+          s.leave := shell.staying
+          let over := with attempt stop
+            trap.fire 0 s
+          match over with
+            | err why -> (
+              s.status := why.status;
+            )
+            | ok _    -> ()
+        | none   -> ()
+      | false -> ()
+    die s.status
+
+// A status above 384 is that of a signal, from which the process then dies, too.
+let die : u32 -> () / act :=
+  | status when 384 < status ∧ status < 449 ->
+    let signal := status - 384
+    match is_deadly signal with
+      | false -> process.leave (128 + signal)
+      | true  ->
+        process.respond signal process.usual
+        process.block 0
+        let _ := process.send (i32 (signal & 127)) (process.itself ())
+        process.leave (128 + signal)
+  | status -> process.leave status
+
+let is_deadly : u32 -> bool / act :=
+  | signal -> match process.name_of signal with
+    | some name -> match view name with
+      | "STOP"  -> false
+      | "TSTP"  -> false
+      | "TTIN"  -> false
+      | "TTOU"  -> false
+      | "CONT"  -> false
+      | "CHLD"  -> false
+      | "URG"   -> false
+      | "WINCH" -> false
+      | _       -> true
+    | none -> false
+
+// A file that is no program of the system is a script, which a new shell runs here.
+let {pub} instead :
+  str -> ref (vec string) -> ref (vec string) -> mut shell -> () / act :=
+  | path words around old ->
+    let s := mut (shell.fresh "${path}")
+    s.mask := old.mask
+    trap.find_deaf 1 s
+    take_around 0 around s
+    take_words  1 words  s
+    match open path s with
+      | none    -> process.leave 126
+      | some fd ->
+        let from := mut (source.of_file fd)
+        let over := with attempt stop
+          all from s
+        run.close_down over s
+
+let take_words : u32 -> ref (vec string) -> mut shell -> () / work :=
+  | i words s when i < vec.len words ->
+    push "${view words[i]}" s.parameters
+    take_words (i + 1) words s
+  | _ _ _ -> ()
+
+let take_around : u32 -> ref (vec string) -> mut shell -> () / work :=
+  | i around s when i < vec.len around ->
+    match texts.pair (view around[i]) with
+      | some (name, value) ->
+        shell.put (view name) value s
+        shell.mark true false (view name) s
+      | none -> ()
+    take_around (i + 1) around s
+  | _ _ _ -> ()
+
+// Opens a script at a descriptor that no redirection names.
+let {pub} open : str -> mut shell -> option i32 / act :=
+  | path s -> match files.open files.reads path with
+    | err why ->
+      let why := os.message why
+      shell.complain "${path}: ${why}" s
+      none
+    | ok fd   ->
+      let copy := files.copy_away fd
+      files.close fd
+      match copy with
+        | ok fd -> some fd
+        | err _ -> none

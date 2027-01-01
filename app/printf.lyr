@@ -1,0 +1,337 @@
+// echo and printf.
+let env.package.arithmetic
+let env.package.builder
+let env.package.(
+  builder.(builder),
+  letters.(between, char_at, code_at, digit_value, view),
+  operands.(say),
+  rows.(
+    bool, decide_bool, div, diverge, false, i64, mod, mut, none, ref, some, str, string,
+    true, u32, u64, vec, work
+  ),
+  shell.(run, shell),
+)
+let env.package.letters
+let env.package.operands
+let env.package.shell
+let env.package.texts
+
+let {pub} echo : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    let bare := match words with
+      | words when 1 < vec.len words ∧ view words[1] = "-n" -> true
+      | _                                                   -> false
+    let from : u32 := match bare with
+      | true  -> 2
+      | false -> 1
+    let text := operands.join " " (operands.rest_of from words)
+    match bare with
+      | true  -> say text s
+      | false -> say "${text}\n" s
+
+// What printf has made and where it stands among its operands.
+let printing := (
+  out  : builder,
+  next : u32,
+  // \c ends all.
+  ends : bool,
+)
+
+let {pub} printf : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    let at := operands.first_operand words
+    match at < vec.len words with
+      | false -> shell.fault 2 "printf: no format" s
+      | true  ->
+        let p := mut (printing (out := builder.fresh (), next := at + 1, ends := false))
+        rounds (view words[at]) words p s
+        say (builder.text p.out) s
+
+// The format again and again as long as it takes operands.
+let rounds : str -> ref (vec string) -> mut printing -> mut shell -> () / run :=
+  | format words p s ->
+    let before := p.next
+    format_from format 0 words p s
+    match ¬p.ends ∧ before < p.next ∧ p.next < vec.len words with
+      | true  -> rounds format words p s
+      | false -> ()
+
+let format_from :
+  str -> u32 -> ref (vec string) -> mut printing -> mut shell -> () / run :=
+  | format i words p s when i < str.len format ∧ p.ends = false ->
+    let (c, size) := char_at format i
+    match c with
+      | 92 ->
+        let next := escape false format (i + 1) p
+        format_from format next words p s
+      | 37 ->
+        let next := convert format (i + 1) words p s
+        format_from format next words p s
+      | _  ->
+        builder.add_char c p.out
+        format_from format (i + size) words p s
+  | _ _ _ _ _ -> ()
+
+// What stands behind a backslash, and where the text goes on. In %b octal numbers have a 0
+// in front, and \c ends the output.
+let escape : bool -> str -> u32 -> mut printing -> u32 / work :=
+  | in_operand text i p ->
+    let (c, size) := char_at text i
+    let plain := letters.escaped c
+    match c with
+      | _ when 0 < plain ->
+        builder.add_char plain p.out
+        i + 1
+      | 99 when in_operand = true ->
+        p.ends := true
+        i + 1
+      | c when 48 ≤ c ∧ c < 56    ->
+        let from := match in_operand ∧ decide_bool (c = 48) with
+          | true  -> i + 1
+          | false -> i
+        octal text from 3 0 p
+      | 0 ->
+        builder.add_char 92 p.out
+        i
+      | c ->
+        builder.add_char 92 p.out
+        builder.add_char c  p.out
+        i + size
+
+let octal : str -> u32 -> u32 -> u32 -> mut printing -> u32 / work :=
+  | text i most n p ->
+    let c := code_at text i
+    match 0 < most ∧ digit_value c < 8 with
+      | true  -> octal text (i + 1) (most - 1) (n * 8 + digit_value c) p
+      | false ->
+        // A byte above 127 is no character by itself, and octets makes it one of these.
+        let c := match n < 128 with
+          | true  -> n
+          | false -> 0x10ff00 + (n & 255)
+        builder.add_char c p.out
+        i
+
+// How a conversion fills its place.
+let shape := (
+  left : bool,
+  zero : bool,
+  // + or a blank in front of numbers, or 0.
+  sign  : u32,
+  other : bool,
+  width : u32,
+  // The precision, or 0xffffffff for none.
+  most : u32,
+)
+
+// An operand that is missing counts as an empty text.
+let operand : ref (vec string) -> mut printing -> string / work :=
+  | words p when p.next < vec.len words ->
+    p.next := p.next + 1
+    match p.next - 1 < vec.len words with
+      | true  -> "${view words[p.next - 1]}"
+      | false -> ""
+  | _ _ -> ""
+
+let convert :
+  str -> u32 -> ref (vec string) -> mut printing -> mut shell -> u32 / run :=
+  | format i words p s ->
+    let shape := mut (
+      shape (
+        left  := false,
+        zero  := false,
+        sign  := 0,
+        other := false,
+        width := 0,
+        most  := 0xffffffff
+      )
+    )
+    let i := flags format i shape
+    let (width, i) := size_at format i words p s
+    let c := code_at format i
+    let (most, i) := match c with
+      | 46 -> size_at format (i + 1) words p s
+      | _  -> (i64 (-1), i)
+    shape.left := shape.left ∨ width < 0
+    shape.width := match width < 0 with
+      | true  -> u32 (0 - width & 0xffffff)
+      | false -> u32 (width & 0xffffff)
+    shape.most := match most < 0 with
+      | true  -> 0xffffffff
+      | false -> u32 (most & 0xffffff)
+    let (c, size) := char_at format i
+    match c with
+      | 37  -> builder.add_char 37 p.out
+      | 115 ->
+        let text := operand words p
+        put_text (view text) shape p
+      | 99  ->
+        let text := operand words p
+        let (d, size) := char_at (view text) 0
+        let first := match d with
+          | 0 -> ""
+          | _ -> between (view text) 0 size
+        put_text (view first) shape p
+      | 98  ->
+        let text  := operand words p
+        let inner := mut (printing (out := builder.fresh (), next := 0, ends := false))
+        escapes (view text) 0 inner
+        put_text (builder.view inner.out) shape p
+        (
+          p.ends := p.ends ∨ inner.ends;
+        )
+      | c when c = 100 ∨ c = 105 ∨ c = 117 ∨ c = 111 ∨ c = 120 ∨ c = 88 ->
+        let n := number_of words p s
+        put_number c n shape p
+      | _ ->
+        p.ends := true
+        shell.fault 1 "printf: a bad conversion in ${format}" s
+    i + size
+
+let escapes : str -> u32 -> mut printing -> () / work :=
+  | text i p when i < str.len text ∧ p.ends = false ->
+    let (c, size) := char_at text i
+    match c with
+      | 92 ->
+        let next := escape true text (i + 1) p
+        escapes text next p
+      | _  ->
+        builder.add_char c p.out
+        escapes text (i + size) p
+  | _ _ _ -> ()
+
+let flags : str -> u32 -> mut shape -> u32 / work :=
+  | format i shape ->
+    let c := code_at format i
+    match c with
+      | 45 -> (
+        shape.left := true;
+      )
+      | 48 -> (
+        shape.zero := true;
+      )
+      | 43 -> (
+        shape.sign := 43;
+      )
+      | 32 -> (
+        shape.sign := 32;
+      )
+      | 35 -> (
+        shape.other := true;
+      )
+      | _  -> ()
+    match c with
+      | c when c = 45 ∨ c = 48 ∨ c = 43 ∨ c = 32 ∨ c = 35 -> flags format (i + 1) shape
+      | _                                                 -> i
+
+// A number in the format or the operand that a * takes.
+let size_at :
+  str -> u32 -> ref (vec string) -> mut printing -> mut shell -> (i64, u32) / run :=
+  | format i words p s -> match code_at format i with
+    | 42 ->
+      let n := number_of words p s
+      (n, i + 1)
+    | _  -> digits_at format i 0
+
+let digits_at : str -> u32 -> i64 -> (i64, u32) / diverge :=
+  | format i n ->
+    let c := code_at format i
+    match letters.is_digit c ∧ n < 100000 with
+      | true  -> digits_at format (i + 1) (n * 10 + i64 (digit_value c))
+      | false -> (n, i)
+
+let number_of : ref (vec string) -> mut printing -> mut shell -> i64 / run :=
+  | words p s ->
+    let text := operand words p
+    let (c, size) := char_at (view text) 0
+    match c with
+      // '"A' is the number of the character A.
+      | c when c = 34 ∨ c = 39 ->
+        let d := code_at (view text) size
+        i64 d
+      | _ -> match arithmetic.signed (view text) with
+        | some n -> n
+        | none   ->
+          shell.fault 1 "printf: ${text}: no number" s
+          0
+
+let put_text : str -> ref shape -> mut printing -> () / work :=
+  | text shape p ->
+    // Precisions count bytes, and a character stays whole.
+    let part := match shape.most < str.len text with
+      | true  -> between text 0 (letters.start_of text shape.most)
+      | false -> "${text}"
+    padded "" (view part) false shape p
+
+// The start of a number stays in front of its zeros.
+let padded : str -> str -> bool -> ref shape -> mut printing -> () / work :=
+  | start text zero shape p ->
+    let size := str.len start + str.len text
+    let gap  := match size < shape.width with
+      | true  -> shape.width - size
+      | false -> 0
+    match (shape.left, zero) with
+      | (true, _) ->
+        builder.add start p.out
+        builder.add text  p.out
+        add_many 32 gap p.out
+      | (_, true) ->
+        builder.add start p.out
+        add_many 48 gap p.out
+        builder.add text p.out
+      | _ ->
+        add_many 32 gap p.out
+        builder.add start p.out
+        builder.add text  p.out
+
+let add_many : u32 -> u32 -> mut builder -> () / work :=
+  | _ 0 _    -> ()
+  | c n into ->
+    builder.add_char c into
+    add_many c (n - 1) into
+
+let put_number : u32 -> i64 -> ref shape -> mut printing -> () / work :=
+  | c n shape p ->
+    let signed := decide_bool (c = 100 ∨ c = 105)
+    let (sign, plain) := match signed with
+      | true when n < 0  -> ("-", plain_of (0 - (n + 1)) + 1)
+      // The bits of a negative number are those of -n - 1, turned over.
+      | false when n < 0 -> ("", plain_of (0 - (n + 1)) ^ 0xffffffffffffffff)
+      | _ -> match shape.sign with
+        | 43 when signed = true -> ("+", plain_of n)
+        | 32 when signed = true -> (" ", plain_of n)
+        | _                     -> ("",  plain_of n)
+    let (base, small) : (u64, str) := match c with
+      | 111 -> (8,  "0123456789abcdef")
+      | 120 -> (16, "0123456789abcdef")
+      | 88  -> (16, "0123456789ABCDEF")
+      | _   -> (10, "0123456789abcdef")
+    let text := in_base plain base small ""
+    let text := match (shape.most, plain) with
+      | (0, 0) -> ""
+      | (most, _) when most < 0xffffffff ∧ str.len (view text) < most ->
+        let zeros := mut (builder.fresh ())
+        add_many 48 (most - str.len (view text)) zeros
+        "${builder.view zeros}${text}"
+      | _                                                             -> text
+    let start := match (shape.other, c) with
+      | (true, 120) when 0 < plain -> "0x"
+      | (true, 88)  when 0 < plain -> "0X"
+      | (true, 111) -> match texts.begins "0" (view text) with
+        | true  -> ""
+        | false -> "0"
+      | _           -> sign
+    let zero := shape.zero ∧ decide_bool (shape.most = 0xffffffff)
+    padded start (view text) zero shape p
+
+let plain_of : i64 -> u64 :=
+  | n when 0 ≤ n -> u64 n
+  | _            -> 0
+
+let in_base : u64 -> u64 -> str -> string -> string / work :=
+  | n base digits done when 0 < base ->
+    let digit := u32 (mod n base & 15)
+    let done  := "${between digits digit (digit + 1)}${done}"
+    match div n base with
+      | 0    -> done
+      | more -> in_base more base digits done
+  | _ _ _ done -> done

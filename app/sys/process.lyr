@@ -1,0 +1,215 @@
+// Processes, process groups and signals.
+let env.package.(
+  rows.(
+    act, bool, cons, decide_bool, diverge, false, i32, list, mut, nil, none, option,
+    ref, result, some, str, string, true, u32, u64, unsafe, vec
+  ),
+  sys.c, sys.memory, sys.os,
+  sys.os.(answer, choose, errno),
+)
+let env.package.texts
+
+// 0 in the child.
+let {pub} fork : () -> i32 / io :=
+  | () -> with unsafe
+    c.fork ()
+
+// Ends this process at once.
+let {pub} leave : u32 -> () / io :=
+  | status -> with unsafe
+    c.exit_now (i32 (status & 255))
+
+// Runs a program in place of this one. The answer says why it did not.
+let {pub} execute : str -> ref (vec string) -> ref (vec string) -> u32 / act :=
+  | path words environment -> with unsafe
+    let given := c.execve (os.lent path) (row_of words) (row_of environment)
+    errno ()
+
+// The addresses of the texts and a zero.
+let row_of : ref (vec string) -> u64 / act :=
+  | words ->
+    let at := memory.room (u64 (vec.len words) * 8 + 8)
+    lay_row words 0 at
+    at
+
+let lay_row : ref (vec string) -> u32 -> u64 -> () / act :=
+  | words i at when i < vec.len words ->
+    memory.store at (os.lent (string.view words[i]))
+    lay_row words (i + 1) (at + 8)
+  | _ _ at -> memory.store at 0
+
+// What became of a process: nothing new, its end, or the signal that halted it. An end by
+// a signal is the status 384 and its number, which no exit can give.
+let {pub} news := (
+  | nothing
+  | nobody
+  | ended  (i32, u32)
+  | halted (i32, u32)
+)
+
+// Waits for the process, or any one for -1. With blocking false it only looks.
+let {pub} wait : bool -> i32 -> news / act :=
+  | blocking pid -> with unsafe
+    let flags := match blocking with
+      | true  -> i32 2
+      | false -> 3
+    let at    := memory.room 8
+    let given := c.waitpid pid at flags
+    let why   := errno ()
+    let word  := memory.load_u32 at
+    memory.release at
+    match given with
+      | 0 -> nothing
+      | n when n < 0 -> match why with
+        | 4 -> wait blocking pid
+        | _ -> nobody
+      | n ->
+        let high := word >> 8 & 255
+        match word & 127 with
+          | 0   -> ended (n, high)
+          | 127 -> halted (n, high)
+          | low -> ended (n, 384 + low)
+
+let {pub} itself : () -> i32 / io :=
+  | () -> with unsafe
+    c.getpid ()
+
+let {pub} parent : () -> i32 / io :=
+  | () -> with unsafe
+    c.getppid ()
+
+let {pub} group : () -> i32 / io :=
+  | () -> with unsafe
+    c.getpgrp ()
+
+let {pub} join : i32 -> i32 -> () / io :=
+  | pid group -> with unsafe
+    let _ := c.setpgid pid group
+    ()
+
+let {pub} to_front : i32 -> i32 -> () / act :=
+  | terminal group -> with unsafe
+    // Out of the background the system would halt the shell for it.
+    let before := blocked ()
+    block (before | bit 22)
+    let _ := c.tcsetpgrp terminal group
+    block before
+
+let {pub} send : i32 -> i32 -> result i32 u32 / (diverge, io) :=
+  | signal pid -> with unsafe
+    answer (c.kill pid signal)
+
+// Signals
+
+let {pub} response := (
+  | usual
+  | ignored
+  // The signal waits until somebody takes it, as long as it is blocked.
+  | caught
+)
+
+let {pub} respond : u32 -> response -> () / act :=
+  | signal how ->
+    let handler := match how with
+      | usual   -> 0
+      | ignored -> 1
+      // Any function of C that does no harm.
+      | caught  -> os.symbol "getpid"
+    with unsafe
+      let at := blank ()
+      memory.store at handler
+      let _ := c.sigaction (number signal) at 0
+      memory.release at
+
+let {pub} is_ignored : u32 -> bool / act :=
+  | signal -> with unsafe
+    let at      := blank ()
+    let _       := c.sigaction (number signal) 0 at
+    let handler := memory.load at
+    memory.release at
+    decide_bool (handler = 1)
+
+let number : u32 -> i32 :=
+  | signal -> i32 (signal & 127)
+
+// 256 bytes of zeros.
+let blank : () -> u64 / act :=
+  | () ->
+    let at := memory.room 256
+    zeros at 32
+    at
+
+let zeros : u64 -> u32 -> () / act :=
+  | _ 0  -> ()
+  | at n ->
+    memory.store at 0
+    zeros (at + 8) (n - 1)
+
+let {pub} bit : u32 -> u64 :=
+  | signal when 0 < signal ∧ signal ≤ 64 -> u64 1 << u64 (signal - 1)
+  | _                                    -> 0
+
+// Blocks these signals and no others. A set is a word with a bit for each.
+let {pub} block : u64 -> () / act :=
+  | set -> with unsafe
+    let at  := blank ()
+    let how := choose (i32 2) 3
+    memory.store at set
+    let _ := c.sigprocmask how at 0
+    memory.release at
+
+let {pub} blocked : () -> u64 / act :=
+  | () -> with unsafe
+    let at  := blank ()
+    let how := choose (i32 0) 1
+    let _   := c.sigprocmask how 0 at
+    let set := memory.load at
+    memory.release at
+    set
+
+// The blocked signals that came.
+let {pub} arrived : () -> u64 / act :=
+  | () -> with unsafe
+    let at  := blank ()
+    let _   := c.sigpending at
+    let set := memory.load at
+    memory.release at
+    set
+
+// Takes one of these signals, which are blocked, or waits for one.
+let {pub} take : u64 -> u32 / act :=
+  | set -> with unsafe
+    let at := blank ()
+    memory.store at set
+    let _   := c.sigwait at (at + 128)
+    let got := memory.load_u32 (at + 128)
+    memory.release at
+    got
+
+let {pub} child_signal : () -> u32 / io :=
+  | () -> choose (u32 17) 20
+
+// The names of the signals from 1 on.
+let {pub} names : () -> list string / act :=
+  | () ->
+    texts.pieces 32 (
+      choose
+        "HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS"
+        "HUP INT QUIT ILL TRAP ABRT EMT FPE KILL BUS SEGV SYS PIPE ALRM TERM URG STOP TSTP CONT CHLD TTIN TTOU IO XCPU XFSZ VTALRM PROF WINCH INFO USR1 USR2"
+    )
+
+// The number of a signal from its name without SIG.
+let {pub} by_name : str -> option u32 / act :=
+  | "EXIT" -> some 0
+  | name   -> match texts.place_in name 0 (names ()) with
+    | some n -> some (n + 1)
+    | none   -> none
+
+let {pub} name_of : u32 -> option string / act :=
+  | 0 -> some "EXIT"
+  | n -> nth n (names ())
+
+let nth : u32 -> list string -> option string :=
+  | 1 (cons (name, _)) -> some name
+  | n (cons (_, rest)) -> nth (n - 1) rest
+  | _ nil              -> none

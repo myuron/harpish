@@ -1,0 +1,90 @@
+// Small pieces of texts, which the library would only give with much around them.
+let env.package.(
+  letters.(between),
+  rows.(
+    bool, bytes, cons, decide_bool, diverge, err, false, list, nil, none, ok, option,
+    slice, some, str, string, true, u32, work
+  ),
+)
+let env.std.list
+
+// Where the byte stands at or behind a place.
+let {pub} seek : u32 -> u32 -> str -> option u32 / diverge :=
+  | byte i text -> match str.bytes text with
+    | data when i < slice.len data -> match decide_bool (u32 data[i] = byte) with
+      | true  -> some i
+      | false -> seek byte (i + 1) text
+    | _                            -> none
+
+// The text behind its start, if it has that start.
+let {pub} behind : str -> str -> option str :=
+  | start text -> match begins start text with
+    | false -> none
+    | true  -> match str.bytes text with
+      | data when str.len start ≤ slice.len data ->
+        match str.from_utf8 data[str.len start..slice.len data] with
+          | ok rest -> some rest
+          | err _   -> none
+      | _                                        -> none
+
+let {pub} begins : str -> str -> bool :=
+  | start text -> stands (str.bytes start) (str.bytes text) 0 (str.len start)
+
+// Whether the first bytes of the part, as many as the number says, stand at a place.
+let stands : bytes -> bytes -> u32 -> u32 -> bool :=
+  | _ _ _ 0 -> true
+  | part data at n ->
+    let i := n - 1
+    match part with
+      | _ when i < slice.len part ∧ at + i < slice.len data ∧ data[at + i] = part[i] ->
+        stands part data at (n - 1)
+      | _ -> false
+
+// Whether the part stands anywhere in the text.
+let {pub} within : str -> str -> bool :=
+  | part text -> within_from (str.bytes part) (str.bytes text) (str.len text)
+
+let within_from : bytes -> bytes -> u32 -> bool :=
+  | part data at -> match stands part data at (slice.len part) with
+    | true  -> true
+    | false -> match at with
+      | 0 -> false
+      | _ -> within_from part data (at - 1)
+
+// The name and the value of name=value.
+let {pub} pair : str -> option (string, string) / work :=
+  | text -> match seek 61 0 text with
+    | some at -> some (between text 0 at, between text (at + 1) (str.len text))
+    | none    -> none
+
+// What stands between the bytes.
+let {pub} pieces : u32 -> str -> list string / work :=
+  | byte text -> list.reverse (pieces_from byte 0 text nil)
+
+let pieces_from : u32 -> u32 -> str -> list string -> list string / work :=
+  | byte from text done -> match seek byte from text with
+    | some at -> pieces_from byte (at + 1) text (cons (between text from at, done))
+    | none    -> cons (between text from (str.len text), done)
+
+// The text without the blanks around it.
+let {pub} trimmed : str -> string / work :=
+  | text ->
+    let from := past_blanks (str.bytes text) 0
+    let to   := before_blanks (str.bytes text) from (str.len text)
+    between text from to
+
+let past_blanks : bytes -> u32 -> u32 / diverge :=
+  | data i when i < slice.len data ∧ data[i] ≤ 32 -> past_blanks data (i + 1)
+  | _ i -> i
+
+let before_blanks : bytes -> u32 -> u32 -> u32 / diverge :=
+  | data from n when from < n ∧ n - 1 < slice.len data ∧ data[n - 1] ≤ 32 ->
+    before_blanks data from (n - 1)
+  | _ _ n -> n
+
+// Which of the texts is this one, from 0 on.
+let {pub} place_in : str -> u32 -> list string -> option u32 :=
+  | _ _ nil -> none
+  | wanted n (cons (x, rest)) -> match decide_bool (string.view x = wanted) with
+    | true  -> some n
+    | false -> place_in wanted (n + 1) rest

@@ -1,0 +1,85 @@
+// Values under names, in the order of the names.
+let env.package.(
+  letters.(view),
+  rows.(
+    alloc, attempt, bool, diverge, err, fail, false, mut, none, ok, oom, option,
+    out_of_range, ref, some, str, string, true, u32, vec, work
+  ),
+)
+
+let {pub} book :=
+  | v -> (names : vec string, values : vec v)
+
+let {pub} fresh : () -> book v / alloc :=
+  | () -> book (names := vec.empty (), values := vec.empty ())
+
+// Texts that are still to come.
+let {pub} no_names : () -> vec string / alloc :=
+  | () -> vec.empty ()
+
+// Where the name stands or belongs.
+let {pub} place : str -> u32 -> u32 -> ref (vec string) -> u32 / diverge :=
+  | name low high names when low < high ->
+    let middle := low + (high - low >> 1)
+    match middle < vec.len names with
+      | true when view names[middle] < name -> place name (middle + 1) high names
+      | _                                   -> place name low middle names
+  | _ low _ _ -> low
+
+// The place of the name, if it is there.
+let found : str -> ref (vec string) -> option u32 / diverge :=
+  | name names ->
+    let at := place name 0 (vec.len names) names
+    match at < vec.len names with
+      | true when view names[at] = name -> some at
+      | _                               -> none
+
+let {pub} get : str -> ref {m} (book v) -> option (ref {m} v) / diverge :=
+  | name b -> match found name b.names with
+    | some at when at < vec.len b.values -> some b.values[at]
+    | _                                  -> none
+
+let {pub} put : str -> v -> mut (book v) -> () / work :=
+  | name value b -> match found name b.names with
+    | some at when at < vec.len b.values -> (
+      b.values[at] := value;
+    )
+    | _ ->
+      let at := place name 0 (vec.len b.names) b.names
+      add_at at "${name}" b.names
+      add_at at value     b.values
+
+let {pub} drop_name : str -> mut (book v) -> bool / work :=
+  | name b -> match found name b.names with
+    | some at ->
+      let _ := take_at at b.names
+      let _ := take_at at b.values
+      true
+    | none    -> false
+
+let {pub} push : a -> mut (vec a) -> () / work :=
+  | x into -> match vec.push x into with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {pub} add_at : u32 -> a -> mut (vec a) -> () / work :=
+  | at x into ->
+    push x into
+    let size := vec.len into
+    vec.turn at (size - 1) size into
+
+let {pub} take_at : u32 -> mut (vec a) -> option a / work :=
+  | at from when at < vec.len from ->
+    let size := vec.len from
+    vec.turn at (at + 1) size from
+    vec.pop from
+  | _ _ -> none
+
+// One more owner of the value. There are never as many as the count can hold.
+let {pub} shared : ref (rc a) -> rc a / work :=
+  | x ->
+    let more := with attempt out_of_range
+      rc.clone x
+    match more with
+      | ok y  -> y
+      | err _ -> fail (oom ())

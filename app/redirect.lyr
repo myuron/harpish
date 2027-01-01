@@ -1,0 +1,152 @@
+// Redirections, and how they end.
+let env.package.book
+let env.package.(
+  book.(push),
+  letters.(view),
+  rows.(
+    act, bool, cons, decide_bool, err, false, i32, list, mut, nil, none, ok, ref, some,
+    str, true, u32, vec
+  ),
+  shell.(complain, run, saved, shell),
+  syntax.tree,
+  syntax.tree.(part, redirect),
+  sys.files, sys.os, sys.process,
+)
+let env.package.expand
+let env.package.shell
+
+// Does all of them, from the left to the right. false says that one failed, with a message.
+// Unless they stay, finish takes them back.
+let {pub} all : ref (list redirect) -> bool -> mut shell -> bool / run :=
+  | nil _ _ -> true
+  | (cons (x, rest)) stays s -> match one x stays s with
+    | true  -> all rest stays s
+    | false -> false
+
+// Ends the redirections that came behind the mark. They stay, or their descriptors become
+// what they were.
+let {pub} finish : bool -> u32 -> mut shell -> () / act :=
+  | stays mark s when mark < vec.len s.saved -> match vec.pop s.saved with
+    | some old ->
+      match old.copy < 0 with
+        | true  -> match stays with
+          | true  -> ()
+          | false -> files.close old.fd
+        | false ->
+          match stays with
+            | true  -> ()
+            | false ->
+              let _ := files.copy_onto old.copy old.fd
+              ()
+          files.close old.copy
+      finish stays mark s
+    | none     -> ()
+  | _ _ _ -> ()
+
+let one : ref redirect -> bool -> mut shell -> bool / run :=
+  | (tree.redirect_of (fd := fd, kind := kind, target := target)) stays s ->
+    match kind with
+      | tree.document number -> document fd number stays s
+      | kind ->
+        let word := expand.text_of target s
+        match kind with
+          | tree.read_from  -> opened fd files.reads (view word) stays s
+          | tree.write_to   -> written fd (view word) stays s
+          | tree.write_over -> opened fd files.writes  (view word) stays s
+          | tree.append_to  -> opened fd files.appends (view word) stays s
+          | tree.read_write -> opened fd files.both    (view word) stays s
+          | tree.copy_input -> copied true  fd (view word) stays s
+          | _               -> copied false fd (view word) stays s
+
+// Keeps a copy of what the descriptor was.
+let save : i32 -> bool -> mut shell -> () / act :=
+  | _ true _   -> ()
+  | fd false s ->
+    let copy := match files.copy_away fd with
+      | ok copy -> copy
+      | err _   -> -1
+    push (saved (fd := fd, copy := copy)) s.saved
+
+let opened : i32 -> files.way -> str -> bool -> mut shell -> bool / act :=
+  | fd how path stays s ->
+    save fd stays s
+    match files.open how path with
+      | ok from -> moved from fd s
+      | err why ->
+        let why := os.message why
+        complain "${path}: ${why}" s
+        false
+
+let moved : i32 -> i32 -> mut shell -> bool / act :=
+  | from to s when from = to -> true
+  | from to s ->
+    let given := files.copy_onto from to
+    files.close from
+    match given with
+      | ok _    -> true
+      | err why ->
+        let why := os.message why
+        complain "${to}: ${why}" s
+        false
+
+// With set -C a file that is there stays as it is.
+let written : i32 -> str -> bool -> mut shell -> bool / act :=
+  | fd path stays s -> match shell.has shell.no_clobber s with
+    | false -> opened fd files.writes path stays s
+    | true  -> match files.look true path with
+      | none -> opened fd files.makes path stays s
+      | some f when files.is_regular f = true ->
+        complain "${path}: the file exists" s
+        false
+      | some _ -> opened fd files.writes path stays s
+
+let copied : bool -> i32 -> str -> bool -> mut shell -> bool / act :=
+  | reading fd word stays s -> match word with
+    | "-"  ->
+      save fd stays s
+      files.close fd
+      true
+    | word -> match shell.number word with
+      | none   ->
+        complain "${word}: no descriptor" s
+        false
+      | some n ->
+        let from := i32 (n & 0x7fffffff)
+        match files.allows reading from with
+          | false ->
+            let why := os.message os.bad_descriptor
+            complain "${n}: ${why}" s
+            false
+          | true when from = fd -> true
+          | true ->
+            save fd stays s
+            match files.copy_onto from fd with
+              | ok _  -> true
+              | err _ -> false
+
+// A text in a pipe. What does not fit there comes from a process of its own.
+let document : i32 -> u32 -> bool -> mut shell -> bool / run :=
+  | fd number stays s ->
+    let parts : rc (list part) := match number with
+      | n when n < vec.len s.store.documents -> book.shared s.store.documents[n]
+      | _                                    -> rc.new nil
+    let text := expand.document (rc.view parts) s
+    save fd stays s
+    match files.pipe () with
+      | err _ -> false
+      | ok (from, to) ->
+        let small := decide_bool (str.len (view text) ≤ 4096)
+        let child := match small with
+          | true  -> -1
+          | false -> process.fork ()
+        match child with
+          | 0    ->
+            files.close from
+            let _ := os.write_text to (view text)
+            process.leave 0
+          | (-1) ->
+            let _ := os.write_text to (view text)
+            ()
+          | _    -> ()
+        files.close to
+        moved from fd s

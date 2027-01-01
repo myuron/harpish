@@ -1,0 +1,167 @@
+// What the shell asks of the system: files, processes and groups of them.
+//
+// A call that fails gives the number of the error, and message says what it means.
+let env.package.octets
+let env.package.(
+  rows.(
+    act, bool, bytes, decide_bool, diverge, err, false, i32, i64, mut, none, ok, option,
+    ref, result, slice, some, str, string, true, u32, u64, u8, unsafe, vec, work
+  ),
+  sys.c, sys.memory,
+)
+
+// Linux or macOS, which number some things in their own way.
+let {pub} choose : a -> a -> a / io :=
+  | linux mac -> with unsafe
+    match c.one_on_mac 1 with
+      | 1 -> mac
+      | _ -> linux
+
+let {pub} errno : () -> u32 / (diverge, io) :=
+  | () -> with unsafe
+    memory.load_u32 (c.errno_place ())
+
+let {pub} missing : u32 := 2
+
+let {pub} bad_descriptor : u32 := 9
+
+let {pub} message : u32 -> string / act :=
+  | cause -> with unsafe
+    string_at (c.strerror (i32 (cause & 0xffff)))
+
+// The text that C ends with a zero.
+let {pub} string_at : u64 -> string / act :=
+  | at -> with unsafe
+    let into : vec u8 := mut (vec.empty ())
+    memory.gather at (c.strlen at) into
+    octets.text_of (vec.view into)
+
+// A copy for C. memory.release gives it back, and a child that runs another program leaves
+// that to the system.
+let {pub} lent : str -> u64 / act :=
+  | text ->
+    let into : vec u8 := mut (vec.empty ())
+    octets.bytes_of text into
+    memory.copied (vec.view into)
+
+// Calls a function of C with a path.
+let {pub} with_path : str -> (u64 -> a / (act, unsafe)) -> a / act :=
+  | path call -> with unsafe
+    let at    := lent path
+    let given := call at
+    memory.release at
+    given
+
+let {pub} answer : i32 -> result i32 u32 / (diverge, io) :=
+  | n when n < 0 -> err (errno ())
+  | n            -> ok n
+
+// A symbol of the C library, which is an address.
+let {pub} symbol : str -> u64 / act :=
+  | name ->
+    // RTLD_DEFAULT
+    let all := choose (u64 0) 0xfffffffffffffffe
+    with_path name (| at -> c.dlsym all at)
+
+// Puts what one read gives into the vec. The answer is how many bytes came, and 0 is the end.
+let {pub} read_some : i32 -> u64 -> mut (vec u8) -> result u64 u32 / act :=
+  | fd most into -> with unsafe
+    let at    := memory.room most
+    let count := c.read fd at most
+    let given := match count < 0 with
+      | true  -> err (errno ())
+      | false -> ok (size_of count)
+    memory.gather at (size_of count) into
+    memory.release at
+    given
+
+// A count of C, where -1 was an error.
+let size_of : i64 -> u64 :=
+  | n when 0 ≤ n -> u64 n
+  | _            -> 0
+
+// Whether the place in the file can move, so that bytes which were read can go back.
+let {pub} can_seek : i32 -> bool / io :=
+  | fd -> with unsafe
+    let at := c.lseek fd 0 1
+    decide_bool (0 ≤ at)
+
+// Puts the next line with its line feed into the vec and takes no byte behind it, since a
+// command may read on from there. false is the end of the file.
+let {pub} read_line : bool -> i32 -> mut (vec u8) -> bool / act :=
+  | true fd into  -> line_back   fd into false
+  | false fd into -> line_slowly fd into false
+
+let line_back : i32 -> mut (vec u8) -> bool -> bool / act :=
+  | fd into found -> with unsafe
+    let most : u64 := 4096
+    let at    := memory.room most
+    let count := size_of (c.read fd at most)
+    let feed  := match count with
+      | 0 -> 0
+      | _ -> c.memchr at 10 count
+    let taken := match feed with
+      | 0 -> count
+      | _ -> feed - at + 1
+    memory.gather at taken into
+    memory.release at
+    match count with
+      | 0               -> found
+      | _ when feed = 0 -> line_back fd into true
+      | _ ->
+        let back := i64 (taken & 0xffff) - i64 (count & 0xffff)
+        let _    := c.lseek fd back 1
+        true
+
+let line_slowly : i32 -> mut (vec u8) -> bool -> bool / act :=
+  | fd into found -> match read_some fd 1 into with
+    | ok 0  -> found
+    | err _ -> found
+    | ok _  -> match ends_line into with
+      | true  -> true
+      | false -> line_slowly fd into true
+
+let ends_line : ref (vec u8) -> bool :=
+  | data when 0 < vec.len data -> decide_bool (data[vec.len data - 1] = 10)
+  | _                          -> false
+
+// Writes all bytes, or gives the error that stopped it.
+let {pub} write : i32 -> bytes -> result () u32 / act :=
+  | fd data -> with unsafe
+    let at    := memory.copied data
+    let given := write_from fd at (u64 (slice.len data))
+    memory.release at
+    given
+
+let write_from : i32 -> u64 -> u64 -> result () u32 / act :=
+  | _ _ 0 -> ok ()
+  | fd at left -> with unsafe
+    let count := c.write fd at left
+    match count < 0 with
+      | false -> write_from fd (at + size_of count) (left - size_of count)
+      | true  ->
+        let cause := errno ()
+        match cause with
+          | 4 -> write_from fd at left
+          | _ -> err cause
+
+let {pub} write_text : i32 -> str -> result () u32 / act :=
+  | fd text ->
+    let data : vec u8 := mut (vec.empty ())
+    octets.bytes_of text data
+    write fd (vec.view data)
+
+// The home directory of a user.
+let {pub} home_of : str -> option string / act :=
+  | user ->
+    let entry := with_path user (| at -> c.getpwnam at)
+    match entry with
+      | 0 -> none
+      | _ ->
+        let place := choose (u64 32) 48
+        some (string_at (memory.load (entry + place)))
+
+// What the system calls a signal, as in Terminated.
+let {pub} signal_text : u32 -> string / act :=
+  | signal -> with unsafe
+    string_at (c.strsignal (i32 (signal & 127)))

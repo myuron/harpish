@@ -1,0 +1,100 @@
+// Patterns of paths.
+let env.package.book
+let env.package.(
+  book.(no_names, push),
+  letters.(between, code_at, view),
+  rows.(
+    act, bool, bytes, decide_bool, diverge, err, fail, false, mut, none, ok, oom, slice,
+    some, str, string, true, u32, vec, work
+  ),
+  sys.files,
+)
+let env.package.pattern
+
+// Puts the paths that the pattern matches into the vec, or its text if there are none.
+let {pub} add : str -> mut (vec string) -> () / act :=
+  | pattern into ->
+    let found := mut (no_names ())
+    walk "" pattern found
+    match vec.len found with
+      | 0 -> push (pattern.plain pattern) into
+      | _ ->
+        // They come in order.
+        move found into
+
+let move : mut (vec string) -> mut (vec string) -> () / work :=
+  | from into -> match vec.pour 0 from into with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Goes on with the rest of the pattern behind a path that is there.
+let walk : str -> str -> mut (vec string) -> () / act :=
+  | path rest found ->
+    let size  := str.len rest
+    let stop  := until_slash rest 0
+    let after := past_slashes rest stop
+    let part  := between rest 0     stop
+    let gap   := between rest stop  after
+    let more  := between rest after size
+    match pattern.is_wild (view part) with
+      | false ->
+        let name := pattern.plain (view part)
+        let next := "${path}${name}${gap}"
+        match after < size with
+          | true  -> walk (view next) (view more) found
+          | false -> match files.look false (view next) with
+            | some _ -> put next found
+            | none   -> ()
+      | true  ->
+        let names := mut (no_names ())
+        let place := match path with
+          | ""   -> "."
+          | path -> path
+        files.names_in place names
+        try_names path (view part) (view gap) (view more) names found
+
+let put : string -> mut (vec string) -> () / work :=
+  | path found ->
+    let at := book.place (view path) 0 (vec.len found) found
+    book.add_at at path found
+
+let until_slash : str -> u32 -> u32 / diverge :=
+  | data i when i < str.len data -> match code_at data i with
+    | 47 -> i
+    | _  -> until_slash data (i + 1)
+  | _ i -> i
+
+let past_slashes : str -> u32 -> u32 / diverge :=
+  | data i when i < str.len data -> match code_at data i with
+    | 47 -> past_slashes data (i + 1)
+    | _  -> i
+  | _ i -> i
+
+let try_names :
+  str -> str -> str -> str -> mut (vec string) -> mut (vec string) -> () / act :=
+  | path part gap more names found -> match vec.pop names with
+    | none -> ()
+    | some name ->
+      let fits := shown (view name) part
+      let fits := match fits with
+        | true  -> pattern.matches part (view name)
+        | false -> false
+      let next := "${path}${name}"
+      match (fits, gap) with
+        | (false, _) -> ()
+        | (_, "")    -> put next found
+        | _ -> match files.look true (view next) with
+          | some f when files.is_directory f = true ->
+            let next := "${next}${gap}"
+            walk (view next) more found
+          | _                                       -> ()
+      try_names path part gap more names found
+
+// A name with a dot in front has to have it in the pattern, too.
+let shown : str -> str -> bool :=
+  | name part -> match code_at name 0 with
+    | 46 ->
+      let d := code_at part 0
+      let e := code_at part 1
+      decide_bool (d = 46 ∨ (d = 92 ∧ e = 46))
+    | _  -> true

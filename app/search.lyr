@@ -1,0 +1,44 @@
+// Where the path has a program.
+let env.package.(
+  letters.(view),
+  rows.(
+    act, bool, cons, diverge, false, list, nil, none, option, ref, some, str, string,
+    true, work
+  ),
+  shell.(shell),
+  sys.files,
+  texts.(pieces, seek),
+)
+let env.package.shell
+
+// The program that runs for a name, or none.
+let {pub} find : str -> ref shell -> option string / act :=
+  | name s ->
+    let path := shell.value_of "PATH" s
+    on_path true name (pieces 58 (view path))
+
+// The first file with the name in the directories that is a program, or that can be read.
+let {pub} on_path : bool -> str -> ref (list string) -> option string / act :=
+  | _ _ nil -> none
+  | program name (cons (place, rest)) ->
+    let path := in_place (view place) name
+    let good := match program with
+      | true  -> runs (view path)
+      | false -> files.may 4 (view path)
+    match good with
+      | true  -> some path
+      | false -> on_path program name rest
+
+let {pub} in_place : str -> str -> string / work :=
+  | "" name    -> "./${name}"
+  | place name -> "${place}/${name}"
+
+let {pub} runs : str -> bool / act :=
+  | path -> match files.look true path with
+    | some f when files.is_regular f = true -> files.may 1 path
+    | _                                     -> false
+
+let {pub} holds_slash : str -> bool / diverge :=
+  | name -> match seek 47 0 name with
+    | some _ -> true
+    | none   -> false

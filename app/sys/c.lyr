@@ -1,0 +1,758 @@
+// The functions of the C library that the shell calls. This file is all there is between
+// Lyren and the system: no C of our own is linked.
+//
+// An address of C is a u64 here. What it leads to is read and written in
+// env.package.sys.memory.
+//
+// open and fcntl take a variable number of inputs. On Linux the third one goes in the third
+// register. On macOS it goes on the stack, where the ninth input is the first one to go, so
+// callers give it in both places.
+//
+// Each binding is written out, since a record that they share costs more of the limited room
+// that a program with such bindings has.
+
+let env.package.rows.(i32, i64, u32, u64, unsafe)
+
+let {pub} malloc : u64 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "malloc",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "malloc",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} free : u64 -> () / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "free",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "free",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} memset : u64 -> i32 -> u64 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "memset",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "memset",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} memcmp : u64 -> u64 -> u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "memcmp",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "memcmp",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} strlen : u64 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "strlen",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "strlen",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} memchr : u64 -> i32 -> u64 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "memchr",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "memchr",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} errno_place : () -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "__errno_location",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "__error",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} strerror : i32 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "strerror",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "strerror",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} strsignal : i32 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "strsignal",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "strsignal",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} dlsym : u64 -> u64 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "dlsym",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "dlsym",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} fork : () -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "fork",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "fork",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} exit_now : i32 -> () / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "_exit",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "_exit",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} execve : u64 -> u64 -> u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "execve",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "execve",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} waitpid : i32 -> u64 -> i32 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "waitpid",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "waitpid",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} pipe : u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "pipe",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "pipe",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} dup2 : i32 -> i32 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "dup2",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "dup2",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} close : i32 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "close",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "close",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} read : i32 -> u64 -> u64 -> i64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "read",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "read",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} write : i32 -> u64 -> u64 -> i64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "write",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "write",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} lseek : i32 -> i64 -> i32 -> i64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "lseek",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "lseek",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} open :
+  u64 -> i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe :=
+  match env.target.name with
+    | "x64_linux"     ->
+      foreign (
+        symbol     := "open",
+        target     := "x86_64-linux-none",
+        convention := "sysv64",
+        failure    := "infallible"
+      )
+    | "aarch64_macos" ->
+      foreign (
+        symbol     := "open",
+        target     := "aarch64-macos",
+        convention := "aapcs64",
+        failure    := "infallible"
+      )
+
+let {pub} fcntl :
+  i32 -> i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe :=
+  match env.target.name with
+    | "x64_linux"     ->
+      foreign (
+        symbol     := "fcntl",
+        target     := "x86_64-linux-none",
+        convention := "sysv64",
+        failure    := "infallible"
+      )
+    | "aarch64_macos" ->
+      foreign (
+        symbol     := "fcntl",
+        target     := "aarch64-macos",
+        convention := "aapcs64",
+        failure    := "infallible"
+      )
+
+let {pub} stat : u64 -> u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "stat",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "stat",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} lstat : u64 -> u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "lstat",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "lstat",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} faccessat : i32 -> u64 -> i32 -> i32 -> i32 / unsafe :=
+  match env.target.name with
+    | "x64_linux"     ->
+      foreign (
+        symbol     := "faccessat",
+        target     := "x86_64-linux-none",
+        convention := "sysv64",
+        failure    := "infallible"
+      )
+    | "aarch64_macos" ->
+      foreign (
+        symbol     := "faccessat",
+        target     := "aarch64-macos",
+        convention := "aapcs64",
+        failure    := "infallible"
+      )
+
+let {pub} opendir : u64 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "opendir",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "opendir",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} readdir : u64 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "readdir",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "readdir",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} closedir : u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "closedir",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "closedir",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} chdir : u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "chdir",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "chdir",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} getcwd : u64 -> u64 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "getcwd",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "getcwd",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} umask : u32 -> u32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "umask",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "umask",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} getpid : () -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "getpid",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "getpid",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} getppid : () -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "getppid",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "getppid",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} getpgrp : () -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "getpgrp",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "getpgrp",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} setpgid : i32 -> i32 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "setpgid",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "setpgid",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} tcsetpgrp : i32 -> i32 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "tcsetpgrp",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "tcsetpgrp",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} isatty : i32 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "isatty",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "isatty",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} kill : i32 -> i32 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "kill",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "kill",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} sigaction : i32 -> u64 -> u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "sigaction",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "sigaction",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} sigprocmask : i32 -> u64 -> u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "sigprocmask",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "sigprocmask",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} sigpending : u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "sigpending",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "sigpending",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} sigwait : u64 -> u64 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "sigwait",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "sigwait",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} getpwnam : u64 -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "getpwnam",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "getpwnam",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+let {pub} times : u64 -> i64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "times",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "times",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+// 1 for the input 1 on macOS and 0 on Linux, as the arms of a match can only choose a
+// function of C.
+let {pub} one_on_mac : i32 -> i32 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "isalpha",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "abs",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )
+
+// Only on macOS the place of argv. The function on Linux is any other one.
+let {pub} argv_place : () -> u64 / unsafe := match env.target.name with
+  | "x64_linux"     ->
+    foreign (
+      symbol     := "localeconv",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible"
+    )
+  | "aarch64_macos" ->
+    foreign (
+      symbol     := "_NSGetArgv",
+      target     := "aarch64-macos",
+      convention := "aapcs64",
+      failure    := "infallible"
+    )

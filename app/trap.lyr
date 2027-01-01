@@ -1,0 +1,164 @@
+// The commands that signals and the end of the shell start.
+let env.package.(
+  book.(push),
+  letters.(view),
+  rows.(
+    act, bool, decide_bool, false, mem, mut, none, option, ref, some, str, string, true,
+    u32, u64, vec, work
+  ),
+  shell.(run, shell, stop),
+  sys.process,
+)
+let env.package.run
+let env.package.shell
+
+// Runs the commands of the signals that came.
+let {pub} check : mut shell -> () / run :=
+  | s when s.heard = 0 -> ()
+  | s ->
+    let came := process.arrived ()
+    match came & s.heard with
+      | 0   -> ()
+      | set ->
+        let signal := process.take set
+        fire signal s
+        check s
+
+// Runs the command of one signal. $? is the same before and after.
+let {pub} fire : u32 -> mut shell -> () / run :=
+  | signal s -> match command_of signal s with
+    | none -> ()
+    | some text when 0 < str.len (view text) ->
+      let status := s.status
+      let outer  := s.in_trap
+      let leave  := mem.replace s.leave shell.staying
+      s.in_trap := some status
+      run.text (view text) s
+      s.in_trap := outer
+      match ref s.leave with
+        | shell.staying ->
+          s.leave := leave
+          (
+            s.status := status;
+          )
+        | _             -> ()
+    | some _ -> ()
+
+let {pub} command_of : u32 -> ref shell -> option string / work :=
+  | n s when n < vec.len s.traps -> match ref s.traps[n] with
+    | some text -> some "${view text}"
+    | none      -> none
+  | _ _ -> none
+
+// Gives the signal a command, an empty one to ignore it, or none for what it usually does.
+let {pub} set : u32 -> option string -> mut shell -> () / act :=
+  | signal command s ->
+    own s
+    grow signal s
+    let bit := process.bit signal
+    s.deaf := s.deaf & (bit ^ 0xffffffffffffffff)
+    let how := match ref command with
+      | some text when 0 < str.len (view text) -> process.caught
+      | some _ -> process.ignored
+      | none   -> usual_of signal s
+    s.heard := match how with
+      | process.caught -> (s.heard | bit)
+      | _              -> s.heard & (bit ^ 0xffffffffffffffff)
+    s.traps[signal] := command
+    match signal with
+      | 0 -> ()
+      | _ ->
+        process.respond signal how
+        process.block (s.mask | s.heard)
+
+// What a signal without a trap does. An interactive shell does not die of some.
+let usual_of : u32 -> ref shell -> process.response / act :=
+  | signal s -> match decide_bool (¬((s.deaf | s.calm) & process.bit signal = 0)) with
+    | true  -> process.ignored
+    | false -> process.usual
+
+let grow : u32 -> mut shell -> () / work :=
+  | n s when n < vec.len s.traps -> ()
+  | n s ->
+    push none s.traps
+    grow n s
+
+// The first trap of a subshell makes it forget those of the shell around it.
+let own : mut shell -> () / work :=
+  | s when s.stale = true ->
+    s.stale := false
+    forget 0 s
+  | _                     -> ()
+
+let forget : u32 -> mut shell -> () / work :=
+  | i s when i < vec.len s.traps ->
+    let is_command := match ref s.traps[i] with
+      | some text -> 0 < str.len (view text)
+      | none      -> false
+    match is_command with
+      | true  -> (
+        s.traps[i] := none;
+      )
+      | false -> ()
+    forget (i + 1) s
+  | _ _ -> ()
+
+// In a subshell signals with a command do again what they usually do.
+let {pub} enter_subshell : mut shell -> () / act :=
+  | s ->
+    reset 1 s
+    s.heard := 0
+    s.stale := true
+    s.in_trap := none
+    process.block s.mask
+
+let reset : u32 -> mut shell -> () / act :=
+  | 65 _ -> ()
+  | n s  ->
+    let bit := process.bit n
+    match decide_bool (¬(s.heard & bit = 0)) with
+      | true  -> process.respond n process.usual
+      | false -> ()
+    reset (n + 1) s
+
+// An interactive shell lives on when a terminal sends its signals, and programs that it
+// starts do not. This goes for the signals of the set from now on, or no longer.
+let {pub} calm : bool -> u64 -> mut shell -> () / act :=
+  | on set s -> each_calm on set 1 s
+
+let each_calm : bool -> u64 -> u32 -> mut shell -> () / act :=
+  | _ _ 32 _ -> ()
+  | on set signal s ->
+    let bit := process.bit signal
+    match (set & bit, on) with
+      | (0, _)  -> ()
+      | (_, on) ->
+        s.calm := match on with
+          | true  -> (s.calm | bit)
+          | false -> s.calm & (bit ^ 0xffffffffffffffff)
+        match command_of signal s with
+          | some _ -> ()
+          | none   -> process.respond signal (usual_of signal s)
+    each_calm on set (signal + 1) s
+
+// TERM, INT and QUIT.
+let {pub} enders : u64 := 0x4006
+
+// TSTP, TTIN and TTOU, with which a terminal halts programs.
+let {pub} stoppers : () -> u64 / act :=
+  | () ->
+    let stop := match process.by_name "TSTP" with
+      | some n -> n
+      | none   -> 20
+    process.bit stop | process.bit 21 | process.bit 22
+
+// Remembers the signals that are ignored at the start of the shell.
+let {pub} find_deaf : u32 -> mut shell -> () / act :=
+  | 32 _ -> ()
+  | n s  ->
+    match process.is_ignored n with
+      | true  -> (
+        s.deaf := s.deaf | process.bit n;
+      )
+      | false -> ()
+    find_deaf (n + 1) s

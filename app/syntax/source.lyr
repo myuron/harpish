@@ -1,0 +1,291 @@
+// The text that the parser reads, one line of the input at a time.
+//
+// A script comes in lines, and no line is read before the one in front of it has run, since
+// it may change an alias or read the input itself. Aliases go into the text in place of
+// their names, and a splice remembers where such a text ends.
+let env.package.book
+let env.package.(
+  book.(book),
+  builder.(builder),
+  letters.(code_at, view),
+  rows.(
+    act, alloc, arena, bool, bytes, decide_bool, effect, err, fail, false, i32, mut,
+    none, ok, oom, ref, slice, some, str, string, true, u32, u64, u8, vec, work
+  ),
+  syntax.tree, sys.os,
+)
+let env.package.builder
+let env.package.octets
+
+let {pub} source := (
+  // Whether a command came out of it.
+  ran  : bool,
+  text : builder,
+  at   : u32,
+  // The line on which the text at this place stands, from 1 on.
+  line : u32,
+  // Where more lines come from, or -1.
+  fd    : i32,
+  seeks : bool,
+  // Show each line on the error stream, as set -v asks.
+  shows : bool,
+  // What to write before a line of a command that goes on, if somebody types it.
+  prompt  : string,
+  splices : vec splice,
+  // The text of an alias that ends with a blank lets the next word be an alias, too.
+  eligible : bool,
+  waiting  : vec waiting,
+  aliases  : book string,
+  store    : tree.store,
+)
+
+let {pub} splice := (
+  name  : string,
+  stop  : u32,
+  blank : bool,
+)
+
+// A here-document whose text begins behind the next line feed.
+let {pub} waiting := (
+  number    : u32,
+  delimiter : string,
+  quoted    : bool,
+  tabs      : bool,
+)
+
+// Why a script does not parse.
+let {pub} syntax_error := new (
+  line   : u32,
+  reason : string
+)
+
+let {pub} reading : effect := (act, fail syntax_error)
+
+let {pub} of_text : str -> u32 -> source / work :=
+  | text line ->
+    let content := mut (builder.fresh ())
+    builder.add text content
+    made content line (-1) false
+
+let {pub} of_file : i32 -> source / act :=
+  | fd -> made (builder.fresh ()) 1 fd (os.can_seek fd)
+
+let made : builder -> u32 -> i32 -> bool -> source / alloc :=
+  | text line fd seeks ->
+    source (
+      ran      := false,
+      text     := text,
+      at       := 0,
+      line     := line,
+      fd       := fd,
+      seeks    := seeks,
+      shows    := false,
+      prompt   := "",
+      splices  := vec.empty (),
+      eligible := false,
+      waiting  := vec.empty (),
+      aliases  := book.fresh (),
+      store    := tree.empty_store (),
+    )
+
+let {pub} broken : string -> ref source -> a / alloc, fail oom, fail syntax_error :=
+  | reason s -> fail (syntax_error (line := s.line, reason := reason))
+
+// The end of the input, which is no byte.
+let end : u32 := 256
+
+// The byte that stands n places further on, without asking for another line.
+let {pub} ahead : u32 -> ref source -> u32 :=
+  | n s when s.at + n < builder.len s.text ∧ s.at ≤ s.at + n -> byte_at (s.at + n) s
+  | _ _ -> end
+
+let byte_at : u32 -> ref source -> u32 :=
+  | i s when i < vec.len s.text.octets -> u32 s.text.octets[i]
+  | _ _ -> end
+
+// The next byte, for which it reads another line if it has to.
+let {pub} next_raw : mut source -> u32 / act :=
+  | s -> match s.at < builder.len s.text with
+    | true  -> byte_at s.at s
+    | false -> match more s with
+      | true  -> byte_at s.at s
+      | false -> end
+
+// The next byte behind any line that a backslash continues.
+let {pub} next : mut source -> u32 / act :=
+  | s -> match next_raw s with
+    | 92   ->
+      reach 2 s
+      match ahead 1 s with
+        | 10 ->
+          advance 2 s
+          next s
+        | _  -> 92
+    | byte -> byte
+
+// The byte that next would give after k others, without going on.
+let {pub} glance : u32 -> mut source -> u32 / act :=
+  | k s -> glance_from k 0 s
+
+let glance_from : u32 -> u32 -> mut source -> u32 / act :=
+  | k n s -> match continued n s with
+    | true  -> glance_from k (n + 2) s
+    | false -> match k with
+      | 0 -> ahead n s
+      | _ -> glance_from (k - 1) (n + 1) s
+
+// Whether a backslash and a line feed stand n bytes further on.
+let {pub} continued : u32 -> mut source -> bool / act :=
+  | n s ->
+    reach (n + 1) s
+    match ahead n s with
+      | 92 ->
+        reach (n + 2) s
+        decide_bool (ahead (n + 1) s = 10)
+      | _  -> false
+
+// Reads lines until n bytes are there or the input ends.
+let reach : u32 -> mut source -> () / act :=
+  | n s when s.at + n ≤ builder.len s.text -> ()
+  | n s -> match more s with
+    | true  -> reach n s
+    | false -> ()
+
+let more : mut source -> bool / act :=
+  | s when s.fd < 0 -> false
+  | s ->
+    match 0 < s.at ∧ 0 < str.len (view s.prompt) with
+      | true  ->
+        let _ := os.write_text 2 (view s.prompt)
+        ()
+      | false -> ()
+    let line : vec u8 := mut (vec.empty ())
+    match os.read_line s.seeks s.fd line with
+      | true  ->
+        match s.shows with
+          | true  ->
+            let _ := os.write 2 (vec.view line)
+            ()
+          | false -> ()
+        octets.add (vec.view line) s.text
+        true
+      | false -> false
+
+// Goes on by n bytes of the text. Line feeds of an alias are on no line.
+let {pub} advance : u32 -> mut source -> () / act :=
+  | 0 _ -> ()
+  | n s ->
+    match byte_at s.at s with
+      | 10 when vec.len s.splices = 0 -> (
+        s.line := s.line + 1;
+      )
+      | _                             -> ()
+    s.at := s.at + 1
+    leave_splices s
+    advance (n - 1) s
+
+let {pub} step : mut source -> () / act :=
+  | s -> advance 1 s
+
+let leave_splices : mut source -> () / act :=
+  | s when 0 < vec.len s.splices ->
+    let stop  := s.splices[vec.len s.splices - 1].stop
+    let blank := s.splices[vec.len s.splices - 1].blank
+    match stop ≤ s.at with
+      | true  ->
+        match blank with
+          | true  -> (
+            s.eligible := true;
+          )
+          | false -> ()
+        vec.truncate (vec.len s.splices - 1) s.splices
+        leave_splices s
+      | false -> ()
+  | _                            -> ()
+
+// The text from one place to another.
+let {pub} piece : u32 -> u32 -> ref source -> string / work :=
+  | from to s when from ≤ to ∧ to ≤ vec.len s.text.octets ->
+    match str.from_utf8 (vec.view s.text.octets)[from..to] with
+      | ok text -> "${text}"
+      | err _   -> ""
+  | _ _ _ -> ""
+
+// Forgets the text in front of the place, which has run.
+let {pub} forget : mut source -> () / act :=
+  | s when s.at = builder.len s.text -> (
+    vec.truncate 0 s.text.octets;
+    s.at := 0;
+  )
+  | s when 65536 < s.at ->
+    let rest := piece s.at (builder.len s.text) s
+    vec.truncate 0 s.text.octets
+    builder.add (view rest) s.text
+    s.at := 0
+    vec.truncate 0 s.splices
+  | _                   -> ()
+
+// Forgets all text that is there, behind an error in what somebody typed.
+let {pub} drop_text : mut source -> () / act :=
+  | s ->
+    vec.truncate 0 s.text.octets
+    vec.truncate 0 s.splices
+    vec.truncate 0 s.waiting
+    s.at := 0
+    (
+      s.eligible := false;
+    )
+
+// Puts the text of an alias in place of its name, which goes from the place on up to stop.
+// The answer is false if the name is no alias or stands in its own text.
+let {pub} replaced : ref string -> u32 -> mut source -> bool / act :=
+  | name stop s ->
+    let value := match book.get (view name) s.aliases with
+      | some text -> some "${view text}"
+      | none      -> none
+    match value with
+      | none -> false
+      | some text -> match inside name 0 s with
+        | true  -> false
+        | false ->
+          put_alias name (view text) stop s
+          true
+
+let inside : ref string -> u32 -> ref source -> bool / act :=
+  | name i s when i < vec.len s.splices -> match view s.splices[i].name with
+    | other when other = view name -> true
+    | _                            -> inside name (i + 1) s
+  | _ _ _ -> false
+
+let put_alias : ref string -> str -> u32 -> mut source -> () / act :=
+  | name text stop s ->
+    let rest := piece stop (builder.len s.text) s
+    vec.truncate s.at s.text.octets
+    builder.add text s.text
+    let end_of := builder.len s.text
+    builder.add (view rest) s.text
+    move_stops 0 stop end_of s
+    let blank := ends_blank text
+    let _     := vec.push (
+      splice (name := "${name}", stop := end_of, blank := blank)
+    ) s.splices
+    // An empty text is over at once.
+    leave_splices s
+
+// What ended behind the name ends behind the text now, and as far from it.
+let move_stops : u32 -> u32 -> u32 -> mut source -> () / act :=
+  | i old new_stop s when i < vec.len s.splices ->
+    let stop  := s.splices[i].stop
+    let moved := match stop < old with
+      | true  -> new_stop
+      | false -> new_stop + (stop - old)
+    s.splices[i].stop := moved
+    move_stops (i + 1) old new_stop s
+  | _ _ _ _ -> ()
+
+let ends_blank : str -> bool :=
+  | data when 0 < str.len data -> match code_at data (str.len data - 1) with
+    | 32 -> true
+    | 9  -> true
+    | _  -> false
+  | _                          -> false

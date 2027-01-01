@@ -1,0 +1,263 @@
+// cd, pwd and umask.
+let env.package.letters
+let env.package.(
+  letters.(code_at, view),
+  operands.(holds, options, say),
+  rows.(
+    act, bool, cons, diverge, err, false, list, mut, nil, none, ok, option, ref, some,
+    str, string, true, u32, unsafe, vec, work
+  ),
+  shell.(fault, run, shell),
+  sys.c, sys.files, sys.os,
+  texts.(begins, pieces, within),
+)
+let env.package.shell
+let env.std.list
+
+// Whether -P wins over -L, which is the one that came last.
+let physical : ref string -> bool / diverge :=
+  | found -> physical_from (view found) 0 false
+
+let physical_from : str -> u32 -> bool -> bool / diverge :=
+  | data i so_far when i < str.len data -> match code_at data i with
+    | 80 -> physical_from data (i + 1) true
+    | 76 -> physical_from data (i + 1) false
+    | _  -> physical_from data (i + 1) so_far
+  | _ _ so_far -> so_far
+
+let {pub} pwd : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "LP" words s with
+    | none -> ()
+    | some (found, _) ->
+      let path := match physical found with
+        | true  -> files.here ()
+        | false -> logical s
+      match path with
+        | some path -> say "${path}\n" s
+        | none      -> fault 1 "pwd: the directory is gone" s
+
+// $PWD if it names the directory that the shell is in, without "." and "..".
+let {pub} logical : ref shell -> option string / act :=
+  | s ->
+    let path  := shell.value_of "PWD" s
+    let whole := "${path}/"
+    let fits  := begins "/" (view path)
+      ∧ ¬(within "/./" (view whole) ∨ within "/../" (view whole))
+    match (files.look true (view path), files.look true ".") with
+      | (some f, some g) when fits = true ∧ f.device = g.device ∧ f.number = g.number ->
+        some path
+      | _ -> files.here ()
+
+let {pub} cd : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "LPe" words s with
+    | none -> ()
+    | some (found, at) ->
+      let (wanted, shows) := match at < vec.len words with
+        | true  -> match view words[at] with
+          | "-"  -> (shell.find "OLDPWD" s, true)
+          | path -> (some "${path}", false)
+        | false -> (shell.find "HOME" s, false)
+      match wanted with
+        | some path when 0 < str.len (view path) ->
+          let (path, found_there) := on_path (view path) s
+          enter (physical found) (view path) (shows ∨ found_there) s
+        | _                                      -> fault 2 "cd: no directory" s
+
+// The directory below one of $CDPATH, and whether its name has to be shown.
+let on_path : str -> ref shell -> (string, bool) / act :=
+  | path s ->
+    let usual := ("${path}", false)
+    let first := match pieces 47 path with
+      | (cons (part, _)) -> part
+      | nil              -> ""
+    match view first with
+      | ""   -> usual
+      | "."  -> usual
+      | ".." -> usual
+      | _    -> match shell.find "CDPATH" s with
+        | none       -> usual
+        | some paths -> search path (pieces 58 (view paths))
+
+let search : str -> list string -> (string, bool) / act :=
+  | path nil -> ("${path}", false)
+  | path (cons (place, rest)) ->
+    let here := match view place with
+      | "" -> "${path}"
+      | p  -> match code_at p (str.len p - 1) with
+        | 47 -> "${p}${path}"
+        | _  -> "${p}/${path}"
+    match files.look true (view here) with
+      | some f when files.is_directory f = true -> (here, 0 < str.len (view place))
+      | _                                       -> search path rest
+
+let enter : bool -> str -> bool -> mut shell -> () / run :=
+  | real path shows s ->
+    let old := match shell.find "PWD" s with
+      | some old -> old
+      | none     -> match files.here () with
+        | some old -> old
+        | none     -> ""
+    let target := match real with
+      | true  -> some "${path}"
+      | false -> match begins "/" path with
+        | true  -> clean nil (pieces 47 path)
+        | false ->
+          let whole := "${old}/${path}"
+          clean nil (pieces 47 (view whole))
+    let given := match target with
+      | none -> err os.missing
+      | some target -> match files.go (view target) with
+        | ok _    -> ok target
+        | err why -> err why
+    match given with
+      | err why   ->
+        let why := os.message why
+        fault 2 "cd: ${path}: ${why}" s
+      | ok target ->
+        let here := match real with
+          | false -> target
+          | true  -> match files.here () with
+            | some here -> here
+            | none      -> target
+        match shows with
+          | true  -> say "${here}\n" s
+          | false -> ()
+        set "OLDPWD" old  s
+        set "PWD"    here s
+
+let set : str -> string -> mut shell -> () / run :=
+  | name value s -> match shell.is_fixed name s with
+    | false -> shell.put name value s
+    | true  -> fault 1 "cd: ${name}: the variable is read-only" s
+
+// The path without "." and "..". What a ".." follows has to be a directory.
+let clean : list string -> list string -> option string / act :=
+  | done nil -> some (joined (list.reverse done) "")
+  | done (cons (part, rest)) -> match view part with
+    | ""   -> clean done rest
+    | "."  -> clean done rest
+    | ".." ->
+      let before := joined_view done
+      match files.look true (view before) with
+        | some f when files.is_directory f = true -> match done with
+          | (cons (_, less)) -> clean less rest
+          | nil              -> clean nil  rest
+        | _                                       -> none
+    | _    -> clean (cons (part, done)) rest
+
+let joined_view : ref (list string) -> string / work :=
+  | nil                 -> "/"
+  | (cons (part, nil))  -> "/${view part}"
+  | (cons (part, rest)) -> "${joined_view rest}/${view part}"
+
+let joined : list string -> string -> string / work :=
+  | nil ""   -> "/"
+  | nil done -> done
+  | (cons (part, rest)) done -> joined rest "${done}/${part}"
+
+// The bits of new files that umask takes away
+
+let {pub} umask : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "S" words s with
+    | none -> ()
+    | some (found, at) ->
+      let mask := with unsafe
+        c.umask 0
+      let _ := with unsafe
+        c.umask mask
+      match at < vec.len words with
+        | false -> match holds "S" (view found) with
+          | true  ->
+            let rights := mask ^ 511
+            let u      := rights_text (rights >> 6)
+            let g      := rights_text (rights >> 3)
+            let o      := rights_text rights
+            say "u=${u},g=${g},o=${o}\n" s
+          | false -> say "0${mask >> 6 & 7}${mask >> 3 & 7}${mask & 7}\n" s
+        | true  ->
+          let text  := view words[at]
+          let d     := letters.code_at text 0
+          let given := match letters.is_digit d with
+            | true  -> octal text 0 0
+            | false -> symbols text 0 (mask ^ 511)
+          match given with
+            | some mask ->
+              let _ := with unsafe
+                c.umask mask
+              ()
+            | none -> fault 2 "umask: ${text}: a bad mask" s
+
+let rights_text : u32 -> string / work :=
+  | n ->
+    let r := match n & 4 with
+      | 0 -> ""
+      | _ -> "r"
+    let w := match n & 2 with
+      | 0 -> ""
+      | _ -> "w"
+    let x := match n & 1 with
+      | 0 -> ""
+      | _ -> "x"
+    "${r}${w}${x}"
+
+let octal : str -> u32 -> u32 -> option u32 / diverge :=
+  | data i n when i < str.len data ->
+    let digit := letters.digit_value (code_at data i)
+    match digit < 8 ∧ n < 512 with
+      | true  -> octal data (i + 1) (n * 8 + digit)
+      | false -> none
+  | _ _ n when n < 512 -> some n
+  | _ _ _              -> none
+
+let at : str -> u32 -> u32 :=
+  | data i when i < str.len data -> code_at data i
+  | _ _ -> 0
+
+// The rights that u=rwx,g+w and the like make of some, as a mask.
+let symbols : str -> u32 -> u32 -> option u32 / diverge :=
+  | data i rights ->
+    let (who, i) := people data i 0
+    let who := match who with
+      | 0 -> 511
+      | _ -> who
+    match actions data i who rights false with
+      | none -> none
+      | some (rights, i) -> match at data i with
+        | 0  -> some (rights ^ 511)
+        | 44 -> symbols data (i + 1) rights
+        | _  -> none
+
+let people : str -> u32 -> u32 -> (u32, u32) / diverge :=
+  | data i who -> match at data i with
+    | 117 -> people data (i + 1) (who | 448)
+    | 103 -> people data (i + 1) (who | 56)
+    | 111 -> people data (i + 1) (who | 7)
+    | 97  -> people data (i + 1) 511
+    | _   -> (who, i)
+
+// One or more of + - = with rights behind them.
+let actions : str -> u32 -> u32 -> u32 -> bool -> option (u32, u32) / diverge :=
+  | data i who rights some_done ->
+    let sign := at data i
+    match sign with
+      | sign when sign = 43 ∨ sign = 45 ∨ sign = 61 ->
+        let (wanted, next) := permissions data (i + 1) rights 0
+        let change := wanted * 73 & who
+        let rights := match sign with
+          | 43 -> (rights | change)
+          | 45 -> rights & (change ^ 511)
+          | _  -> (rights & (who ^ 511) | change)
+        actions data next who rights true
+      | _ -> match some_done with
+        | true  -> some (rights, i)
+        | false -> none
+
+let permissions : str -> u32 -> u32 -> u32 -> (u32, u32) / diverge :=
+  | data i rights found -> match at data i with
+    | 114 -> permissions data (i + 1) rights (found | 4)
+    | 119 -> permissions data (i + 1) rights (found | 2)
+    | 120 -> permissions data (i + 1) rights (found | 1)
+    | 117 -> permissions data (i + 1) rights (found | (rights >> 6 & 7))
+    | 103 -> permissions data (i + 1) rights (found | (rights >> 3 & 7))
+    | 111 -> permissions data (i + 1) rights (found | (rights & 7))
+    | _   -> (found, i)

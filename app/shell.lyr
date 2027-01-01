@@ -1,0 +1,397 @@
+// What a shell knows: its variables, parameters, options and the commands that it read.
+let env.package.book
+let env.package.(
+  book.(book),
+  letters.(code_at, view),
+  rows.(
+    act, arena, bool, bytes, decide_bool, diverge, effect, err, fail, false, i32, mut,
+    none, ok, oom, option, ref, slice, some, state, str, string, true, u32, u64, unsafe,
+    vec, work
+  ),
+  syntax.tree,
+  syntax.tree.(command),
+  sys.c, sys.memory, sys.os, sys.process,
+)
+let env.package.letters
+let env.package.texts
+
+// Leaves every command that runs. The shell ends if it has to, and else only an
+// interactive one reads on.
+let {pub} stop := new (
+  ends   : bool,
+  status : u32
+)
+
+let {pub} run : effect := (act, fail stop)
+
+let {pub} shell := (
+  variables  : book variable,
+  functions  : book (rc command),
+  aliases    : book string,
+  store      : tree.store,
+  parameters : vec string,
+  // $0, and the word in front of messages.
+  name   : string,
+  flags  : u32,
+  status : u32,
+  // The status of the last command substitution, for a command without a name.
+  inner : option u32,
+  pid   : i32,
+  // $!, or 0.
+  background : i32,
+  line       : u32,
+  leave      : leaving,
+  // How many loops, and how many functions and dot scripts, are around the command.
+  loops : u32,
+  calls : u32,
+  // While it is above 0, set -e does not count.
+  tested   : u32,
+  subshell : bool,
+  // Where getopts goes on in a parameter with several options.
+  option_at  : u32,
+  option_ind : string,
+  // The copies of descriptors that redirections took away.
+  saved : vec saved,
+  jobs  : vec job,
+  // The commands of trap. An empty one ignores the signal.
+  traps : vec (option string),
+  // The signals that were ignored when the shell started.
+  deaf : u64,
+  // The signals that an interactive shell ignores as long as they have no trap.
+  calm : u64,
+  // The signals with a command, which are blocked outside of wait.
+  heard : u64,
+  // The signals that were blocked when the shell started.
+  mask : u64,
+  // In a subshell traps and jobs are those of the shell around it until it has its own.
+  stale     : bool,
+  lent_jobs : bool,
+  // Whether commands get process groups of their own. Only the shell itself, and no
+  // subshell, does that because of set -m.
+  controls : bool,
+  // Nothing comes behind the command, so a program may take the place of the shell.
+  last : bool,
+  // Whether an error of the builtin that runs ends the shell.
+  special : bool,
+  // The terminal and the group of the shell with job control.
+  terminal : i32,
+  group    : i32,
+  // Whether a trap runs, and the status in front of it.
+  in_trap : option u32,
+)
+
+let {pub} leaving := (
+  | staying
+  | breaking u32
+  | going_on u32
+  | returning
+)
+
+let {pub} variable := (
+  value    : option string,
+  exported : bool,
+  fixed    : bool,
+)
+
+// The descriptor and its copy, or -1 if it was closed.
+let {pub} saved := (
+  fd   : i32,
+  copy : i32
+)
+
+let {pub} job := (
+  // The process group with job control, and else 0.
+  group   : i32,
+  members : vec member,
+  text    : string,
+  // Jobs count from 1 on. The one with the greatest age is the current one.
+  number : u32,
+  age    : u32,
+  // Whether the user has seen the state.
+  told : bool,
+  // Whether $! or a bg made it known.
+  behind : bool,
+)
+
+let {pub} member := (
+  pid   : i32,
+  state : state_of
+)
+
+let {pub} state_of := (
+  | running
+  | halted u32
+  | over   u32
+)
+
+// Options
+
+let all_exported : u32 := 1
+
+let {pub} exits : u32 := 2
+
+let {pub} no_glob : u32 := 4
+
+let {pub} monitors : u32 := 16
+
+let {pub} reads_only : u32 := 32
+
+let {pub} no_unset : u32 := 64
+
+let {pub} shows_input : u32 := 128
+
+let {pub} traces : u32 := 256
+
+let {pub} no_clobber : u32 := 512
+
+let vi : u32 := 8192
+
+let {pub} pipe_fails : u32 := 16384
+
+let {pub} interactive : u32 := 32768
+
+let {pub} from_input : u32 := 65536
+
+let {pub} from_text : u32 := 131072
+
+// The letters of the options in the order of their bits, with a - for those without one.
+let letters_in_order : str := "aefhmnuvxCb----isc"
+
+// The names in the same order.
+let {pub} names_in_order :
+  str :=
+  "allexport errexit noglob hashall monitor noexec nounset verbose xtrace noclobber notify ignoreeof nolog vi pipefail"
+
+let {pub} by_letter : u32 -> option u32 / diverge :=
+  | 45 -> none
+  | c  -> match texts.seek c 0 letters_in_order with
+    | some at when at < 32 -> some (u32 1 << at)
+    | _                    -> none
+
+let {pub} by_name : str -> option u32 / work :=
+  | name -> texts.place_in name 0 (texts.pieces 32 names_in_order) |> bit_at
+
+let bit_at : option u32 -> option u32 :=
+  | (some at) when at < 32 -> some (u32 1 << at)
+  | _                      -> none
+
+let {pub} has : u32 -> ref shell -> bool :=
+  | flag s -> decide_bool (¬(s.flags & flag = 0))
+
+let {pub} set_flag : u32 -> bool -> mut shell -> () / state :=
+  | flag true s  -> (
+    s.flags := s.flags | flag;
+  )
+  | flag false s -> (
+    s.flags := s.flags & (flag ^ 0xffffffff);
+  )
+
+// The letters of the options that are on, as $- gives them.
+let {pub} letters_of : ref shell -> string / work :=
+  | s -> letters_from letters_in_order 0 "" s
+
+let letters_from : str -> u32 -> string -> ref shell -> string / work :=
+  | data i found s when i < str.len data ->
+    let letter := code_at data i
+    let is_on  := match by_letter letter with
+      | some flag -> has flag s
+      | none      -> false
+    let found := match is_on with
+      | true  -> "${found}${letters.between letters_in_order i (i + 1)}"
+      | false -> found
+    letters_from data (i + 1) found s
+  | _ _ found _ -> found
+
+// Messages
+
+// Writes a message with the name of the shell in front.
+let {pub} tell : string -> () / act :=
+  | text ->
+    let _ := os.write_text 2 (view text)
+    ()
+
+let {pub} complain : string -> ref shell -> () / act :=
+  | text s -> tell "${view s.name}: ${text}\n"
+
+// Says why, and leaves the commands. A shell that nobody types into ends.
+let {pub} refuse : string -> mut shell -> a / run :=
+  | text s ->
+    complain text s
+    give_up 2 s
+
+let {pub} give_up : u32 -> mut shell -> a / run :=
+  | status s ->
+    s.status := status
+    let ends := ¬(has interactive s) ∨ s.subshell
+    fail (stop (ends := ends, status := status))
+
+// An error of a builtin, which ends a shell that nobody types into if the builtin is special.
+let {pub} fault : u32 -> string -> mut shell -> () / run :=
+  | status text s ->
+    complain text s
+    match s.special with
+      | true  -> give_up status s
+      | false -> (
+        s.status := status;
+      )
+
+// Whether the signal was ignored when the shell started.
+let {pub} is_deaf : u32 -> ref shell -> bool :=
+  | signal s -> decide_bool (¬(s.deaf & process.bit signal = 0))
+
+// Variables
+
+let {pub} find : str -> ref shell -> option string / work :=
+  | "LINENO" s -> some "${s.line}"
+  | name s     -> match book.get name s.variables with
+    | some v -> match ref v.value with
+      | some text -> some "${view text}"
+      | none      -> none
+    | none   -> none
+
+// The same with an empty text for a variable without a value.
+let {pub} value_of : str -> ref shell -> string / work :=
+  | name s -> match find name s with
+    | some text -> text
+    | none      -> ""
+
+let {pub} is_fixed : str -> ref shell -> bool / work :=
+  | name s -> match book.get name s.variables with
+    | some v -> v.fixed
+    | none   -> false
+
+// Gives the variable a value. One that is read-only ends the command.
+let {pub} assign : str -> string -> mut shell -> () / run :=
+  | name value s -> match is_fixed name s with
+    | true  -> refuse "${name}: the variable is read-only" s
+    | false -> put name value s
+
+// The same without a test.
+let {pub} put : str -> string -> mut shell -> () / work :=
+  | name value s ->
+    let (exported, fixed) := marks name s
+    let exported := exported ∨ has all_exported s
+    restore name (
+      some (variable (value := some value, exported := exported, fixed := fixed))
+    ) s
+
+// Exports the variable, or makes it read-only, or both.
+let {pub} mark : bool -> bool -> str -> mut shell -> () / work :=
+  | exported fixed name s ->
+    let value := find name s
+    let (shared, is_fixed) := marks name s
+    let v := variable (
+      value    := value,
+      exported := shared ∨ exported,
+      fixed    := is_fixed ∨ fixed
+    )
+    restore name (some v) s
+
+let marks : str -> ref shell -> (bool, bool) / work :=
+  | name s -> match book.get name s.variables with
+    | some v -> (v.exported, v.fixed)
+    | none   -> (false, false)
+
+// The variable as it stands, to put it back later.
+let {pub} copy_of : str -> ref shell -> option variable / work :=
+  | name s -> match book.get name s.variables with
+    | some v ->
+      let value := match ref v.value with
+        | some text -> some "${view text}"
+        | none      -> none
+      some (variable (value := value, exported := v.exported, fixed := v.fixed))
+    | none   -> none
+
+let {pub} restore : str -> option variable -> mut shell -> () / work :=
+  | name old s -> match old with
+    | some v -> book.put name v s.variables
+    | none   -> forget name s
+
+let {pub} forget : str -> mut shell -> () / work :=
+  | name s ->
+    let _ := book.drop_name name s.variables
+    ()
+
+// The value of IFS, which is a blank, a tab and a line feed if it is unset.
+let {pub} separators : ref shell -> string / work :=
+  | s -> match find "IFS" s with
+    | some text -> text
+    | none      -> " \t\n"
+
+// Text
+
+// The number that the digits make, or none if they are none or too large.
+let {pub} number : str -> option u32 / work :=
+  | ""   -> none
+  | text -> number_from text 0 0
+
+let number_from : str -> u32 -> u32 -> option u32 / work :=
+  | data i n when i < str.len data ->
+    let c := code_at data i
+    match letters.is_digit c with
+      | true when n < 214748364 -> number_from data (i + 1) (n * 10 + (c - 48))
+      | _                       -> none
+  | _ _ n -> some n
+
+// The start
+
+// A shell with the variables of its environment.
+let {pub} fresh : string -> shell / act :=
+  | name ->
+    shell (
+      variables  := book.fresh (),
+      functions  := book.fresh (),
+      aliases    := book.fresh (),
+      store      := tree.empty_store (),
+      parameters := vec.empty (),
+      name       := name,
+      flags      := 0,
+      status     := 0,
+      inner      := none,
+      pid        := with unsafe (c.getpid ()),
+      background := 0,
+      line       := 1,
+      leave      := staying,
+      loops      := 0,
+      calls      := 0,
+      tested     := 0,
+      subshell   := false,
+      option_at  := 0,
+      option_ind := "",
+      saved      := vec.empty (),
+      jobs       := vec.empty (),
+      traps      := vec.empty (),
+      deaf       := 0,
+      calm       := 0,
+      heard      := 0,
+      mask       := 0,
+      stale      := false,
+      lent_jobs  := false,
+      controls   := false,
+      last       := false,
+      special    := false,
+      terminal   := -1,
+      group      := 0,
+      in_trap    := none,
+    )
+
+// Takes the variables of the environment in.
+let {pub} take_environment : mut shell -> () / act :=
+  | s ->
+    let place := os.symbol "environ"
+    take_from (memory.load place) s
+
+let take_from : u64 -> mut shell -> () / act :=
+  | 0 _  -> ()
+  | at s -> match memory.load at with
+    | 0     -> ()
+    | entry ->
+      let text := os.string_at entry
+      match texts.pair (view text) with
+        | some (name, value) -> match letters.is_name (view name) with
+          | true  ->
+            put (view name) value s
+            mark true false (view name) s
+          | false -> ()
+        | none -> ()
+      take_from (at + 8) s

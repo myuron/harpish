@@ -1,0 +1,460 @@
+// Words: text, quotes and expansions.
+let env.package.book
+let env.package.(
+  book.(book),
+  builder.(builder, put),
+  letters.(escaped, in_name, is_digit, starts_name),
+  rows.(
+    act, attempt, bool, cons, decide_bool, err, fail, false, list, mem, mut, nil, none,
+    ok, oom, option, ref, some, state, str, string, true, u32, vec, work
+  ),
+  syntax.commands, syntax.source,
+  syntax.source.(broken, next, next_raw, reading, source, step, syntax_error),
+  syntax.tree,
+  syntax.tree.(part, use),
+)
+let env.package.builder
+let env.package.letters
+
+// Where a word stands, which says where it ends and what its quotes mean.
+let {pub} place := (
+  // A word of a command.
+  | bare
+  // The word in ${a-word}, and the same between double quotes.
+  | braced
+  | braced_double
+  | in_double
+  // A here-document, to the end of its text.
+  | in_document
+  // $((…)) with so many open parentheses.
+  | in_arithmetic
+)
+
+// The parts that were read so far, and the letters behind them.
+let heap_of := (
+  letters : builder,
+  found   : vec part,
+  open    : u32,
+)
+
+let {pub} word : place -> mut source -> list part / reading :=
+  | at s ->
+    let w := mut (
+      heap_of (letters := builder.fresh (), found := vec.empty (), open := 0)
+    )
+    scan at s w
+    flush w
+    gathered w.found nil
+
+let gathered : mut (vec part) -> list part -> list part / work :=
+  | found done -> match vec.pop found with
+    | some x -> gathered found (cons (x, done))
+    | none   -> done
+
+let flush : mut heap_of -> () / work :=
+  | w when 0 < vec.len w.letters.octets ->
+    let text := builder.text w.letters
+    vec.truncate 0 w.letters.octets
+    add (tree.literal text) w
+  | _                                   -> ()
+
+let add : part -> mut heap_of -> () / work :=
+  | x w -> match vec.push x w.found with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let add_part : part -> mut heap_of -> () / work :=
+  | x w ->
+    flush w
+    add x w
+
+// Goes past a byte, which goes into the text.
+let take_byte : u32 -> mut source -> mut builder -> () / act :=
+  | c s into ->
+    step s
+    put c into
+
+let take : u32 -> mut source -> mut heap_of -> () / reading :=
+  | c s w -> take_byte c s w.letters
+
+let scan : place -> mut source -> mut heap_of -> () / reading :=
+  | at s w ->
+    let c := next s
+    match ends at c w.open with
+      | true  -> ()
+      | false ->
+        read at c s w
+        scan at s w
+
+let ends : place -> u32 -> u32 -> bool :=
+  | bare c _            -> ends_word c
+  | braced 125 _        -> true
+  | braced_double 125 _ -> true
+  | in_double 34 _      -> true
+  | in_document 256 _   -> true
+  | in_arithmetic 41 0  -> true
+  | _ _ _               -> false
+
+// Blanks, line feeds, the end, and the letters of operators: & ( ) ; < > |
+let {pub} ends_word : u32 -> bool :=
+  | 32  -> true
+  | 9   -> true
+  | 10  -> true
+  | 256 -> true
+  | 38  -> true
+  | 40  -> true
+  | 41  -> true
+  | 59  -> true
+  | 60  -> true
+  | 62  -> true
+  | 124 -> true
+  | _   -> false
+
+// Single quotes and most backslashes have no meaning between double quotes.
+let is_double : place -> bool :=
+  | bare   -> false
+  | braced -> false
+  | _      -> true
+
+let read : place -> u32 -> mut source -> mut heap_of -> () / reading :=
+  | _ 256 s _ -> broken "a quote or an expansion has no end" s
+  | at 92 s w -> escape at s w
+  | at 36 s w -> dollar at s w
+  | at 96 s w ->
+    let line := s.line
+    step s
+    let text := mut (builder.fresh ())
+    until_backquote (is_double at) s text
+    add_part (tree.substitution (builder.text text)) w
+  | in_document 34 s w -> take 34 s w
+  | _ 34 s w  ->
+    step s
+    let inner := word in_double s
+    step s
+    add_part (tree.double inner) w
+  | at 39 s w -> match is_double at with
+    | true  -> take 39 s w
+    | false ->
+      step s
+      let text := mut (builder.fresh ())
+      single_quoted s text
+      add_part (tree.quoted (builder.text text)) w
+  | in_arithmetic 40 s w ->
+    w.open := w.open + 1
+    take 40 s w
+  | in_arithmetic 41 s w ->
+    w.open := w.open - 1
+    take 41 s w
+  | _ c s w -> take c s w
+
+let single_quoted : mut source -> mut builder -> () / reading :=
+  | s text ->
+    let c := next_raw s
+    match c with
+      | 256 -> broken "a single quote has no end" s
+      | 39  -> step s
+      | _   ->
+        take_byte c s text
+        single_quoted s text
+
+let escape : place -> mut source -> mut heap_of -> () / reading :=
+  | at s w ->
+    step s
+    let c := next_raw s
+    match is_double at with
+      | true  -> match is_escaped at c with
+        | true  -> take c s w
+        | false -> put 92 w.letters
+      | false -> match c with
+        | 256 -> put 92 w.letters
+        | _   ->
+          let text := mut (builder.fresh ())
+          take_byte c s text
+          rest_of_character s text
+          add_part (tree.quoted (builder.text text)) w
+
+// The letters before which a backslash goes away between double quotes: $ ` \ " }
+let is_escaped : place -> u32 -> bool :=
+  | _ 36              -> true
+  | _ 96              -> true
+  | _ 92              -> true
+  | in_document 34    -> false
+  | _ 34              -> true
+  | braced_double 125 -> true
+  | _ _               -> false
+
+// A character of several bytes stays whole.
+let rest_of_character : mut source -> mut builder -> () / reading :=
+  | s text -> match source.ahead 0 s with
+    | c when 128 ≤ c ∧ c < 192 ->
+      take_byte c s text
+      rest_of_character s text
+    | _                        -> ()
+
+let dollar : place -> mut source -> mut heap_of -> () / reading :=
+  | at s w ->
+    step s
+    let c := next s
+    match c with
+      | 123 ->
+        step s
+        add_part (in_braces (is_double at) s) w
+      | 40  ->
+        step s
+        let items := in_parentheses s
+        add_part items w
+      | 39 when is_double at = false ->
+        step s
+        let text := mut (builder.fresh ())
+        escaped_quoted s text
+        add_part (tree.quoted (builder.text text)) w
+      | _ when starts_name c = true  ->
+        let name := mut (builder.fresh ())
+        name_into false s name
+        add_part (plain_use (builder.text name)) w
+      | _ when is_digit c = true ∨ is_special c = true ->
+        step s
+        let name := mut (builder.fresh ())
+        put c name
+        add_part (plain_use (builder.text name)) w
+      | _                                              -> put 36 w.letters
+
+let plain_use : string -> part / work :=
+  | name ->
+    tree.parameter (name := name, use := tree.plain, colon := false, word := nil)
+
+// The parameters without a name: @ * # ? - $ !
+let is_special : u32 -> bool :=
+  | 64 -> true
+  | 42 -> true
+  | 35 -> true
+  | 63 -> true
+  | 45 -> true
+  | 36 -> true
+  | 33 -> true
+  | _  -> false
+
+let name_into : bool -> mut source -> mut builder -> () / reading :=
+  | digits s into ->
+    let c := next s
+    match in_name c ∧ (¬digits ∨ is_digit c) with
+      | true  ->
+        take_byte c s into
+        name_into digits s into
+      | false -> ()
+
+// ${ is behind us.
+let in_braces : bool -> mut source -> part / reading :=
+  | double s -> match next s with
+    | 35 -> match counts s with
+      | true  ->
+        step s
+        let name := parameter_name s
+        closed s
+        tree.parameter (name := name, use := tree.length, colon := false, word := nil)
+      | false -> used double (parameter_name s) s
+    | _  -> used double (parameter_name s) s
+
+// Whether # asks for a length. It does in ${#name}, and in ${#?} but not in ${#?word}.
+let counts : mut source -> bool / reading :=
+  | s ->
+    let second := source.glance 1 s
+    match is_special second with
+      | true  ->
+        let third := source.glance 2 s
+        decide_bool (third = 125)
+      | false -> in_name second
+
+let parameter_name : mut source -> string / reading :=
+  | s ->
+    let c    := next s
+    let name := mut (builder.fresh ())
+    match c with
+      | _ when starts_name c = true -> name_into false s name
+      | _ when is_digit c = true    -> name_into true  s name
+      | _ when is_special c = true  -> take_byte c s name
+      | _                           -> broken "a bad name in \${…}" s
+    builder.text name
+
+let closed : mut source -> () / reading :=
+  | s -> match next s with
+    | 125 -> step s
+    | _   -> broken "a bad expansion in \${…}" s
+
+// What stands behind the name: nothing, a sign with a word, or a pattern.
+let used : bool -> string -> mut source -> part / reading :=
+  | double name s ->
+    let first := next s
+    step s
+    match first with
+      | 125 -> plain_use name
+      | _   ->
+        let colon := decide_bool (first = 58)
+        let sign  := match colon with
+          | true  -> take_next s
+          | false -> first
+        let use := match sign with
+          | 45 -> tree.or_default
+          | 61 -> tree.or_assign
+          | 63 -> tree.or_error
+          | 43 -> tree.or_other
+          | 35 when colon = false -> tree.cut_start (doubled 35 s)
+          | 37 when colon = false -> tree.cut_end   (doubled 37 s)
+          | _                     -> broken "a bad expansion in \${…}" s
+        // A pattern has quotes of its own, also between double quotes.
+        let at := match double ∧ ¬(decide_bool (sign = 35 ∨ sign = 37)) with
+          | true  -> braced_double
+          | false -> braced
+        let rest := word at s
+        closed s
+        tree.parameter (name := name, use := use, colon := colon, word := rest)
+
+let take_next : mut source -> u32 / act :=
+  | s ->
+    let c := next s
+    step s
+    c
+
+let doubled : u32 -> mut source -> bool / reading :=
+  | c s ->
+    let d := next s
+    match decide_bool (d = c) with
+      | true  ->
+        step s
+        true
+      | false -> false
+
+// $( is behind us.
+let in_parentheses : mut source -> part / reading :=
+  | s -> match next s with
+    | 40 ->
+      let from := s.at
+      let line := s.line
+      step s
+      let sum := word in_arithmetic s
+      step s
+      match next s with
+        | 41  ->
+          step s
+          tree.arithmetic sum
+        | 256 -> broken "$(( has no end" s
+        // $((a); b) is a substitution that starts with a subshell.
+        | _   ->
+          s.at := from
+          s.line := line
+          substituted s
+    | _  -> substituted s
+
+let substituted : mut source -> part / reading :=
+  | s ->
+    // The here-documents around it wait for a line feed behind it.
+    let outer : vec source.waiting := mut (vec.empty ())
+    // The commands are read again when they run, with the aliases that there are then.
+    let aliases := mut (book.fresh ())
+    let from    := s.at
+    mem.swap outer   s.waiting
+    mem.swap aliases s.aliases
+    let found := with attempt syntax_error
+      commands.list_of s
+    mem.swap aliases s.aliases
+    mem.swap outer   s.waiting
+    match found with
+      | err why -> fail why
+      | ok _    -> match next s with
+        | 41 ->
+          let text := source.piece from s.at s
+          step s
+          tree.substitution text
+        | _  -> broken "$( has no end" s
+
+// `…`, whose text loses some of its backslashes before it is read as a script.
+let until_backquote : bool -> mut source -> mut builder -> () / reading :=
+  | double s text ->
+    let c := next_raw s
+    match c with
+      | 256 -> broken "a backquote has no end" s
+      | 96  -> step s
+      | 92  ->
+        step s
+        let d := next_raw s
+        match decide_bool (d = 36 ∨ d = 96 ∨ d = 92 ∨ (d = 34 ∧ double = true)) with
+          | true  -> take_byte d s text
+          | false -> put 92 text
+        until_backquote double s text
+      | _   ->
+        take_byte c s text
+        until_backquote double s text
+
+// Reads a here-document with the aliases and the store of the source around it.
+let {pub} document : str -> u32 -> mut source -> list part / reading :=
+  | text line s ->
+    let own := mut (source.of_text text line)
+    lend own s
+    let given := with attempt syntax_error
+      word in_document own
+    lend own s
+    match given with
+      | ok parts -> parts
+      | err why  -> fail why
+
+let lend : mut source -> mut source -> () / state :=
+  | own s ->
+    mem.swap own.aliases s.aliases
+    mem.swap own.store   s.store
+
+// $'…' with the escapes of C.
+let escaped_quoted : mut source -> mut builder -> () / reading :=
+  | s text ->
+    let c := next_raw s
+    match c with
+      | 256 -> broken "a quote has no end" s
+      | 39  -> step s
+      | 92  ->
+        step s
+        let d := next_raw s
+        step s
+        c_escape d s text
+        escaped_quoted s text
+      | _   ->
+        take_byte c s text
+        escaped_quoted s text
+
+let c_escape : u32 -> mut source -> mut builder -> () / reading :=
+  | c _ text when 0 < escaped c -> put (escaped c) text
+  | 101 _ text -> put 27 text
+  | 99 s text  ->
+    // \c? is 127, and \c\\ needs both backslashes.
+    let c := next_raw s
+    step s
+    match c with
+      | 63 -> put 127 text
+      | 92 -> take_byte 28 s text
+      | _  -> put (c & 31) text
+  | 120 s text -> add_number (digits 16 2 0 s) text
+  | c s text when 48 ≤ c ∧ c ≤ 55          -> add_number (digits 8 2 (c - 48) s) text
+  | c _ text when c = 92 ∨ c = 39 ∨ c = 34 -> put c text
+  | c _ text ->
+    put 92 text
+    put c  text
+
+// A byte above 127 is no character by itself. octets knows how to keep it.
+let add_number : u32 -> mut builder -> () / work :=
+  | 0 _                 -> ()
+  | n text when n < 128 -> put n text
+  | n text              -> builder.add_char (0x10ff00 + (n & 255)) text
+
+// At most so many digits more in the base.
+let digits : u32 -> u32 -> u32 -> mut source -> u32 / reading :=
+  | _ 0 n _ -> n
+  | base most n s ->
+    let value := letters.digit_value (next_raw s)
+    match value < base with
+      | true  ->
+        step s
+        digits base (most - 1) (n * base + value) s
+      | false -> n
+
+// The text of a word without quotes and expansions, as an option.
+let {pub} bare_text : ref (list part) -> option string / work :=
+  | (cons (tree.literal text, nil)) -> some "${text}"
+  | _                               -> none

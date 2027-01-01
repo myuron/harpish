@@ -1,0 +1,188 @@
+// Variables, options, parameters and aliases: export, readonly, unset, set, alias, unalias.
+let env.package.book
+let env.package.(
+  book.(no_names),
+  letters.(view),
+  operands.(each_word, holds, options, quote, say),
+  rows.(
+    act, bool, cons, decide_bool, false, list, mut, nil, none, option, ref, some, str,
+    string, true, u32, vec
+  ),
+  shell.(fault, run, shell),
+  texts.(pair, pieces),
+)
+let env.package.job
+let env.package.letters
+let env.package.operands
+let env.package.script
+let env.package.shell
+
+// export and readonly.
+let {pub} mark : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "p" words s with
+    | none -> ()
+    | some (_, at) ->
+      let name  := view words[0]
+      let fixed := decide_bool (name = "readonly")
+      match at < vec.len words with
+        | true  -> each_word at words (| word s -> mark_one fixed word s) s
+        | false ->
+          let names := mut (no_names ())
+          script.names_of (¬fixed) fixed names s
+          each_word 0 names (| word s -> show "${name} " word s) s
+
+let mark_one : bool -> str -> mut shell -> () / run :=
+  | fixed word s ->
+    let (key, value) := match pair word with
+      | some (name, value) -> (name, some value)
+      | none               -> ("${word}", none)
+    let name := view key
+    let good := letters.is_name name
+    match (good, value) with
+      | (false, _) -> fault 1 "${word}: no name of a variable" s
+      | (_, some value) ->
+        shell.assign name value s
+        shell.mark (¬fixed) fixed name s
+      | _               -> shell.mark (¬fixed) fixed name s
+
+// Variables without a value only show what they are.
+let show : string -> str -> mut shell -> () / act :=
+  | start name s -> match (shell.find name s, view start) with
+    | (some value, _) -> say "${start}${name}=${quote (view value)}\n" s
+    | (_, "")         -> ()
+    | _               -> say "${start}${name}\n" s
+
+let {pub} unset : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "fv" words s with
+    | none -> ()
+    | some (found, at) ->
+      let functions := holds "f" (view found)
+      each_word at words (| name s -> unset_one functions name s) s
+
+let unset_one : bool -> str -> mut shell -> () / run :=
+  | functions name s ->
+    let fixed := shell.is_fixed name s
+    match (functions, fixed) with
+      | (true, _) ->
+        let _ := book.drop_name name s.functions
+        ()
+      | (_, true) -> fault 1 "unset: ${name}: the variable is read-only" s
+      | _         -> shell.forget name s
+
+let {pub} set : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match vec.len words with
+    | 1 ->
+      let names := mut (no_names ())
+      script.names_of false false names s
+      each_word 0 names (| name s -> show "" name s) s
+    | _ -> match flags false 1 words s with
+      | none -> ()
+      | some (at, ends) -> match ends ∨ at < vec.len words with
+        | true  -> (
+          s.parameters := operands.rest_of at words;
+        )
+        | false -> ()
+
+// Takes the options of set, or of the shell itself at its start. The answer is where the
+// operands begin, and whether a "--" says so.
+let {pub} flags :
+  bool -> u32 -> ref (vec string) -> mut shell -> option (u32, bool) / run :=
+  | starting i words s when i < vec.len words ->
+    let word := view words[i]
+    let c    := letters.code_at word 0
+    match (word, c) with
+      | ("--", _) -> some (i + 1, true)
+      | ("-", _)  -> some (i + 1, starting)
+      | (_, c) when (c = 45 ∨ c = 43) ∧ 1 < str.len word ->
+        let on := decide_bool (c = 45)
+        match each_flag starting on word 1 i words s with
+          | some next -> flags starting next words s
+          | none      -> none
+      | _                                                -> some (i, false)
+  | _ i _ _ -> some (i, false)
+
+// The letters of one word. An o takes its name from the next word.
+let each_flag :
+  bool -> bool -> str -> u32 -> u32 -> ref (vec string) -> mut shell ->
+    option u32 / run :=
+  | starting on word k i words s when k < str.len word ->
+    let letter := letters.between word k (k + 1)
+    let c      := letters.code_at word k
+    match (c, shell.by_letter c) with
+      | (111, _) when i + 1 < vec.len words ->
+        match shell.by_name (view words[i + 1]) with
+          | some flag ->
+            turn flag on s
+            let next := each_flag starting on word (k + 1) (i + 1) words s
+            next
+          | none ->
+            fault 2 "${view words[i + 1]}: no such option" s
+            none
+      | (111, _) ->
+        show_options on (pieces 32 shell.names_in_order) s
+        some (i + 1)
+      | (_, some flag) when starting = true ∨ flag < shell.interactive ->
+        turn flag on s
+        each_flag starting on word (k + 1) i words s
+      | _ ->
+        fault 2 "-${letter}: no such option" s
+        none
+  | _ _ _ _ i _ _ -> some (i + 1)
+
+let turn : u32 -> bool -> mut shell -> () / act :=
+  | flag on s ->
+    shell.set_flag flag on s
+    match decide_bool (flag = shell.monitors) ∧ 0 < s.pid with
+      | true  -> job.control on s
+      | false -> ()
+
+let show_options : bool -> list string -> mut shell -> () / act :=
+  | _ nil _ -> ()
+  | plainly (cons (name, rest)) s ->
+    let is_on := match shell.by_name (view name) with
+      | some flag -> shell.has flag s
+      | none      -> false
+    let line := match (plainly, is_on) with
+      | (true, true)   -> "${name} on\n"
+      | (true, false)  -> "${name} off\n"
+      | (false, true)  -> "set -o ${name}\n"
+      | (false, false) -> "set +o ${name}\n"
+    say line s
+    show_options plainly rest s
+
+let {pub} alias : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    let at := operands.first_operand words
+    match at < vec.len words with
+      | true  -> each_word at words (| word s -> alias_one word s) s
+      | false ->
+        let names := mut (no_names ())
+        operands.copy_all 0 s.aliases.names names
+        each_word 0 names (| word s -> alias_one word s) s
+
+let alias_one : str -> mut shell -> () / run :=
+  | word s -> match pair word with
+    | some (name, value) when 0 < str.len (view name) ->
+      book.put (view name) value s.aliases
+    | _ ->
+      let known := match book.get word s.aliases with
+        | some text -> "${word}=${quote (view text)}\n"
+        | none      -> ""
+      match view known with
+        | "" -> fault 1 "alias: ${word}: no such alias" s
+        | _  -> say known s
+
+let {pub} unalias : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "a" words s with
+    | none -> ()
+    | some (found, at) -> match holds "a" (view found) with
+      | true  -> (
+        s.aliases := book.fresh ();
+      )
+      | false -> each_word at words (
+        | name s -> (
+          match book.drop_name name s.aliases with
+            | true  -> ()
+            | false -> fault 1 "unalias: ${name}: no such alias" s
+        )
+      ) s

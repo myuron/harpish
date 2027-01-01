@@ -1,0 +1,214 @@
+// The commands that the shell runs by itself, and the special ones among them.
+let env.package.(
+  book.(take_at),
+  letters.(view),
+  rows.(
+    attempt, err, fail, false, mut, none, ok, ref, some, str, string, true, u32, vec,
+    work
+  ),
+  shell.(fault, run, shell, stop),
+  syntax.source, sys.files,
+  texts.(pieces),
+)
+let env.package.commands
+let env.package.getopts
+let env.package.jobs
+let env.package.operands
+let env.package.place
+let env.package.printf
+let env.package.reads
+let env.package.run
+let env.package.script
+let env.package.search
+let env.package.settings
+let env.package.shell
+let env.package.tests
+
+// Runs the builtin with its words, of which the first one is its name.
+let {pub} call : str -> ref (vec string) -> mut shell -> () / run :=
+  | name words s ->
+    let before := s.status
+    let number := operands.number_of name
+    s.status := 0
+    match number with
+      // :
+      | 1  -> ()
+      // true
+      | 36 -> ()
+      // hash
+      | 22 -> ()
+      // false
+      | 32 -> (
+        s.status := 1;
+      )
+      // echo
+      | 31 -> printf.echo words s
+      // printf
+      | 33 -> printf.printf words s
+      // test
+      | 35 -> tests.test words s
+      // [
+      | 30 -> tests.test words s
+      // cd
+      | 18 -> place.cd words s
+      // pwd
+      | 34 -> place.pwd words s
+      // umask
+      | 27 -> place.umask words s
+      // read
+      | 25 -> reads.read words s
+      // getopts
+      | 21 -> getopts.getopts words s
+      // command
+      | 19 -> commands.command words s
+      // type
+      | 26 -> commands.types words s
+      // jobs
+      | 23 -> jobs.jobs words s
+      // fg
+      | 20 -> jobs.fg words s
+      // bg
+      | 17 -> jobs.bg words s
+      // wait
+      | 29 -> jobs.wait words s
+      // kill
+      | 24 -> jobs.kill words s
+      // times
+      | 13 -> jobs.times s
+      // trap
+      | 14 -> jobs.trap_words words s
+      | _  -> special_one number before words s
+
+let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
+  | number before words s -> match number with
+    // export
+    | 8  -> settings.mark words s
+    // readonly
+    | 9  -> settings.mark words s
+    // unset
+    | 15 -> settings.unset words s
+    // set
+    | 11 -> settings.set words s
+    // alias
+    | 16 -> settings.alias words s
+    // unalias
+    | 28 -> settings.unalias words s
+    // eval
+    | 5  ->
+      let from := operands.first_operand words
+      let text := operands.join " " (operands.rest_of from words)
+      s.status := before
+      script.text (view text) s
+    // exec
+    | 6  -> exec words s
+    // exit
+    | 7  ->
+      let usual := match s.in_trap with
+        | some n -> n
+        | none   -> before
+      let status := operands.count_of (operands.first_operand words) usual words s
+      fail (stop (ends := true, status := status))
+    // return
+    | 10 ->
+      let usual := match s.in_trap with
+        | some n -> n
+        | none   -> before
+      let status := operands.count_of (operands.first_operand words) usual words s
+      s.status := status
+      (
+        s.leave := shell.returning;
+      )
+    // break
+    | 3  ->
+      let n := depth words s
+      match n with
+        | 0 -> ()
+        | n -> (
+          s.leave := shell.breaking n;
+        )
+    // continue
+    | 4  ->
+      let n := depth words s
+      match n with
+        | 0 -> ()
+        | n -> (
+          s.leave := shell.going_on n;
+        )
+    // shift
+    | 12 ->
+      let n := operands.count_of (operands.first_operand words) 1 words s
+      match n ≤ vec.len s.parameters with
+        | false -> fault 1 "shift: not so many parameters" s
+        | true  -> drop_first n s
+    | _  ->
+      s.status := before
+      dot words s
+
+let exec : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    let from := operands.first_operand words
+    match from < vec.len words with
+      | false -> (
+        s.status := 0;
+      )
+      | true  ->
+        let words := mut (operands.rest_of from words)
+        let over  := with attempt stop
+          run.execute words s
+        match over with
+          | ok _    -> ()
+          | err why -> shell.give_up why.status s
+
+let drop_first : u32 -> mut shell -> () / work :=
+  | 0 _ -> ()
+  | n s ->
+    let _ := take_at 0 s.parameters
+    drop_first (n - 1) s
+
+// How many loops a break or a continue leaves, and 0 outside of all of them.
+let depth : ref (vec string) -> mut shell -> u32 / run :=
+  | words s ->
+    let n := operands.count_of (operands.first_operand words) 1 words s
+    match n with
+      | 0 ->
+        fault 2 "the number of loops is 0" s
+        0
+      | n when n ≤ s.loops -> n
+      | _                  -> s.loops
+
+// Runs the commands of a file here.
+let dot : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    let at := operands.first_operand words
+    match at < vec.len words with
+      | false -> fault 2 ".: no file" s
+      | true  ->
+        let name  := "${view words[at]}"
+        let slash := search.holds_slash (view name)
+        let path  := match slash with
+          | true  -> some "${name}"
+          | false ->
+            let path := shell.value_of "PATH" s
+            search.on_path false (view name) (pieces 58 (view path))
+        match path with
+          | none -> fault 1 "${name}: no such file" s
+          | some path -> match script.open (view path) s with
+            | none    -> fault 1 ".: not read" s
+            | some fd ->
+              let from := mut (source.of_file fd)
+              let line := s.line
+              s.calls := s.calls + 1
+              let over := with attempt stop
+                script.all from s
+              files.close fd
+              s.calls := s.calls - 1
+              s.line := line
+              match ref s.leave with
+                | shell.returning -> (
+                  s.leave := shell.staying;
+                )
+                | _               -> ()
+              match over with
+                | ok _    -> ()
+                | err why -> fail why
+// What builtins share
