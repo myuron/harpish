@@ -1,0 +1,306 @@
+// The sums of $((…)), with the numbers and operators of C.
+let env.package.letters
+let env.package.(
+  letters.(between, code_at, in_name, is_digit, view),
+  rows.(
+    bool, decide_bool, div, diverge, false, i64, mut, none, option, quot, ref, rem,
+    some, state, str, string, true, u32, u64, work
+  ),
+  shell.(refuse, run, shell),
+  texts.(trimmed),
+)
+let env.package.shell
+
+// What an operand is. A variable keeps its name, as it may get a value.
+let operand := (
+  | number i64
+  | named  string
+)
+
+let {pub} result_of : str -> mut shell -> i64 / run :=
+  | text s ->
+    let at    := mut (u32 0)
+    let given := whole text at true s
+    skip text at
+    match at < str.len text with
+      | true  -> bad text s
+      | false -> given
+
+let bad : str -> mut shell -> a / run :=
+  | text s -> refuse "${text}: a bad sum" s
+
+let whole : str -> mut u32 -> bool -> mut shell -> i64 / run :=
+  | text at live s ->
+    let first := choice text at live s
+    value_of first live s
+
+let peek : str -> ref u32 -> u32 :=
+  | text at ->
+    let c := code_at text (u32 at)
+    c
+
+let skip : str -> mut u32 -> () / state, diverge :=
+  | text at -> loop () with
+    | () -> match peek text at with
+      | c when c = 32 ∨ (9 ≤ c ∧ c ≤ 13) ->
+        at := at + 1
+        next ()
+      | _                                -> ()
+
+// a ? b : c, and assignments.
+let choice : str -> mut u32 -> bool -> mut shell -> operand / run :=
+  | text at live s ->
+    let left := binary text 1 at live s
+    skip text at
+    match peek text at with
+      | 63 ->
+        at := at + 1
+        let test := value_of left live s
+        let yes  := decide_bool (¬(test = 0))
+        let one  := whole text at (live ∧ yes) s
+        skip text at
+        match peek text at with
+          | 58 -> ()
+          | _  -> bad text s
+        at := at + 1
+        let other := choice text at (live ∧ ¬yes) s
+        let other := value_of other (live ∧ ¬yes) s
+        number (
+          match yes with
+            | true  -> one
+            | false -> other
+        )
+      | _  ->
+        let (operator, size) := operator_at text (u32 at)
+        let size := match operator with
+          | 61 -> u32 1
+          | _ when assigns operator = true ∧ code_at text (u32 at + size) = 61 ->
+            size + 1
+          | _                                                                  -> 0
+        match size with
+          | 0 -> left
+          | _ -> match left with
+            | number _   -> bad text s
+            | named name ->
+              at := at + size
+              let right := choice text at live s
+              let right := value_of right live s
+              match live with
+                | false -> number 0
+                | true  ->
+                  let given := match operator with
+                    | 61 -> right
+                    | _  ->
+                      let old := variable (view name) s
+                      applied operator old right s
+                  shell.assign (view name) "${given}" s
+                  number given
+
+// The operator at a place and its size. Two signs make one number, the first one times 256.
+let operator_at : str -> u32 -> (u32, u32) :=
+  | text at ->
+    let c := code_at text at
+    let d := code_at text (at + 1)
+    match c with
+      | c when d = c ∧ (c = 124 ∨ c = 38 ∨ c = 61 ∨ c = 60 ∨ c = 62) -> (c * 257, 2)
+      | c when d = 61 ∧ (c = 33 ∨ c = 60 ∨ c = 62) -> (c * 256 + d, 2)
+      | c -> (c, 1)
+
+// How tight the operator binds, from 1 on, or 0 if it does not stand between two operands.
+let tightness : u32 -> u32 :=
+  | 0x7c7c -> 1
+  | 0x2626 -> 2
+  | 124    -> 3
+  | 94     -> 4
+  | 38     -> 5
+  | 0x3d3d -> 6
+  | 0x213d -> 6
+  | 60     -> 7
+  | 62     -> 7
+  | 0x3c3d -> 7
+  | 0x3e3d -> 7
+  | 0x3c3c -> 8
+  | 0x3e3e -> 8
+  | 43     -> 9
+  | 45     -> 9
+  | 42     -> 10
+  | 47     -> 10
+  | 37     -> 10
+  | _      -> 0
+
+// Whether the operator can stand in front of a = that assigns.
+let assigns : u32 -> bool :=
+  | operator ->
+    let tight := tightness operator
+    2 < tight ∧ ¬(decide_bool (tight = 6 ∨ tight = 7))
+
+let binary : str -> u32 -> mut u32 -> bool -> mut shell -> operand / run :=
+  | text least at live s ->
+    let left := single text at live s
+    loop left with
+      | left ->
+        skip text at
+        let (operator, size) := operator_at text (u32 at)
+        let tight := tightness operator
+        match tight < least ∨ (
+          assigns operator ∧ decide_bool (code_at text (at + size) = 61)
+        ) with
+          | true  -> left
+          | false ->
+            at := at + size
+            let x       := value_of left live s
+            let goes_on := match operator with
+              | 0x7c7c -> live ∧ decide_bool (x = 0)
+              | 0x2626 -> live ∧ decide_bool (¬(x = 0))
+              | _      -> live
+            let right := binary text (tight + 1) at goes_on s
+            let y     := value_of right goes_on s
+            let given := match live with
+              | true  -> applied operator x y s
+              | false -> i64 0
+            next (number given)
+
+let truth : bool -> i64 :=
+  | true  -> 1
+  | false -> 0
+
+let applied : u32 -> i64 -> i64 -> mut shell -> i64 / run :=
+  | 0x7c7c x y _ -> truth (decide_bool (¬(x = 0 ∧ y = 0)))
+  | 0x2626 x y _ -> truth (decide_bool (¬(x = 0) ∧ ¬(y = 0)))
+  | 124 x y _    -> (x | y)
+  | 94 x y _     -> x ^ y
+  | 38 x y _     -> x & y
+  | 0x3d3d x y _ -> truth (decide_bool (x = y))
+  | 0x213d x y _ -> truth (decide_bool (¬(x = y)))
+  | 60 x y _     -> truth (decide_bool (x < y))
+  | 62 x y _     -> truth (decide_bool (y < x))
+  | 0x3c3d x y _ -> truth (decide_bool (x ≤ y))
+  | 0x3e3d x y _ -> truth (decide_bool (y ≤ x))
+  | 0x3c3c x y _ -> x << (y & 63)
+  | 0x3e3e x y _ -> x >> (y & 63)
+  | 43 x y _     -> x + y
+  | 45 x y _     -> x - y
+  | 42 x y _     -> x * y
+  | _ _ 0 s      -> refuse "a division by zero" s
+  // The greatest quotient does not fit, and the system would end the shell.
+  | 47 x (-1) _  -> 0 - x
+  | _ _ (-1) _   -> 0
+  | 47 x y _     -> quot x y
+  | _ x y _      -> rem x y
+
+let single : str -> mut u32 -> bool -> mut shell -> operand / run :=
+  | text at live s ->
+    skip text at
+    let c := peek text at
+    match c with
+      | 43  ->
+        at := at + 1
+        let x := single text at live s
+        number (value_of x live s)
+      | 45  ->
+        at := at + 1
+        let x := single text at live s
+        number (0 - value_of x live s)
+      | 126 ->
+        at := at + 1
+        let x := single text at live s
+        number (value_of x live s ^ (-1))
+      | 33  ->
+        at := at + 1
+        let x := single text at live s
+        let x := value_of x live s
+        number (truth (decide_bool (x = 0)))
+      | 40  ->
+        at := at + 1
+        let inner := choice text at live s
+        skip text at
+        match peek text at with
+          | 41 ->
+            at := at + 1
+            inner
+          | _  -> bad text s
+      | c when in_name c = true ->
+        let from := u32 at
+        let to   := loop from with
+          | i -> match in_name (code_at text i) with
+            | true  -> next (i + 1)
+            | false -> i
+        at := to
+        let word := between text from to
+        match is_digit c with
+          | true  -> match signed (view word) with
+            | some n -> number n
+            | none   -> bad text s
+          | false -> named word
+      | _                       -> bad text s
+
+let value_of : operand -> bool -> mut shell -> i64 / run :=
+  | (number n) _ _       -> n
+  | (named _)    false _ -> 0
+  | (named name) true  s -> variable (view name) s
+
+let variable : str -> mut shell -> i64 / run :=
+  | name s -> match shell.find name s with
+    | none when shell.has shell.no_unset s = true ->
+      refuse "${name}: the variable is not set" s
+    | none -> 0
+    | some text -> match signed (view text) with
+      | some n -> n
+      | none   -> refuse "${name}: its value is no number" s
+
+// The number that a text is, with a sign and blanks around it.
+let signed : str -> option i64 / work :=
+  | text ->
+    let text := trimmed text
+    let (minus, from) := sign_of (view text)
+    let (from, base) := base_at (view text) from
+    let (n, to, _) := digits (view text) from base
+    match str.len (view text) with
+      | 0 -> some 0
+      | size when to < size ∨ to ≤ from -> none
+      | _                               -> some (with_sign minus n)
+
+// The same in the decimal system, where no number is too large.
+let {pub} decimal : str -> option i64 / work :=
+  | text ->
+    let text := trimmed text
+    let (minus, from) := sign_of (view text)
+    let (n, to, over) := digits (view text) from 10
+    let most := match minus with
+      | true  -> u64 0x8000000000000000
+      | false -> 0x7fffffffffffffff
+    match over ∨ most < n ∨ to < str.len (view text) ∨ to ≤ from with
+      | true  -> none
+      | false -> some (with_sign minus n)
+
+let with_sign : bool -> u64 -> i64 :=
+  | minus n ->
+    let n := i64 (n & 0x7fffffffffffffff) | i64 (n >> 63) << 63
+    match minus with
+      | true  -> 0 - n
+      | false -> n
+
+// Whether a minus stands in front of the number, and where its digits start.
+let {pub} sign_of : str -> (bool, u32) :=
+  | text -> match code_at text 0 with
+    | 45 -> (true,  1)
+    | 43 -> (false, 1)
+    | _  -> (false, 0)
+
+// Where the digits really start, and what they count: 0x means 16, and 0 means 8.
+let {pub} base_at : str -> u32 -> (u32, u32) :=
+  | text from ->
+    let d := code_at text (from + 1)
+    match code_at text from with
+      | 48 when (d = 120 ∨ d = 88) ∧ from + 2 < str.len text -> (from + 2, 16)
+      | 48 -> (from, 8)
+      | _  -> (from, 10)
+
+// What the digits from a place on make, where they end, and whether it is too much.
+let {pub} digits : str -> u32 -> u32 -> (u64, u32, bool) / diverge :=
+  | text from base -> loop (from, u64 0, false) with
+    | (i, n, over) -> match letters.digit_value (code_at text i) with
+      | value when value < base ->
+        let more := n * u64 base + u64 value
+        next (i + 1, more, over ∨ div more (u64 base) < n)
+      | _                       -> (n, i, over)
