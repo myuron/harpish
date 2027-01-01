@@ -38,6 +38,8 @@ jobs:
             cd smoke
             lyr check
             lyr build
-            test "$(.work/dev/app/main)" = "Hello, smoke!"
+            # 代入にすると、プログラムが失敗で終わったときもここで止まる。
+            output=$(.work/dev/app/main)
+            test "$output" = "Hello, smoke!"
             lyr test
           '
