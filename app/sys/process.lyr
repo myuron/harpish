@@ -129,11 +129,12 @@ let {pub} respond : u32 -> response -> () / act :=
     let child    := child_signal ()
     let is_child := decide_bool (signal = child)
     let handler  := match how with
+      // Any function of C that does no harm.
       | _ when is_child = true -> os.symbol "getpid"
       | usual   -> 0
       | ignored -> 1
-      // Any function of C that does no harm.
-      | caught  -> os.symbol "getpid"
+      // It comes only while await lets it through, and then raises itself again.
+      | caught  -> os.symbol "raise"
     with unsafe
       let at := blank ()
       store at handler
@@ -206,6 +207,20 @@ let {pub} take : u64 -> u32 / act :=
     let got := load_u32 (at + 128)
     release at
     got
+
+// Waits until the descriptor has something to read, while only the signals of the set are
+// blocked. The answer is whether a signal came instead, which is among the arrived ones
+// then, if it has a command.
+let {pub} await : i32 -> u64 -> bool / act :=
+  | fd set when 0 ≤ fd ∧ fd < 1024 -> with unsafe
+    let at := blank ()
+    store (at + u64 (fd >> 6) * 8) (u64 1 << u64 (fd & 63))
+    store (at + 128) set
+    let given := c.pselect (fd + 1) at 0 0 0 (at + 128)
+    let why   := errno ()
+    release at
+    given < 0 ∧ decide_bool (why = 4)
+  | _ _ -> false
 
 let {pub} child_signal : () -> u32 / io :=
   | () -> choose (u32 17) 20

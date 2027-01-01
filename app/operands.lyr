@@ -47,8 +47,12 @@ let {pub} say : string -> mut shell -> () / act :=
   | text s -> match os.write_text 1 (view text) with
     | ok _    -> ()
     | err why ->
-      let why := os.message why
-      shell.complain "the output: ${why}" s
+      // One message is enough.
+      match s.status with
+        | 0 ->
+          let why := os.message why
+          shell.complain "the output: ${why}" s
+        | _ -> ()
       (
         s.status := 1;
       )
@@ -114,7 +118,7 @@ let {pub} count_of : u32 -> u32 -> ref (vec string) -> mut shell -> u32 / run :=
     | some n -> n
     | none   ->
       fault 2 "${nth 0 words}: ${nth at words}: no number" s
-      2
+      0
   | _ usual _ _ -> usual
 
 // The text in quotes if the shell would else read it in another way.

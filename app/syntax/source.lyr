@@ -12,7 +12,7 @@ let env.package.(
     act, alloc, arena, bool, bytes, decide_bool, effect, err, fail, false, i32, mut,
     none, ok, oom, ref, slice, some, str, string, true, u32, u64, u8, vec, work
   ),
-  syntax.tree, sys.os,
+  syntax.tree, sys.os, sys.process,
 )
 let env.package.builder
 let env.package.octets
@@ -30,7 +30,10 @@ let {pub} source := (
   // Show each line on the error stream, as set -v asks.
   shows : bool,
   // What to write before a line of a command that goes on, if somebody types it.
-  prompt  : string,
+  prompt : string,
+  // Whether a Ctrl-C takes back what somebody types, and whether one did.
+  breaks  : bool,
+  cut     : bool,
   splices : vec splice,
   // The text of an alias that ends with a blank lets the next word be an alias, too.
   eligible : bool,
@@ -81,6 +84,8 @@ let made : builder -> u32 -> i32 -> bool -> source / alloc :=
       seeks    := seeks,
       shows    := false,
       prompt   := "",
+      breaks   := false,
+      cut      := false,
       splices  := vec.empty (),
       eligible := false,
       waiting  := vec.empty (),
@@ -152,7 +157,7 @@ let reach : u32 -> mut source -> () / act :=
     | false -> ()
 
 let more : mut source -> bool / act :=
-  | s when s.fd < 0 -> false
+  | s when s.fd < 0 ∨ s.cut = true -> false
   | s ->
     match 0 < s.at ∧ 0 < str.len (view s.prompt) with
       | true  ->
@@ -160,7 +165,14 @@ let more : mut source -> bool / act :=
         ()
       | false -> ()
     let line : vec u8 := mut (vec.empty ())
-    match os.read_line s.seeks s.fd line with
+    loop s.breaks with
+      | false -> ()
+      | true  ->
+        let came := process.await s.fd (process.blocked () & 0xfffffffffffffffd)
+        let seen := process.arrived ()
+        s.cut := 0 < seen & 2
+        next (came ∧ ¬s.cut)
+    match ¬s.cut ∧ os.read_line s.seeks s.fd line with
       | true  ->
         match s.shows with
           | true  ->
@@ -234,6 +246,7 @@ let {pub} drop_text : mut source -> () / act :=
     vec.truncate 0 s.splices
     vec.truncate 0 s.waiting
     s.at := 0
+    s.cut := false
     (
       s.eligible := false;
     )

@@ -49,9 +49,17 @@ let {pub} step : mut source -> mut shell -> bool / run :=
     let next := with attempt syntax_error
       commands.next_command from
     lend from s
+    // Nothing is left of what was typed.
+    let cut := from.cut
+    match cut with
+      | true  ->
+        source.drop_text from
+        trap.check s
+      | false -> ()
     match next with
-      | err why -> shell.refuse "line ${why.line}: ${view why.reason}" s
-      | ok none -> false
+      | _ when cut = true -> true
+      | err why           -> shell.refuse "line ${why.line}: ${view why.reason}" s
+      | ok none           -> false
       | ok (some list) ->
         match has shell.reads_only s ∧ ¬(has shell.interactive s) with
           | true  -> ()

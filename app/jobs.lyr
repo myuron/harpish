@@ -235,7 +235,7 @@ let signal_of : str -> option u32 / act :=
       | none      -> by_name word
 
 let {pub} kill : ref (vec string) -> mut shell -> () / run :=
-  | words s when 1 < vec.len words ->
+  | words s ->
     let word := nth 1 words
     match word with
       | "-l" -> match 2 < vec.len words with
@@ -251,7 +251,6 @@ let {pub} kill : ref (vec string) -> mut shell -> () / run :=
       | _    -> match behind "-" word with
         | some name -> send_all name   2 words s
         | none      -> send_all "TERM" 1 words s
-  | _ s -> fault 2 "kill: no process" s
 
 let name_signal : str -> mut shell -> () / run :=
   | word s ->
@@ -273,9 +272,10 @@ let send_all : str -> u32 -> ref (vec string) -> mut shell -> () / run :=
       | words when from < vec.len words ∧ nth from words = "--" -> from + 1
       | _                                                       -> from
     match signal with
-      | some signal ->
+      | some signal when from < vec.len words ->
         each_word from words (| word s -> send (i32 (signal & 127)) word s) s
-      | none -> fault 2 "kill: ${name}: no such signal" s
+      | some _ -> fault 2 "kill: no process" s
+      | none   -> fault 2 "kill: ${name}: no such signal" s
 
 let send : i32 -> str -> mut shell -> () / run :=
   | signal word s ->

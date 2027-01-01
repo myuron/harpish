@@ -120,13 +120,8 @@ let enter : bool -> str -> bool -> mut shell -> () / run :=
         match shows with
           | true  -> say "${here}\n" s
           | false -> ()
-        set "OLDPWD" old  s
-        set "PWD"    here s
-
-let set : str -> string -> mut shell -> () / run :=
-  | name value s -> match shell.is_fixed name s with
-    | false -> shell.put name value s
-    | true  -> fault 1 "cd: ${name}: the variable is read-only" s
+        shell.give "OLDPWD" old  s
+        shell.give "PWD"    here s
 
 // The path without "." and "..". What a ".." follows has to be a directory.
 let clean : string -> list string -> option string / act :=
@@ -246,7 +241,10 @@ let permissions : str -> u32 -> u32 -> (u32, u32) / diverge :=
         | 117 -> rights >> 6 & 7
         | 103 -> rights >> 3 & 7
         | 111 -> rights & 7
-        | _   -> 8
+        // X, s and t.
+        | 88 when 0 < rights & 73           -> 1
+        | c when c = 88 ∨ c = 115 ∨ c = 116 -> 0
+        | _                                 -> 8
       match more with
         | 8 -> (found, i)
         | _ -> next (found | more, i + 1)

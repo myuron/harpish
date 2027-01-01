@@ -16,37 +16,38 @@ let env.package.run
 let env.package.search
 let env.package.shell
 
-// The path that finds all standard programs.
-let standard : () -> string / act :=
-  | () -> match search.runs "/run/current-system/sw/bin/sh" with
-    | true  -> "/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin"
-    | false -> "/usr/bin:/bin:/usr/sbin:/sbin"
-
 let {pub} command : ref (vec string) -> mut shell -> () / run :=
-  | words s -> match options "bpvV" words s with
+  | words s -> match options "pvV" words s with
     | none -> ()
     | some (found, from) ->
       let rest  := mut (operands.rest_of from words)
-      let old   := shell.copy_of "PATH" s
-      let plain := holds "p" (view found)
-      match plain with
-        | true  -> shell.put "PATH" (standard ()) s
-        | false -> ()
       let short := holds "v" (view found)
       let long  := holds "V" (view found)
-      let over  := with attempt shell.stop
-        match short ∨ long with
-          | true  -> each_word 0 rest (| name s -> describe long name s) s
-          | false -> run.invoke false false rest s
-      match plain with
-        | true  -> shell.restore "PATH" old s
-        | false -> ()
-      match over with
-        | ok _    -> ()
-        | err why -> fail why
+      s.standard := holds "p" (view found)
+      match short ∨ long with
+        | true  -> each_word 0 rest (| name s -> describe long name s) s
+        | false -> match vec.len rest with
+          | 0 -> ()
+          | _ -> run.invoke false false rest s
+      (
+        s.standard := false;
+      )
+
+// Whether the names stand for commands. The shell looks them up again each time.
+let {pub} hash : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "r" words s with
+    | none -> ()
+    | some (_, from) -> each_word from words (
+      | name s -> (
+        match meaning false name s with
+          | some _ -> ()
+          | none   -> shell.fault 1 "hash: ${name}: no such command" s
+      )
+    ) s
 
 let {pub} types : ref (vec string) -> mut shell -> () / run :=
-  | words s -> each_word 1 words (| name s -> describe true name s) s
+  | words s ->
+    each_word (operands.first_operand words) words (| name s -> describe true name s) s
 
 let describe : bool -> str -> mut shell -> () / run :=
   | long name s -> match (meaning long name s, long) with
@@ -67,7 +68,7 @@ let meaning : bool -> str -> ref shell -> option string / act :=
     let kind  := operands.kind_of name
     let found := match search.holds_slash name with
       | false -> search.find name s
-      | true  -> match search.runs name with
+      | true  -> match search.serves 1 name with
         | false -> none
         | true  -> match begins "/" name with
           | true  -> some "${name}"

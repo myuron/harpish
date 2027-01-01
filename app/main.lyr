@@ -1,12 +1,11 @@
 // harpish, a strictly conforming POSIX shell.
-let env.core.num.(i32)
 let env.package.(
   sys.files.(is_terminal),
   book.(no_names, nth, push),
   letters.(view),
   rows.(
-    act, attempt, bool, err, fail, false, mut, none, ok, ref, some, str, string, true,
-    u32, u64, unsafe, vec, work
+    act, attempt, bool, err, fail, false, i32, mut, none, ok, ref, some, str, string,
+    true, u32, u64, unsafe, vec, work
   ),
   shell.(
     from_input, has, interactive, monitors, restore, run, set_flag, shell, stop,
@@ -133,6 +132,7 @@ let start : ref (vec string) -> mut shell -> () / run :=
         take_parameters at words s
         greet types s
         let from := mut (source.of_file 0)
+        from.breaks := types
         match types with
           | false -> script.all from s
           // Reads what somebody types. An error ends only the commands that had it.
@@ -153,6 +153,7 @@ let start : ref (vec string) -> mut shell -> () / run :=
                   s.tested := 0
                   s.loops := 0
                   s.calls := 0
+                  s.standard := false
                   s.leave := shell.staying
                   next ()
 

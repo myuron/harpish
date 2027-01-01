@@ -208,9 +208,7 @@ let dollar : place -> mut source -> mut heap_of -> () / reading :=
         step s
         let text := mut (builder.fresh ())
         escaped_quoted s text
-        let raw : vec u8 := mut (vec.empty ())
-        octets.bytes_of (builder.view text) raw
-        add_part (quoted (octets.text_of (vec.view raw))) w
+        add_part (quoted (octets.whole (builder.text text))) w
       | _ when starts_name c = true  ->
         let name := mut (builder.fresh ())
         name_into false s name
@@ -441,9 +439,10 @@ let c_escape : u32 -> mut source -> mut builder -> () / reading :=
 
 // A byte above 127 is no character by itself. octets knows how to keep it.
 let add_number : u32 -> mut builder -> () / work :=
-  | 0 _                 -> ()
-  | n text when n < 128 -> put n text
-  | n text              -> builder.add_char (0x10ff00 + (n & 255)) text
+  | n text -> match n & 255 with
+    | 0              -> ()
+    | n when n < 128 -> put n text
+    | n              -> builder.add_char (0x10ff00 + n) text
 
 // At most so many digits more in the base.
 let digits : u32 -> u32 -> u32 -> mut source -> u32 / reading :=

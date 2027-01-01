@@ -13,6 +13,7 @@ let env.package.(
   sys.c, sys.files, sys.memory, sys.os, sys.process,
 )
 let env.package.letters
+let env.package.octets
 let env.package.texts
 
 // Leaves every command that runs. The shell ends if it has to, and else only an
@@ -48,8 +49,9 @@ let {pub} shell := (
   tested   : u32,
   subshell : bool,
   // Where getopts goes on in a parameter with several options.
-  option_at  : u32,
-  option_ind : string,
+  option_at : u32,
+  // Whether commands come from the standard directories, as command -p wants.
+  standard : bool,
   // The copies of descriptors that redirections took away.
   saved : vec saved,
   jobs  : vec job,
@@ -268,11 +270,24 @@ let {pub} assign : str -> string -> mut shell -> () / run :=
     | true  -> refuse "${name}: the variable is read-only" s
     | false -> put name value s
 
+// The same for a builtin, which an error ends as any other one of it does.
+let {pub} give : str -> string -> mut shell -> () / run :=
+  | name value s -> match (letters.is_name name, is_fixed name s) with
+    | (false, _) -> fault 2 "${name}: no name of a variable"     s
+    | (_, true)  -> fault 2 "${name}: the variable is read-only" s
+    | _          -> put name value s
+
 // The same without a test.
 let {pub} put : str -> string -> mut shell -> () / work :=
   | name value s ->
+    match name with
+      | "OPTIND" -> (
+        s.option_at := 0;
+      )
+      | _        -> ()
     let (exported, fixed) := marks name s
     let exported := exported ∨ has all_exported s
+    let value    := octets.whole value
     restore name (
       some (variable (value := some value, exported := exported, fixed := fixed))
     ) s
@@ -357,7 +372,7 @@ let {pub} fresh : string -> shell / act :=
       tested     := 0,
       subshell   := false,
       option_at  := 0,
-      option_ind := "",
+      standard   := false,
       saved      := vec.empty (),
       jobs       := vec.empty (),
       traps      := vec.empty (),

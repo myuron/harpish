@@ -1,5 +1,6 @@
 // read.
 let env.package.(
+  sys.process.(await),
   sys.os.(read_some),
   book.(nth, push),
   builder.(builder),
@@ -12,23 +13,32 @@ let env.package.expand
 let env.package.letters
 let env.package.octets
 let env.package.shell
+let env.package.trap
 
 let {pub} read : ref (vec string) -> mut shell -> () / run :=
   | words s ->
-    // -d takes the next word, or the rest of its own.
-    let (raw, until, at) := loop (false, u8 10, 1) with
-      | (raw, until, i) -> match nth i words with
-        | "-r" -> next (true, until, i + 1)
-        | "--" -> (raw, until, i + 1)
-        | "-d" when i + 1 < vec.len words ->
-          let c := letters.code_at (nth (i + 1) words) 0
-          next (raw, u8 (c & 255), i + 2)
-        | _                               -> (raw, until, i)
+    // The letters of the options one by one. -d takes the next word, or the rest of its own.
+    let (raw, until, at) := loop (false, u8 10, u32 1, u32 0) with
+      | (raw, until, i, k) ->
+        let c := letters.code_at (nth i words) k
+        let d := letters.code_at (nth i words) (k + 1)
+        let e := letters.code_at (nth (i + 1) words) 0
+        match (k, c) with
+          | (0, 45)  -> next (raw, until, i, 1)
+          | (0, _)   -> (raw, until, i)
+          | (1, 0)   -> (raw, until, i)
+          | (1, 45)  -> (raw, until, i + 1)
+          | (_, 0)   -> next (raw, until, i + 1, 0)
+          | (_, 114) -> next (true, until, i, k + 1)
+          | (_, 100) -> match d with
+            | 0 -> next (raw, u8 (e & 255), i + 2, 0)
+            | d -> next (raw, u8 (d & 255), i + 1, 0)
+          | _        -> (raw, until, 0xffffffff)
     match at < vec.len words with
-      | false -> fault 2 "read: no variable" s
+      | false -> fault 2 "read: no variable, or no such option" s
       | true  ->
         let data : vec u8 := mut (vec.empty ())
-        let ended := line raw until data
+        let ended := line raw until data s
         let text  := octets.text_of (vec.view data)
         let found : vec u32 := mut (vec.empty ())
         loop 0 with
@@ -62,7 +72,7 @@ let {pub} read : ref (vec string) -> mut shell -> () / run :=
                 builder.add_char (at_place i found & 0x7fffffff) value
                 next (i + 1)
               | _               -> ()
-            shell.assign (nth n words) (builder.text value) s
+            shell.give (nth n words) (builder.text value) s
             next (n + 1, after)
           | _                                -> ()
         match ended with
@@ -72,30 +82,37 @@ let {pub} read : ref (vec string) -> mut shell -> () / run :=
           )
 
 // Takes bytes up to the delimiter, and none behind it. false says that the input ended.
-let line : bool -> u8 -> mut (vec u8) -> bool / act :=
-  | raw until data -> loop () with
-    | () -> match read_some 0 1 data with
-      | err 4 -> next ()
-      | ok 1  ->
-        let last := vec.len data - 1
-        match last < vec.len data with
-          | false -> false
-          | true  -> match data[last] with
-            | 92 when raw = false -> match read_some 0 1 data with
-              | ok 1 when last + 1 < vec.len data ->
-                // A line goes on behind a backslash.
-                match data[last + 1] with
-                  | 10 -> vec.truncate last data
-                  | _  -> ()
-                next ()
-              | _ ->
+let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / run :=
+  | raw until data s -> loop () with
+    | () ->
+      // The commands of signals run at once.
+      loop await 0 s.mask with
+        | false -> ()
+        | true  ->
+          trap.check s
+          next (await 0 s.mask)
+      match read_some 0 1 data with
+        | err 4 -> next ()
+        | ok 1  ->
+          let last := vec.len data - 1
+          match last < vec.len data with
+            | false -> false
+            | true  -> match data[last] with
+              | 92 when raw = false -> match read_some 0 1 data with
+                | ok 1 when last + 1 < vec.len data ->
+                  // A line goes on behind a backslash.
+                  match data[last + 1] with
+                    | 10 -> vec.truncate last data
+                    | _  -> ()
+                  next ()
+                | _ ->
+                  vec.truncate last data
+                  false
+              | c when c = until    ->
                 vec.truncate last data
-                false
-            | c when c = until    ->
-              vec.truncate last data
-              true
-            | _                   -> next ()
-      | _     -> false
+                true
+              | _                   -> next ()
+        | _     -> false
 
 let protected : u32 := 0x80000000
 

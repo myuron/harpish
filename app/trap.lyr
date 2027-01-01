@@ -4,10 +4,10 @@ let env.package.(
   book.(push),
   letters.(view),
   rows.(
-    act, bool, decide_bool, false, mem, mut, none, option, ref, some, state, str,
+    act, bool, decide_bool, fail, false, mem, mut, none, option, ref, some, state, str,
     string, true, u32, u64, vec, work
   ),
-  shell.(run, shell, staying, stop),
+  shell.(run, shell, staying, stop, tell),
   sys.process,
 )
 let env.package.run
@@ -27,7 +27,13 @@ let {pub} check : mut shell -> () / run :=
 // Runs the command of one signal. $? is the same before and after.
 let {pub} fire : u32 -> mut shell -> () / run :=
   | signal s -> match command_of signal s with
-    | none -> ()
+    // An interactive shell leaves what it does.
+    | none -> match signal with
+      | 2 ->
+        tell "\n"
+        s.status := 386
+        fail (stop (ends := false, status := 386))
+      | _ -> ()
     | some text when 0 < str.len (view text) ->
       let status := s.status
       let outer  := s.in_trap
@@ -65,9 +71,6 @@ let {pub} set : u32 -> option string -> mut shell -> () / act :=
       | some text when 0 < str.len (view text) -> caught
       | some _ -> ignored
       | none   -> usual_of signal s
-    s.heard := match how with
-      | caught -> (s.heard | bit)
-      | _      -> s.heard & (bit ^ 0xffffffffffffffff)
     match signal < vec.len s.traps with
       | true  -> (
         s.traps[signal] := command;
@@ -75,13 +78,21 @@ let {pub} set : u32 -> option string -> mut shell -> () / act :=
       | false -> ()
     match signal with
       | 0 -> ()
-      | _ ->
-        respond signal how
-        block (s.mask | s.heard)
+      | _ -> answer how signal s
+
+let answer : process.response -> u32 -> mut shell -> () / act :=
+  | how signal s ->
+    let bit := process.bit signal
+    s.heard := match how with
+      | caught -> (s.heard | bit)
+      | _      -> s.heard & (bit ^ 0xffffffffffffffff)
+    respond signal how
+    block (s.mask | s.heard)
 
 // What a signal without a trap does. An interactive shell does not die of some.
 let usual_of : u32 -> ref shell -> process.response / act :=
   | signal s -> match decide_bool (¬((s.deaf | s.calm) & process.bit signal = 0)) with
+    | true when signal = 2 ∧ s.deaf & 2 = 0 -> caught
     | true  -> ignored
     | false -> usual
 
@@ -133,7 +144,7 @@ let {pub} calm : bool -> u64 -> mut shell -> () / act :=
             | false -> s.calm & (bit ^ 0xffffffffffffffff)
           match command_of signal s with
             | some _ -> ()
-            | none   -> respond signal (usual_of signal s)
+            | none   -> answer (usual_of signal s) signal s
       next (signal + 1)
 
 // TERM, INT and QUIT.

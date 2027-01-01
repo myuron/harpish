@@ -3,8 +3,8 @@ let env.package.(
   sys.files.(may),
   letters.(view),
   rows.(
-    act, bool, cons, diverge, false, list, nil, none, option, ref, some, str, string,
-    true, work
+    act, bool, cons, diverge, false, i32, list, nil, none, option, ref, some, str,
+    string, true, work
   ),
   shell.(shell),
   sys.files,
@@ -15,28 +15,30 @@ let env.package.shell
 // The program that runs for a name, or none.
 let {pub} find : str -> ref shell -> option string / act :=
   | name s ->
-    let path := shell.value_of "PATH" s
-    on_path true name (pieces 58 (view path))
+    let path := match s.standard with
+      | false -> shell.value_of "PATH" s
+      | true  -> match serves 1 "/run/current-system/sw/bin/sh" with
+        | true  -> "/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin"
+        | false -> "/usr/bin:/bin:/usr/sbin:/sbin"
+    on_path 1 name (view path)
 
-// The first file with the name in the directories that is a program, or that can be read.
-let {pub} on_path : bool -> str -> ref (list string) -> option string / act :=
-  | _ _ nil -> none
-  | program name (cons (place, rest)) ->
-    let path := in_place (view place) name
-    let good := match program with
-      | true  -> runs (view path)
-      | false -> may 4 (view path)
-    match good with
-      | true  -> some path
-      | false -> on_path program name rest
+// The first file with the name in the directories that this process may run (1) or read (4).
+let {pub} on_path : i32 -> str -> str -> option string / act :=
+  | what name paths -> loop pieces 58 paths with
+    | nil -> none
+    | (cons (place, rest)) ->
+      let path := in_place (view place) name
+      match serves what (view path) with
+        | true  -> some path
+        | false -> next rest
 
 let {pub} in_place : str -> str -> string / work :=
   | "" name    -> "./${name}"
   | place name -> "${place}/${name}"
 
-let {pub} runs : str -> bool / act :=
-  | path -> match files.look true path with
-    | some f when files.is_regular f = true -> may 1 path
+let {pub} serves : i32 -> str -> bool / act :=
+  | what path -> match files.look true path with
+    | some f when files.is_regular f = true -> may what path
     | _                                     -> false
 
 let {pub} holds_slash : str -> bool / diverge :=

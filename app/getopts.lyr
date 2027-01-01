@@ -5,7 +5,7 @@ let env.package.(
   rows.(
     decide_bool, false, mut, none, option, ref, some, str, string, true, u32, vec, work
   ),
-  shell.(assign, complain, fault, run, shell),
+  shell.(complain, fault, give, run, shell),
   texts.(begins, seek),
 )
 let env.package.letters
@@ -13,18 +13,13 @@ let env.package.operands
 let env.package.shell
 
 let {pub} getopts : ref (vec string) -> mut shell -> () / run :=
+  | words s when 1 < vec.len words ∧ nth 1 words = "--" ->
+    getopts (operands.rest_of 1 words) s
   | words s when 2 < vec.len words ->
-    let index := match shell.find "OPTIND" s with
-      | some text ->
-        match decide_bool (view text = view s.option_ind) with
-          | true  -> ()
-          | false -> (
-            s.option_at := 0;
-          )
-        match shell.number (view text) with
-          | some n when 0 < n -> n
-          | _                 -> 1
-      | none -> 1
+    let text  := shell.value_of "OPTIND" s
+    let index := match shell.number (view text) with
+      | some n when 0 < n -> n
+      | _                 -> 1
     // The operands behind the variable, or else the parameters.
     let given := mut (no_names ())
     match 3 < vec.len words with
@@ -53,12 +48,11 @@ let answer :
   str -> option string -> u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
   | found value index at words s ->
     let name := text_at 2 words
-    assign (view name) "${found}" s
+    give (view name) "${found}" s
     match value with
-      | some value -> assign "OPTARG" value s
+      | some value -> give "OPTARG" value s
       | none       -> shell.forget "OPTARG" s
-    assign "OPTIND" "${index}" s
-    s.option_ind := "${index}"
+    give "OPTIND" "${index}" s
     (
       s.option_at := at;
     )

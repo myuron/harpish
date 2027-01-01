@@ -28,6 +28,7 @@ let env.package.tests
 let {pub} call : str -> ref (vec string) -> mut shell -> () / run :=
   | name words s ->
     let before := s.status
+    s.standard := false
     let number := operands.number_of name
     s.status := 0
     match number with
@@ -36,7 +37,7 @@ let {pub} call : str -> ref (vec string) -> mut shell -> () / run :=
       // true
       | 36 -> ()
       // hash
-      | 22 -> ()
+      | 22 -> commands.hash words s
       // false
       | 32 -> (
         s.status := 1;
@@ -107,14 +108,15 @@ let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
         | some n -> n
         | none   -> before
       let status := operands.count_of (operands.first_operand words) usual words s
-      fail (stop (ends := true, status := status))
+      // Behind an error the status is set.
+      fail (stop (ends := true, status := s.status | status))
     // return
     | 10 ->
       let usual := match s.in_trap with
         | some n -> n
         | none   -> before
       let status := operands.count_of (operands.first_operand words) usual words s
-      s.status := status
+      s.status := s.status | status
       (
         s.leave := returning;
       )
@@ -139,7 +141,11 @@ let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
       let n := operands.count_of (operands.first_operand words) 1 words s
       match n ≤ vec.len s.parameters with
         | false -> fault 1 "shift: not so many parameters" s
-        | true  -> drop_first n s
+        | true  -> loop n with
+          | 0 -> ()
+          | n ->
+            let _ := take_at 0 s.parameters
+            next (n - 1)
     | _  ->
       s.status := before
       dot words s
@@ -158,12 +164,6 @@ let exec : ref (vec string) -> mut shell -> () / run :=
         match over with
           | ok _    -> ()
           | err why -> shell.give_up why.status s
-
-let drop_first : u32 -> mut shell -> () / work :=
-  | 0 _ -> ()
-  | n s ->
-    let _ := take_at 0 s.parameters
-    drop_first (n - 1) s
 
 // How many loops a break or a continue leaves, and 0 outside of all of them.
 let depth : ref (vec string) -> mut shell -> u32 / run :=
@@ -189,7 +189,7 @@ let dot : ref (vec string) -> mut shell -> () / run :=
           | true  -> some "${name}"
           | false ->
             let path := shell.value_of "PATH" s
-            search.on_path false (view name) (pieces 58 (view path))
+            search.on_path 4 (view name) (view path)
         match path with
           | none -> fault 1 "${name}: no such file" s
           | some path -> match script.open (view path) s with

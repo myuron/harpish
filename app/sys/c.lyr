@@ -643,6 +643,23 @@ let {pub} sigpending : u64 -> i32 / unsafe := match env.target.name with
       failure    := "infallible"
     )
 
+let {pub} pselect : i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe :=
+  match env.target.name with
+    | "x64_linux"     ->
+      foreign (
+        symbol     := "pselect",
+        target     := "x86_64-linux-none",
+        convention := "sysv64",
+        failure    := "infallible"
+      )
+    | "aarch64_macos" ->
+      foreign (
+        symbol     := "pselect",
+        target     := "aarch64-macos",
+        convention := "aapcs64",
+        failure    := "infallible"
+      )
+
 let {pub} sigwait : u64 -> u64 -> i32 / unsafe := match env.target.name with
   | "x64_linux"     ->
     foreign (

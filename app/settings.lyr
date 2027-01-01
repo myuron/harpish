@@ -41,7 +41,7 @@ let mark_one : bool -> str -> mut shell -> () / run :=
     match (good, value) with
       | (false, _) -> fault 1 "${word}: no name of a variable" s
       | (_, some value) ->
-        shell.assign name value s
+        shell.give name value s
         shell.mark (¬fixed) fixed name s
       | _               -> shell.mark (¬fixed) fixed name s
 

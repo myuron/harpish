@@ -47,6 +47,15 @@ let has_private : bytes -> u32 -> bool / diverge :=
     | _   -> has_private data (i + 1)
   | _ _ -> false
 
+// The text with the characters that its single bytes make together.
+let {pub} whole : string -> string / work :=
+  | text -> match has_private (str.bytes (string.view text)) 0 with
+    | false -> text
+    | true  ->
+      let data : vec u8 := mut (vec.empty ())
+      bytes_of (string.view text) data
+      text_of (vec.view data)
+
 // How many bytes the character at i has, or 0 if none is there.
 let character : bytes -> u32 -> u32 :=
   | data i when i < slice.len data ->
