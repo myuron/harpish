@@ -18,7 +18,7 @@ let env.package.(
   texts.(
     add_char, among, begins, between, builder, char_at, cut, digit_value, escaped,
     extent, fresh, full, in_name, is_digit, is_name, name_end, octet, pieces, put, seek,
-    starts_name, view, whole,
+    starts_name, swapped, view, whole,
   ),
 )
 let env.package.rows
@@ -57,11 +57,12 @@ let scan := (
   fixed : u32    := 0,
   // The quote that is open at the end of the word, or 0.
   quote : u32 := 0,
-  // How many ` are open around it, which take a backslash away from some characters.
-  ticks : u32 := 0,
+  // Whether it stands between `.
+  ticked := false,
   // How deep the commands lie in others.
   depth : u32 := 0,
-  // The ends of the here-documents that begin behind the next line feed.
+  // The ends of the here-documents that begin behind the next line feed, with a - in front
+  // if tabs may stand in front of them, and else a blank.
   ends : list string := nil,
 )
 
@@ -76,8 +77,6 @@ let {pub} offer := (
   // Where in the line the rest of a name goes, and the quote that is open there, or 0.
   from  : u32,
   quote : u32,
-  // Whether the word stands between `.
-  ticked : bool,
   // Whether the name starts a word, so that some characters need a backslash.
   starts : bool,
 )
@@ -119,6 +118,11 @@ let {pub} offered :
             | _ when run   -> runs_or_holds (view "${place}${name}")
             | _            -> true
         ) names
+    // Between ` a character may lose its backslash before it means something, and quotes may
+    // not be what they seem. So there are only names that need neither.
+    match s.ticked with
+      | true  -> retain (| name -> is_plain (view name)) names
+      | false -> ()
     sort_unstable by_text names
     dedup same names
     // After an INT some names may be missing.
@@ -128,13 +132,12 @@ let {pub} offered :
       | _ when called_off -> none
       | _ -> some (
         offer (
-          names  := names,
-          typed  := size - slash,
-          place  := "${cut word 0 slash}",
-          files  := files,
-          from   := s.at - extent before,
-          quote  := s.quote,
-          ticked := 0 < s.ticks,
+          names := names,
+          typed := size - slash,
+          place := "${cut word 0 slash}",
+          files := files,
+          from  := s.at - extent before,
+          quote := s.quote,
           // A ~ counts behind a colon, too, in the value of a variable.
           starts := decide_bool (size = 0 ∨ octet word (size - 1) = 58),
         )
@@ -228,28 +231,18 @@ let copy_names : ref (vec string) -> mut (vec string) -> () / work :=
 let {pub} rest_of : ref offer -> str -> string / work :=
   | o name ->
     let rest := protected o.quote o.starts (cut name o.typed (extent name))
-    match o.ticked with
+    // A = would make a variable of a command.
+    match o.quote < 1 ∧ ¬o.files with
+      | true  -> swapped 61 "\\=" (view rest)
       | false -> rest
-      | true  -> between_ticks (view rest)
 
-// The characters that lose a backslash in front of them between `, or may lose it.
-let ticklish := "$`\\\""
-
-// The text so that it is the same again when the shell has read what stands between `.
-let between_ticks : str -> string / work :=
-  | text ->
-    let into := mut (fresh ())
-    loop 0 with
-      | i when i < extent text ->
-        let c := octet text i
-        match c with
-          | 96 -> put 92 into
-          | 92 when among ticklish (octet text (i + 1)) -> put 92 into
-          | _                                           -> ()
-        put c into
-        next (i + 1)
-      | _                      -> ()
-    texts.text into
+// Whether the name means itself in any place.
+let is_plain : str -> bool / work :=
+  | name -> loop 0 with
+    | i when i < extent name -> match octet name i with
+      | c when in_name c ∨ 127 < c ∨ among "-./,+@%:" c -> next (i + 1)
+      | _                                               -> false
+    | _                      -> true
 
 // The name as a word of its own, which has nothing that could change the terminal.
 let {pub} shown : str -> string / work :=
@@ -284,7 +277,9 @@ let protected : u32 -> bool -> str -> string / work :=
     loop 0 with
       | i when i < extent text ->
         let (c, size) := char_at text i
-        let turns := (0x2029 < c ∧ c < 0x202f) ∨ (0x2065 < c ∧ c < 0x206a)
+        let turns := decide_bool (c = 0x61c ∨ c = 0x200e ∨ c = 0x200f)
+          ∨ (0x2029 < c ∧ c < 0x202f)
+          ∨ (0x2065 < c ∧ c < 0x206a)
         match c < 32 ∨ (126 < c ∧ c < 160) ∨ turns ∨ 0x10ff7f < c with
           | true  ->
             quote_mark quote into
@@ -371,7 +366,10 @@ let commands_in : str -> u32 -> ref known -> mut scan -> () / act :=
           s.at := s.at + 2
           next (first, file)
         | 35 ->
-          let stop := line_end text s.at
+          let line := line_end text s.at
+          let stop := match seek 96 s.at text with
+            | some tick when s.ticked ∧ tick < line -> tick
+            | _                                     -> line
           match s.stop ≤ stop with
             | true  -> finish nothing s
             | false ->
@@ -379,7 +377,9 @@ let commands_in : str -> u32 -> ref known -> mut scan -> () / act :=
               next (first, file)
         | 10 ->
           step s
-          documents text s
+          match s.ticked ∧ has_ends s with
+            | true  -> finish nothing s
+            | false -> documents text s
           next (true, false)
         | 40 ->
           step s
@@ -391,9 +391,10 @@ let commands_in : str -> u32 -> ref known -> mut scan -> () / act :=
           match here with
             | false -> next (first, true)
             | true  ->
+              let kind := pick (decide_bool (octet text (s.at - 1) = 45)) "-" " "
               blanks text s
               let _ := word text close 2 known s
-              s.ends := cons ("${s.text}", mem.replace s.ends nil)
+              s.ends := cons ("${kind}${s.text}", mem.replace s.ends nil)
               next (first, false)
         | _ when among " \t" c ->
           step s
@@ -459,10 +460,15 @@ let documents : str -> mut scan -> () / act :=
             | false -> ()
       next rest
 
+let has_ends : ref scan -> bool :=
+  | s -> match ref s.ends with
+    | nil -> false
+    | _   -> true
+
 let ends_document : str -> str -> bool / diverge :=
-  | line wanted -> loop 0 with
-    | i when octet line i = 9 -> next (i + 1)
-    | i -> decide_bool (cut line i (extent line) = wanted)
+  | line mark -> loop 0 with
+    | i when octet line i = 9 ∧ octet mark 0 = 45 -> next (i + 1)
+    | i -> decide_bool (cut line i (extent line) = cut mark 1 (extent mark))
 
 // Goes past a word, whose text is in s then. The way is 0 where a command may come, 1 for
 // another word and 2 for the end of a here-document. The answer is whether a command may
@@ -487,8 +493,9 @@ let word : str -> u32 -> u32 -> ref known -> mut scan -> bool / act :=
           | 61 when quote < 1 ∧ way < 1 ∧ ¬assigned -> is_name (cut text from at)
           | _                                       -> false
         let starts := quote < 1 ∧ texts.len into < 1
-        // What the word means is not so clear if it loses a backslash first.
-        let sure := sure ∧ ¬(0 < s.ticks ∧ decide_bool (c = 92) ∧ among ticklish d)
+        // Whether the cursor is right behind this byte, which may mean something together
+        // with what Tab puts in.
+        let joins := decide_bool (s.stop = at + 1)
         match c with
           | _ when s.over ∨ extent text < at -> false
           | _ when ends ∧ (past ∨ quote < 1) ->
@@ -507,8 +514,9 @@ let word : str -> u32 -> u32 -> ref known -> mut scan -> bool / act :=
           | _ when ends ->
             step s
             next (0, sure, assigned)
-          // It ends the commands, wherever it stands.
-          | 96 when 0 < s.ticks ->
+          // Between ` one more ends the commands, wherever it stands, and a backslash may
+          // change what everything behind it means.
+          | _ when s.ticked ∧ among "`\\" c  ->
             finish nothing s
             false
           // A pattern has other names.
@@ -528,19 +536,19 @@ let word : str -> u32 -> u32 -> ref known -> mut scan -> bool / act :=
               | _ when 0 < quote ∧ ¬(among "$`\"\\\n" d) ->
                 put 92 into
                 step s
-                next (quote, sure, assigned)
+                next (quote, sure ∧ ¬joins, assigned)
               | 10 ->
                 s.at := at + 2
-                next (quote, sure ∧ ¬(decide_bool (s.stop = at + 1)), assigned)
+                next (quote, sure ∧ ¬joins, assigned)
               | _  ->
                 texts.add (cut text (at + 1) (at + 1 + size)) into
                 s.at := at + 1 + size
-                next (quote, sure ∧ 0 < d ∧ ¬(decide_bool (s.stop = at + 1)), assigned)
+                next (quote, sure ∧ 0 < d ∧ ¬joins, assigned)
           | 36 when quote < 39 -> match expands quote d with
             | false ->
               put 36 into
               step s
-              next (quote, sure, assigned)
+              next (quote, sure ∧ ¬joins, assigned)
             | true when past ->
               finish nothing s
               false
@@ -553,12 +561,12 @@ let word : str -> u32 -> u32 -> ref known -> mut scan -> bool / act :=
               false
             | false ->
               step s
-              s.ticks := 1
+              s.ticked := true
               commands text 96 known s
               match s.over with
                 | true  -> ()
                 | false -> (
-                  s.ticks := 0;
+                  s.ticked := false;
                 )
               next (quote, false, assigned)
           | 61 when names ->
@@ -574,15 +582,21 @@ let word : str -> u32 -> u32 -> ref known -> mut scan -> bool / act :=
                   | _ when size = at + 1 -> value_of "HOME" known
                   | _                    -> home_of (cut text (at + 1) size)
                 match home with
+                  // The whole name may be that of a user.
                   | none ->
                     put 126 into
                     step s
-                    next (0, sure, assigned)
+                    next (0, false, assigned)
                   | some path ->
                     texts.add (view path) into
                     s.fixed := texts.len into
                     s.at := size
                     next (0, sure ∧ ¬past ∧ size ≤ s.stop, assigned)
+          // It means a home with the / that follows.
+          | 126 when quote < 1 ∧ assigned ∧ decide_bool (octet text (at - 1) = 58) ->
+            put 126 into
+            step s
+            next (0, false, assigned)
           | _ ->
             put c into
             step s
@@ -622,7 +636,9 @@ let expansion :
     match d with
       | 39  -> characters text into s
       | 40  ->
+        let outer := mem.replace s.ends nil
         commands text 41 known s
+        s.ends := outer
         // In $(( )) no command stands.
         match s.over ∧ decide_bool (octet text (at + 2) = 40) with
           | true  -> finish nothing s
@@ -651,21 +667,30 @@ let expansion :
 
 let add_value : str -> bool -> ref known -> mut builder -> mut scan -> bool / work :=
   | name splits known into s -> match value_of name known with
-    | some value when full value ∧ ¬(splits ∧ is_loose (view value)) ->
-      texts.add (view value) into
-      s.fixed := texts.len into
-      true
-    | _                                                              -> false
+    | none -> false
+    | some value ->
+      let loose := match splits with
+        | true  -> is_loose (view value) known
+        | false -> false
+      match full value ∧ ¬loose with
+        | true  ->
+          texts.add (view value) into
+          s.fixed := texts.len into
+          true
+        | false -> false
 
-// Whether a blank or a sign of a pattern stands in the text.
-let is_loose : str -> bool :=
-  | text ->
-    among text 32
-      ∨ among text 9
-      ∨ among text 10
-      ∨ among text 42
-      ∨ among text 63
-      ∨ among text 91
+// Whether the value may become several words, or the names of files.
+let is_loose : str -> ref known -> bool / work :=
+  | value known ->
+    let gaps := match value_of "IFS" known with
+      | some gaps -> gaps
+      | none      -> " \t\n"
+    let signs := "${gaps}*?["
+    loop 0 with
+      | i when i < extent value -> match among (view signs) (octet value i) with
+        | true  -> true
+        | false -> next (i + 1)
+      | _                       -> false
 
 let value_of : str -> ref known -> option string / work :=
   | name known -> match get name known.variables with
@@ -694,7 +719,9 @@ let characters : str -> mut builder -> mut scan -> bool / work :=
       | 39 ->
         step s
         true
-      | 92 when 0 < s.ticks ∧ among ticklish d -> false
+      | _ when s.ticked ->
+        finish nothing s
+        false
       | 92 ->
         s.at := s.at + 2
         match d with
