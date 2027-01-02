@@ -140,6 +140,10 @@ let main : () -> () / act :=
     expect
       "unset PATH; printf '%.1f\\n' 1; x=$(printf %.2f 2); echo $x; cat /dev/null 2>/dev/null; echo $?"
       "1.0\n2.00\n127\n" wrong
+    // finds no programs without PATH behind a printf that could not run
+    expect
+      "unset PATH; exec 2>/dev/null; ulimit -n 4; x=$(printf %.1f 1); cat /dev/null; /bin/echo $?"
+      "127\n" wrong
     // an empty PATH is not a missing one
     expect
       "PATH=; echo a 2>/dev/null; x=$?; PATH=/none echo b 2>/dev/null; y=$?; unset PATH; echo $x $y"

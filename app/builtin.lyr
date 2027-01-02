@@ -240,9 +240,6 @@ let run_plain : ref (vec string) -> mut shell -> () / run :=
         | false -> match vec.len rest with
           | 0 -> ()
           | _ -> invoke false false rest s
-      (
-        s.rest.standard := false;
-      )
 
 // Whether the names stand for commands. The shell looks them up again each time.
 let hash : ref (vec string) -> mut shell -> () / run :=
@@ -959,9 +956,6 @@ let {pub} printf : ref (vec string) -> mut shell -> () / run :=
             let words := mut (rest_of 0 words)
             s.rest.standard := lacks_path s
             program false words s
-            (
-              s.rest.standard := false;
-            )
           | false -> say (texts.text p.out) s
 
 // What stands behind a backslash, and where the text goes on. In %b octal numbers have a 0

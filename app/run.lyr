@@ -486,6 +486,8 @@ let simple :
             | _ ->
               s.rest.special := false
               with_redirects assigned redirects last fields old s
+        // Also behind what left the command early.
+        s.rest.standard := false
         bring_back old s
         again over
 
