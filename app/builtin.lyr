@@ -13,8 +13,8 @@ let env.package.(
   run.(execute, holds_slash, invoke, names_of, program, program_at, serves),
   shell.(
     breaking, by_letter, by_name, complain, fault, find, forget, give, give_up,
-    going_on, has, interactive, is_fixed, monitors, names_in_order, number, returning,
-    run, separators, set_flag, shell, staying, stop, value_of
+    going_on, has, interactive, is_fixed, lacks_path, monitors, names_in_order, number,
+    returning, run, separators, set_flag, shell, staying, stop, value_of
   ),
   syntax.source,
   syntax.source.(is_reserved, of_file),
@@ -240,9 +240,6 @@ let run_plain : ref (vec string) -> mut shell -> () / run :=
         | false -> match vec.len rest with
           | 0 -> ()
           | _ -> invoke false false rest s
-      (
-        s.rest.standard := false;
-      )
 
 // Whether the names stand for commands. The shell looks them up again each time.
 let hash : ref (vec string) -> mut shell -> () / run :=
@@ -271,31 +268,24 @@ let describe : bool -> str -> mut shell -> () / run :=
 
 let meaning : bool -> str -> ref shell -> option string / act :=
   | long name s ->
-    let alias := match get name s.aliases with
-      | some text -> some "${text}"
-      | none      -> none
-    let known := match get name s.functions with
-      | some _ -> true
-      | none   -> false
-    let kind  := kind_of name
+    let kind := match (kind_of name, lacks_path s) with
+      | (replacing, true) -> regular
+      | (kind, _)         -> kind
     let found := match holds_slash name with
       | false -> program_at name s
-      | true  -> match serves 1 name with
-        | false -> none
-        | true  -> match begins "/" name with
-          | true  -> some "${name}"
-          | false -> match os.here () with
-            | some here -> some "${here}/${name}"
-            | none      -> some "${name}"
-    match (alias, is_reserved name, kind) with
-      | (some text, _, _) -> match long with
+      | true  -> match (serves 1 name, begins "/" name, os.here ()) with
+        | (false, _, _)         -> none
+        | (_, false, some here) -> some "${here}/${name}"
+        | _                     -> some "${name}"
+    match (get name s.aliases, is_reserved name, kind, get name s.functions) with
+      | (some text, _, _, _) -> match long with
         | true  -> some "${name}: an alias for ${text}\n"
         | false -> some "alias ${name}=${quote (view text)}\n"
-      | (_, true, _)    -> told long name "a reserved word"    name
-      | (_, _, special) -> told long name "a special built-in" name
-      | _ when known    -> told long name "a function"         name
-      | (_, _, regular) -> told long name "a built-in"         name
-      | (_, _, kind)    -> match found with
+      | (_, true, _, _)    -> told long name "a reserved word"    name
+      | (_, _, special, _) -> told long name "a special built-in" name
+      | (_, _, _, some _)  -> told long name "a function"         name
+      | (_, _, regular, _) -> told long name "a built-in"         name
+      | (_, _, kind, _)    -> match found with
         | none -> none
         | some path -> match kind with
           | replacing ->
@@ -964,6 +954,7 @@ let {pub} printf : ref (vec string) -> mut shell -> () / run :=
         match p.passes with
           | true  ->
             let words := mut (rest_of 0 words)
+            s.rest.standard := lacks_path s
             program false words s
           | false -> say (texts.text p.out) s
 

@@ -173,7 +173,6 @@ let converse : mut source -> mut shell -> () / run :=
         s.signals.busy := 0
         s.loops := 0
         s.calls := 0
-        s.rest.standard := false
         s.leave := staying
         converse from s
 
