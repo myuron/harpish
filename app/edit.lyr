@@ -93,11 +93,10 @@ let {pub} ask :
           | (109, line) -> some "${line}"
           | (265, _)    ->
             s.wanted := none
-            tab fd prompt before aliases known s
+            tab fd prompt past before aliases known s
             next ()
           | (118, _)    ->
-            s.wanted := none
-            paste fd s
+            paste fd past s
             next ()
           | (c, _) ->
             change c past s
@@ -291,18 +290,20 @@ let behind_word : u32 -> bool -> str -> u32 -> u32 / diverge :=
         | _                -> next (to, fits)
 
 // Ends what Tab began, as another key comes. A blank or a slash that Tab put in by itself
-// gives way to what ends the word, and to another slash.
+// gives way to what ends the word, and a slash also to another one and to a key that moves
+// the cursor.
 let settle : u32 -> mut typing -> () / work :=
   | c s ->
     let at : u32 := s.at
-    let gone := match c with
+    let slash := decide_bool (octet (view s.line) (at - 1) = 47)
+    let gone  := match c with
       | 109 -> true
-      | 303 -> decide_bool (octet (view s.line) (at - 1) = 47)
-      | c   -> 255 < c ∧ among " ;&|" (c - 256)
+      | _ when slash ∧ (among "aebfwxpnr" c ∨ decide_bool (c = 303)) -> true
+      | c -> 255 < c ∧ among " ;&|" (c - 256)
     match s.spare ∧ gone with
       | true  -> put (at - 1) at "" s
       | false -> ()
-    match among "rpnl" c with
+    match among "rpnlU" c with
       | true  -> (
         s.below := "";
       )
@@ -312,9 +313,10 @@ let settle : u32 -> mut typing -> () / work :=
       s.offer := none;
     )
 
-// Puts in a text that somebody pasted. Nothing in it is a key, so a line feed ends no line.
-let paste : i32 -> mut typing -> () / act :=
-  | fd s ->
+// Puts in a text that somebody pasted, or looks for it. Nothing in it is a key, so a line
+// feed ends no line.
+let paste : i32 -> ref (vec string) -> mut typing -> () / act :=
+  | fd past s ->
     let data := mut (no_bytes ())
     let stop := "\u{1b}[201~"
     loop byte fd with
@@ -328,13 +330,16 @@ let paste : i32 -> mut typing -> () / act :=
           | true  ->
             vec.truncate (size - 6) data
             let new := text_of (vec.view data)
-            put s.at s.at (view new) s
+            match ref s.wanted with
+              | some wanted -> find "${wanted}${new}" (s.from + 1) past s
+              | none        -> put s.at s.at (view new) s
 
 // Completes the word at the cursor as far as it is clear. Then the next Tab shows what may
 // be meant, and each one behind that puts in another one of these.
 let tab :
-  i32 -> str -> str -> ref (vec string) -> ref known -> mut typing -> () / act :=
-  | fd prompt before aliases known s ->
+  i32 -> str -> ref (vec string) -> str -> ref (vec string) -> ref known ->
+    mut typing -> () / act :=
+  | fd prompt past before aliases known s ->
     s.spare := false
     match (only_blanks (cut (view s.line) 0 s.at), mem.replace s.offer none) with
       | (true, _)   -> put s.at s.at "\t" s
@@ -359,7 +364,7 @@ let tab :
                 put o.from o.from (view new) s
               | _ ->
                 tell "\u{7}"
-                match show fd prompt o s with
+                match show fd prompt past o s with
                   | false -> ()
                   | true  ->
                     s.turns := 0
@@ -404,14 +409,18 @@ let fill : u32 -> bool -> ref offer -> mut typing -> () / act :=
 
 // Shows the names below the line, or above it if they are too many for the window. The
 // answer is false if somebody does not want to see so many.
-let show : i32 -> str -> ref offer -> mut typing -> bool / act :=
-  | fd prompt o s ->
+let show : i32 -> str -> ref (vec string) -> ref offer -> mut typing -> bool / act :=
+  | fd prompt past o s ->
     let size  := vec.len o.names
     let wants := match 100 < size with
       | false -> true
       | true  ->
         s.below := "show all ${size} names? (y or n)"
+        // The question is there for sure if the cursor is in the last row of the line.
+        let at := s.at
+        s.at := extent (view s.line)
         draw prompt s
+        s.at := at
         let c := key fd
         s.below := ""
         match c with
@@ -419,7 +428,7 @@ let show : i32 -> str -> ref offer -> mut typing -> bool / act :=
           | 345 -> true
           | 377 -> true
           | 118 ->
-            paste fd s
+            paste fd past s
             false
           | _   -> false
     match wants with

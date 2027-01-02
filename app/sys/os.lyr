@@ -13,7 +13,7 @@ let env.package.(
     none, ok, option, pick, push, ref, result, slice, some, str, string, true, u32, u64,
     u8, unsafe, vec,
   ),
-  texts.(begins, bytes_of, pieces, place_in, text_of),
+  texts.(bytes_of, pieces, place_in, stands, text_of),
 )
 
 // Written out again here to keep the module small where others use it, see rows.lyr.
@@ -246,15 +246,21 @@ let each_name : str -> str -> bool -> mut (vec string) -> () / act :=
       | 0 -> ()
       | _ -> with unsafe
         let place := choose (u64 19) 21
+        // One room for all of them, since most names may not have the start.
+        let wanted := mut (no_bytes ())
+        bytes_of start wanted
+        let name := mut (no_bytes ())
         loop (c.readdir directory, 0) with
           | (0, _) -> ()
           | (entry, count) ->
-            let name := string_at (entry + place)
-            match string.view name with
-              | "."  -> ()
-              | ".." -> ()
-              | text when begins start text -> push name into
-              | _                           -> ()
+            let at := entry + place
+            vec.truncate 0 name
+            gather at (c.memchr at 0 0x7fffffff - at) name
+            let data := vec.view name
+            let dots := stands data (str.bytes "..") 0 (vec.len name)
+            match stands (vec.view wanted) data 0 (vec.len wanted) with
+              | true when ¬dots -> push (text_of data) into
+              | _               -> ()
             match is_called_off breaks count with
               | true  -> ()
               | false -> next (c.readdir directory, count + 1)
