@@ -51,6 +51,7 @@ CASES = [
     ("Ctrl-R で次を探す", ["\x12tw\x12"], [": two"]),
     ("Ctrl-R の文字を消す", ["\x12thr\x7f\x7fw"], [": twenty"]),
     ("Ctrl-R から直しに移る", ["\x12two" + LEFT + "X"], [": twXo"]),
+    ("Ctrl-R に貼り付けて探す", ["\x12\x1b[200~tw\x1b[201~"], [": twenty"]),
     ("Ctrl-R をやめる", [": mine\x12one\x07"], [": mine"]),
     ("Ctrl-R をやめると、探す前に出ていたコマンドに戻る", [UP * 2 + "\x12one\x07"], [": three"]),
     ("Ctrl-C は行を捨てる", [": lost\x03", ": kept"], [": kept"]),
@@ -66,6 +67,7 @@ FILES = [
     "alpha.txt", "alpine.c", "uniq.txt", "foo bar", "foo baz", "it's", "$dol", "-dash", "~home",
     "日本語.txt", "new\nline", "esc\x1b[31m", ".hidden", "plain", "run me", "sub dir/one file",
     "src/main.lyr", "tools/harptool1", "tools/harptool2", "tools/harpnotes", "many/",
+    "wild[a]", "wilda", "tick`>ran`$", "fits/" + "1" * 30, "fits/" + "1" * 29 + "2",
 ]
 PROGRAMS = ["run me", "tools/harptool1", "tools/harptool2"]
 STRANGE = [b"bad\xffbyte"]
@@ -119,6 +121,15 @@ COMPLETIONS = [
     ("行の頭の Tab は、タブを入れる", [": '", TAB + "a'"], [": '\n\t\ta'"]),
     ("コメントの中では補わない", [": # uni" + TAB], [": # uni"]),
     ("Ctrl-R のあとに補う", [": zz", "\x12zz" + TAB + " uni" + TAB + "x"], [": zz", ": zz uniq.txt x"]),
+    ("パターンの文字を打ったあとは、補わない", [": wild[" + TAB + "x", ": ?ild" + TAB + "x", ": 'wild[" + TAB + "x"],
+     [": wild[x", ": ?ildx", ": 'wild[a]' x"]),
+    ("` の中では、\\ を1つ多く付ける", [": `: ti" + TAB + "`", ": `: sub" + TAB + "`", ": `: 'ti" + TAB + "`"],
+     [": `: tick\\\\\\`\\>ran\\\\\\`\\\\$ `", ": `: sub\\ dir/`", ": `: 'tick\\`>ran\\`$' `"]),
+    ("閉じていない $' の中では、補わない", [": $'uni" + TAB + "x'"], [": $'unix'"]),
+    ("空白のある値は、引用符の中だけで補う", ["v='sub dir'", ": $v/" + TAB + "x", ': "$v/' + TAB + "x", "a=$v/" + TAB + "x"],
+     ["v='sub dir'", ": $v/x", ': "$v/one file" x', "a=$v/one\\ file x"]),
+    ("閉じる引用符の手前", [': "uni"' + LEFT + TAB + "x"], [': "uniq.txt" x']),
+    ("自分で付けた / は、カーソルを動かすと消える", [": src" + TAB + LEFT + "x"], [": srxc"]),
     ("貼り付けた文字はキーではない", ["\x1b[200~: a\tuni\t\r  : b\x1b[201~" + "c"], [": a\tuni\t\n\t  : bc"]),
 ]
 
@@ -284,6 +295,22 @@ def others(shell, home):
     terminal.type("\x04")
     terminal.status()
 
+    # 貼り付けの知らせは、行を打つ間だけ頼む。貼り付けた制御文字は、そのまま端末に出さない。
+    _, terminal = start(shell, home)
+    terminal.ready()
+    yield "貼り付けを知らせてもらう", b"\x1b[?2004h" in terminal.seen, terminal.seen
+    terminal.type("\x1b[200~echo \x1b[31m\x0e\x1b[201~")
+    terminal.read(lambda seen: b"^N" in seen)
+    good = b"echo ^[[31m^N" in terminal.seen and b"\x1b[31m" not in terminal.seen
+    yield "貼り付けた制御文字を見せる", good, terminal.seen
+    terminal.type("\x15echo out\r")
+    terminal.ready()
+    good = terminal.seen.index(b"\x1b[?2004l") < terminal.seen.rindex(b"out")
+    yield "コマンドを走らせる前に、知らせを止める", good, terminal.seen
+    terminal.type("\x04")
+    terminal.status()
+    yield "終わるときに、知らせを止める", terminal.seen.endswith(b"\x1b[?2004l\r\n"), terminal.seen
+
     # 窓に入らない行は、カーソルのまわりだけを出す。
     _, terminal = start(shell, home)
     fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("4H", 5, 20, 0, 0))
@@ -341,20 +368,34 @@ def lists(shell, home, more):
     yield "2回目の Tab で一覧を出す", b"\x07" in seen and b"alp\r\nalpha.txt  alpine.c" in seen, seen
     seen = typed("x", b"\x1b[9G")
     yield "打っている間、一覧は残る", b"alpx\r\nalpha.txt  alpine.c" in seen, seen
-    seen = typed("\x15: zzz\t", b"zzz \x1b[8G")
+    seen = typed("\r", b"\x1b[3G", b"?2004h")
+    yield "Enter で一覧を消す", b"alpx" in seen and b"alpha" not in seen, seen
+    seen = typed("\x15: zzz\t", b"zzz \x1b[8G", b"\x07")
     yield "候補がないと、音だけ鳴らす", seen.count(b"\x07") == 1, seen
-    seen = typed("\x15: \t", b"\x1b[5G")
+    seen = typed("\x15: \t", b"\x1b[5G", b"alpha")
     good = all(x in seen for x in [b"esc$'\\033'\\[31m", b"sub\\ dir/", b"run\\ me*", "日本語.txt".encode()])
     yield "一覧の印と、端末を乱す文字", good and b"\x1b[31m" not in seen and b".hidden" not in seen, seen
     typed("\x15: many/f\t", b"\x1b[14G")
     seen = typed("\t", b"\x1b[14G", b"show")
     yield "多いときは、先にきく", b"show all 101 names?" in seen and b"file100" not in seen, seen
+    terminal.type("\x1b[200~x\x1b[201~")
+    terminal.read(lambda seen: seen.endswith(b"many/filex \x1b[15G"))
+    yield "きいている間の貼り付け", terminal.seen.endswith(b"many/filex \x1b[15G"), terminal.seen
+    typed("\x7f\t", b"\x1b[14G", b"show")
     seen = typed("n", b"\x1b[14G")
     yield "n なら、出さない", b"file100" not in seen and b"show" not in seen, seen
     typed("\t", b"\x1b[14G", b"show")
     seen = typed("y", b"\x1b[14G", b"file99")
     yield "窓より長い一覧は、行の上に出す", b"\r\n\r\x1b[J$ : many/file " in seen, seen
-    typed("\x15: $(: >ran)`: >ran`\t", b"\x1b[22G")
+    # 名前は2行とも1桁に並ぶ。ちょうど入る窓と、1行足りない窓。
+    for rows, fits in (3, True), (2, False):
+        fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("4H", rows, 40, 0, 0))
+        typed("\x15: fits/\t", b"1 \x1b[39G")
+        seen = typed("\t", b"\x1b[39G", b"2")
+        above = b"\r\n\r\x1b[J$ : fits/" in seen
+        yield f"{rows}行の窓の一覧", above != fits, seen
+    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("4H", 12, 40, 0, 0))
+    typed("\x15: $(: >ran)`: >ran`\t", b"\x1b[22G", b"\x07")
     yield "打ったコマンドを走らせない", not os.path.exists(os.path.join(more["place"], "ran")), None
     terminal.type("\x15\x04")
     terminal.status()
