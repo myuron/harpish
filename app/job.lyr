@@ -213,7 +213,7 @@ let tell_end : u32 -> ref shell -> () / act :=
 
 // Puts the processes among the jobs, in the background or halted. The answer is the number of the job.
 let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / act :=
-  | behind group members text s ->
+  | back group members text s ->
     match s.rest.lent_jobs with
       | true  ->
         vec.truncate 0 s.jobs
@@ -235,7 +235,7 @@ let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / act :
         number  := number,
         age     := next_of true s,
         told    := false,
-        behind  := behind,
+        behind  := back,
       )
     ) s.jobs
     number

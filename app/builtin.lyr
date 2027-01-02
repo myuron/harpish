@@ -49,11 +49,11 @@ let {pub} runs : effect := (act, fail stop)
 
 // Runs the builtin with its words, of which the first one is its name.
 let {pub} call : u32 -> ref (vec string) -> mut shell -> () / runs :=
-  | number words s ->
+  | index words s ->
     let before := s.status
     s.rest.standard := false
     s.status := 0
-    match number with
+    match index with
       // :
       | 1  -> ()
       // true
@@ -106,7 +106,7 @@ let {pub} call : u32 -> ref (vec string) -> mut shell -> () / runs :=
       | 38 -> fc before words s
       // history
       | 39 -> history words s
-      | _  -> special_one number before words s
+      | _  -> special_one index before words s
 
 let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / runs :=
   | number before words s -> match number with
