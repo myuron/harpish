@@ -777,12 +777,12 @@ let output_here : str -> mut (vec u8) -> mut shell -> option u32 / run :=
 let alone : bool -> ref tree.command -> mut (vec u8) -> mut shell -> u32 / run :=
   | parks one data s ->
     let hidden  := mut (vec.empty ())
-    let catches := s.inside.catches
-    let parked  := s.inside.parks
+    let catches := mem.replace s.inside.catches true
+    let parked  := mem.replace s.inside.parks parks
     let status  := s.status
     let line    := s.line
-    s.inside.catches := true
-    s.inside.parks := parks
+    // The command around it runs traps, and stops for a Ctrl-C.
+    let busy := mem.replace s.signals.busy 0xffffffffffffffff
     mem.swap data   s.inside.caught
     mem.swap hidden s.inside.hidden
     let over := with attempt stop
@@ -793,6 +793,7 @@ let alone : bool -> ref tree.command -> mut (vec u8) -> mut shell -> u32 / run :
       | ok _    -> s.status
       | err why -> why.status
     bring_back hidden s
+    s.signals.busy := busy
     s.inside.catches := catches
     s.inside.parks := parked
     s.status := status
@@ -1022,7 +1023,10 @@ let opened : i32 -> os.way -> str -> bool -> mut shell -> bool / run :=
       | 0 -> os.open how path
       | _ ->
         check s
-        breakable how path
+        // No other open waits.
+        match look true path with
+          | some f when ¬(is_regular f) -> breakable how path
+          | _                           -> os.open how path
     match given with
       | ok from -> moved from fd s
       | err 4   ->
