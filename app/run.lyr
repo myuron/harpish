@@ -725,6 +725,13 @@ let {pub} output_of : str -> mut shell -> string / run :=
       | some status -> status
       | none        -> output_there none (| s -> text commands s) data s
     s.inside.inner := some status
+    // A Ctrl-C ends the command around it, too. Not before here, as alone would take that for
+    // the end of its own command.
+    match s.signals.calm & (s.signals.busy ^ 2) & 2 with
+      | 0 -> ()
+      | _ -> match (command_of 2 s, arrived () & 2) with
+        | (none, 2) -> fire (take 2) s
+        | _         -> ()
     loop vec.len data with
       | n when 0 < n ∧ n ≤ vec.len data -> match data[n - 1] with
         | 10 ->
@@ -870,9 +877,6 @@ let output_there :
         | ended (_, status) -> status
         | nobody            -> 127
         | _                 -> next (wait true first.pid)
-    match (command_of 2 s, s.signals.calm & arrived () & 2) with
-      | (none, 2) -> fire (take 2) s
-      | _         -> ()
     status
 
 // Traces
@@ -888,8 +892,12 @@ let trace_text : string -> mut shell -> () / run :=
   | text s when has traces s ->
     // The commands in it leave no traces.
     let flags := s.rest.flags
+    let busy  := s.signals.busy
     set_flag traces false s
+    // A Ctrl-C waits for the command, since a prompt would only end early.
+    s.signals.busy := busy | 2
     let prompt := prompt "PS4" "+ " s
+    s.signals.busy := busy
     s.rest.flags := flags
     tell "${prompt}${text}\n"
   | _ _ -> ()
