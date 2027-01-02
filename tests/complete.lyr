@@ -1,0 +1,51 @@
+// What Tab puts in.
+let env.core.(
+  bool.(decide_bool, false, true),
+  mem.(mut),
+  num.(u32),
+  text.(str, string),
+)
+let env.deps.(
+  app.builtin.(kind_of, unknown),
+  app.complete.(common, own_names, shown),
+  app.rows.(act, cons, list, nil, no_names, push),
+  app.sys.os,
+  app.syntax.source.(is_reserved),
+  app.texts.(pieces),
+)
+
+// The library's suite cannot stand beside functions of C, which a shell calls.
+let expect : string -> string -> mut u32 -> () / act :=
+  | given wanted wrong ->
+    match decide_bool (string.view given = string.view wanted) with
+      | true  -> ()
+      | false ->
+        wrong := wrong + 1
+        let text := "expected ${wanted}\n   found ${given}\n"
+        let _    := os.write_text 2 (string.view text)
+        ()
+
+// Which of the names is neither a builtin nor a reserved word.
+let strangers : list string -> string / act :=
+  | nil -> ""
+  | cons (name, rest) ->
+    let word := string.view name
+    match (is_reserved word, kind_of word) with
+      | (false, unknown) -> "${name} ${strangers rest}"
+      | _                -> strangers rest
+
+let main :=
+  | () ->
+    let wrong := mut (u32 0)
+    expect (strangers (pieces 32 own_names)) "" wrong
+    expect (shown "a b$c'd\"e") "a\\ b\\$c\\'d\\\"e" wrong
+    expect (shown "~a~#b") "\\~a~#b" wrong
+    expect (shown "a\u{1b}[0m\n\u{9b}あ") "a$'\\033'\\[0m$'\\n'$'\\302\\233'あ" wrong
+    let names := mut (no_names ())
+    push "あい1" names
+    push "あい2" names
+    push "あう"  names
+    expect "${common names}" "あ" wrong
+    match wrong with
+      | 0 -> ()
+      | _ -> os.leave 1

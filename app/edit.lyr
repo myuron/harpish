@@ -6,16 +6,18 @@ let env.core.(
   mem.(alloc),
 )
 let env.package.(
+  complete.(common, is_folder, known, mark_of, offer, offered, rest_of, shown),
   rows.(
-    bool, decide_bool, false, i32, mut, no_bytes, none, nth, ok, option, pick, push,
-    ref, some, str, string, true, u32, u64, u8, vec,
+    bool, decide_bool, div, false, i32, ignore, mem, mut, no_bytes, no_names, none, nth,
+    ok, option, pick, push, ref, some, str, string, true, u32, u64, u8, vec,
   ),
   sys.os.(arrived, await, blocked, by_key, by_line, window, read_some, tell, waiting),
   texts.(
-    among, char_at, code_at, cut, extent, octet, start_of, starts_name, swapped,
-    text_of, view, whole, within,
+    add, among, builder, char_at, code_at, cut, extent, fresh, full, octet, stands,
+    start_of, starts_name, text_of, view, whole, within,
   ),
 )
+let env.package.texts
 
 // Written out again here to keep the module small where others use it, see rows.lyr.
 let {pub} work : effect := (alloc, diverge, fail oom, state)
@@ -35,8 +37,17 @@ let typing := (
   // What Ctrl-R looks for, and what stood here before.
   wanted : option string := none,
   home := 0,
+  // What Tab gave last, how many of the names were in the line since, and that line without
+  // them.
+  offer : option offer := none,
+  turns : u32          := 0,
+  base  : string       := "",
+  // Whether a blank or a slash in front of the cursor came from Tab by itself.
+  spare := false,
+  // What stands below the line.
+  below : string := "",
   // What the terminal shows, and where in that the cursor is.
-  shown : string := "",
+  drawn : string := "",
   spot := 0,
 )
 
@@ -44,40 +55,57 @@ let typing := (
 // go to the start, the end, and by a character or a word. As capitals they take what lies
 // between, and D takes the character under the cursor and U the line. p and n go through the
 // history, r looks for something in it, and g ends that. y puts in again what was taken, l
-// clears the screen, and m ends the line. 0 and ~ do nothing, and 255 is the end of the
-// input or a signal that takes the line back.
+// clears the screen, and m ends the line. v says that a pasted text comes, whose bytes are no
+// keys. 0 and ~ do nothing, and 255 is the end of the input or a signal that takes the line
+// back. Tab is 265, as what it types would be.
 //
 // What the keys with Ctrl do, from @ on.
 let controls := "~ab~DefgB~mElmn~p~r~~U~W~y~~~~~~"
 
 // Lets somebody type a line behind the prompt.
 // The modes that the terminal has now lie at the address afterwards. If a signal ended the
-// last command, which may have left others, the terminal gets those that lie there.
-let {pub} ask : i32 -> u64 -> bool -> str -> ref (vec string) -> option string / act :=
-  | fd modes mends prompt past ->
+// last command, which may have left others, the terminal gets those that lie there. For Tab
+// there are the lines in front of this one that belong to the same command, the names of the
+// aliases, and what else the shell knows.
+let {pub} ask :
+  i32 -> u64 -> bool -> str -> ref (vec string) -> str -> ref (vec string) ->
+    ref known -> option string / act :=
+  | fd modes mends prompt past before aliases known ->
     by_key fd modes mends
     let s := mut (typing (from := vec.len past,))
     // If a program left the cursor in a line, this goes on to the next one.
     let (columns, _) := window 2
-    let few  := "                                                                "
-    let many := swapped 32 few few
-    tell "\u{1b}[7m%\u{1b}[m${cut (view many) 0 (columns - 1)}\r"
+    // From then on the terminal says where a pasted text begins and ends.
+    tell "\u{1b}[7m%\u{1b}[m${blanks (columns - 1)}\r\u{1b}[?2004h"
     let got := loop () with
       | () ->
         // What comes at once is drawn at once.
         match waiting fd with
           | 0 -> draw prompt s
           | _ -> ()
-        match (key fd, view s.line) with
+        let c := key fd
+        match c with
+          | 265 -> ()
+          | _   -> settle c s
+        match (c, view s.line) with
           | (255, _)    -> none
           | (68, "")    -> none
           | (109, line) -> some "${line}"
+          | (265, _)    ->
+            s.wanted := none
+            tab fd prompt past before aliases known s
+            next ()
+          | (118, _)    ->
+            paste fd past s
+            next ()
           | (c, _) ->
             change c past s
             next ()
     s.wanted := none
+    s.below := ""
     s.at := extent (view s.line)
     draw prompt s
+    tell "\u{1b}[?2004l"
     match (arrived ()) & 2 with
       | 0 -> tell "\n"
       | _ -> ()
@@ -134,6 +162,7 @@ let sequence : i32 -> u32 / act :=
       | c when 315 ≤ c ∧ c < 320 -> next n
       | 323 when 12 < n          -> 120
       | 324 when 12 < n          -> 119
+      | 382 when n = 200         -> 118
       | 382            -> octet "~a~Fe~~ae" n
       // The arrows, End and Home.
       | c when 321 ≤ c -> octet "pnfb~e~a" (c - 321)
@@ -260,6 +289,225 @@ let behind_word : u32 -> bool -> str -> u32 -> u32 / diverge :=
         | _ when to = at   -> at
         | _                -> next (to, fits)
 
+// Ends what Tab began, as another key comes. A blank or a slash that Tab put in by itself
+// gives way to what ends the word, and a slash also to another one and to a key that moves
+// the cursor.
+let settle : u32 -> mut typing -> () / work :=
+  | c s ->
+    let at : u32 := s.at
+    let slash := decide_bool (octet (view s.line) (at - 1) = 47)
+    let gone  := match c with
+      | 109 -> true
+      | _ when slash ∧ (among "aebfwxpnr" c ∨ decide_bool (c = 303)) -> true
+      | c -> 255 < c ∧ among " ;&|" (c - 256)
+    match s.spare ∧ gone with
+      | true  -> put (at - 1) at "" s
+      | false -> ()
+    match among "rpnlU" c with
+      | true  -> (
+        s.below := "";
+      )
+      | false -> ()
+    s.spare := false
+    (
+      s.offer := none;
+    )
+
+// Puts in a text that somebody pasted, or looks for it. Nothing in it is a key, so a line
+// feed ends no line.
+let paste : i32 -> ref (vec string) -> mut typing -> () / act :=
+  | fd past s ->
+    let data := mut (no_bytes ())
+    let stop := "\u{1b}[201~"
+    loop byte fd with
+      | 255 -> ()
+      | c   ->
+        push (u8 (pick (decide_bool (c = 269)) 10 c & 255)) data
+        let size := vec.len data
+        let last := decide_bool (c = 382)
+        match last ∧ stands (str.bytes stop) (vec.view data) (size - 6) 6 with
+          | false -> next (byte fd)
+          | true  ->
+            vec.truncate (size - 6) data
+            let new := text_of (vec.view data)
+            match ref s.wanted with
+              | some wanted -> find "${wanted}${new}" (s.from + 1) past s
+              | none        -> put s.at s.at (view new) s
+
+// Completes the word at the cursor as far as it is clear. Then the next Tab shows what may
+// be meant, and each one behind that puts in another one of these.
+let tab :
+  i32 -> str -> ref (vec string) -> str -> ref (vec string) -> ref known ->
+    mut typing -> () / act :=
+  | fd prompt past before aliases known s ->
+    s.spare := false
+    match (only_blanks (cut (view s.line) 0 s.at), mem.replace s.offer none) with
+      | (true, _)   -> put s.at s.at "\t" s
+      | (_, some o) ->
+        let n := s.turns
+        fill n false o s
+        s.turns := pick (n + 1 < vec.len o.names) (n + 1) 0
+        (
+          s.offer := some o;
+        )
+      | (_, none)   ->
+        s.below := ""
+        match offered before (view s.line) s.at aliases known with
+          | none   -> tell "\u{7}"
+          | some o ->
+            s.base := "${s.line}"
+            let all := common o.names
+            match vec.len o.names with
+              | 1 -> fill 0 true o s
+              | _ when o.typed < extent all ->
+                let new := rest_of o all
+                put o.from o.from (view new) s
+              | _ ->
+                tell "\u{7}"
+                match show fd prompt past o s with
+                  | false -> ()
+                  | true  ->
+                    s.turns := 0
+                    (
+                      s.offer := some o;
+                    )
+
+// Whether nothing but blanks stands in the last line of the text.
+let only_blanks : str -> bool / diverge :=
+  | text -> loop extent text with
+    | 0 -> true
+    | n -> match octet text (n - 1) with
+      | 10 -> true
+      | c when among " \t" c -> next (n - 1)
+      | _                    -> false
+
+// Puts one of the names into the line that there was at first. What ends a word comes behind
+// one that is alone, and a slash behind a directory.
+let fill : u32 -> bool -> ref offer -> mut typing -> () / act :=
+  | n alone o s ->
+    let base   := "${s.base}"
+    let name   := nth n o.names
+    let path   := "${o.place}${name}"
+    let folder := match o.files with
+      | true  -> is_folder (view path)
+      | false -> false
+    let quote := match o.quote with
+      | 34 -> "\""
+      | 39 -> "'"
+      | _  -> ""
+    let closed := 0 < o.quote ∧ decide_bool (octet (view base) o.from = o.quote)
+    let behind := match (folder, alone) with
+      | (true, _)     -> "/"
+      | (false, true) -> "${quote} "
+      | _             -> "${quote}"
+    let new := "${rest_of o name}${behind}"
+    s.line := base
+    put o.from (pick (closed ∧ ¬folder) (o.from + 1) o.from) (view new) s
+    (
+      s.spare := folder ∨ alone;
+    )
+
+// Shows the names below the line, or above it if they are too many for the window. The
+// answer is false if somebody does not want to see so many.
+let show : i32 -> str -> ref (vec string) -> ref offer -> mut typing -> bool / act :=
+  | fd prompt past o s ->
+    let size  := vec.len o.names
+    let wants := match 100 < size with
+      | false -> true
+      | true  ->
+        s.below := "show all ${size} names? (y or n)"
+        // The question is there for sure if the cursor is in the last row of the line.
+        let at := s.at
+        s.at := extent (view s.line)
+        draw prompt s
+        s.at := at
+        let c := key fd
+        s.below := ""
+        match c with
+          | 265 -> true
+          | 345 -> true
+          | 377 -> true
+          | 118 ->
+            paste fd past s
+            false
+          | _   -> false
+    match wants with
+      | false -> ()
+      | true  ->
+        let (wide, high) := window 2
+        let list := table wide o
+        let (_, rows, _) := place wide (view list) 0xffffffff 0xffff
+        let line := "${prompt}${seen (view s.line)}"
+        let (_, more, _) := place wide (view line) 0xffffffff 0xffff
+        match rows + more + 2 ≤ high with
+          | true  -> (
+            s.below := list;
+          )
+          | false ->
+            let at := s.at
+            s.below := ""
+            s.at := extent (view s.line)
+            draw prompt s
+            tell "\n${list}\n"
+            s.at := at
+            s.drawn := ""
+            (
+              s.spot := 0;
+            )
+    wants
+
+// The names in columns, each of which goes down.
+let table : u32 -> ref offer -> string / act :=
+  | wide o ->
+    let size  := vec.len o.names
+    let cells := mut (no_names ())
+    let sizes := mut (vec.empty ())
+    let most  := loop (0, 0) with
+      | (i, most) when i < size ->
+        let name := nth i o.names
+        let path := "${o.place}${name}"
+        let mark := match o.files with
+          | true  -> mark_of (view path)
+          | false -> ""
+        let cell := "${shown name}${mark}"
+        let (_, _, width) := place 0xffff (view cell) 0xffffffff 1
+        push cell  cells
+        push width sizes
+        next (i + 1, pick (most < width) width most)
+      | (_, most) -> most
+    let columns := match most + 2 with
+      | step when 0 < step -> div (wide + 1) step
+      | _                  -> 1
+    let rows := match columns with
+      | n when 0 < n -> div (size + n - 1) n
+      | _            -> size
+    let into := mut (fresh ())
+    let gap  := blanks (most + 2)
+    loop (0, 0) with
+      | (row, i) when row < rows ->
+        add (nth i cells) into
+        match i + rows < size with
+          | true when i < vec.len sizes ->
+            add (cut (view gap) 0 (most + 2 - sizes[i])) into
+            next (row, i + rows)
+          | _ ->
+            match row + 1 < rows with
+              | true  -> add "\n" into
+              | false -> ()
+            next (row + 1, row + 1)
+      | _                        -> ()
+    texts.text into
+
+let blanks : u32 -> string / work :=
+  | count ->
+    let into := mut (fresh ())
+    loop count with
+      | 0 -> ()
+      | n ->
+        add " " into
+        next (n - 1)
+    texts.text into
+
 // Draws the line anew from its first row on, and puts the cursor at its place. Of a line with
 // more rows than the window only a part is there.
 let draw : str -> mut typing -> () / act :=
@@ -271,9 +519,10 @@ let draw : str -> mut typing -> () / act :=
     let all    := match ref s.wanted with
       | some wanted ->
         "${all}\n${pick (within (view wanted) line) "" "failing "}bck-i-search: ${wanted}_"
+      | none when full s.below -> "${all}\n${s.below}"
       | none -> all
     let at := extent (view before)
-    let (_, was, _) := place wide (view s.shown) s.spot 0xffff
+    let (_, was, _) := place wide (view s.drawn) s.spot 0xffff
     let (_, row, column) := place wide (view all) at 0xffff
     let (_, rows, _) := place wide (view all) 0xffffffff 0xffff
     // The row behind the cursor is there, too, if the text has one.
@@ -293,14 +542,44 @@ let draw : str -> mut typing -> () / act :=
       )
     tell
       "${up was}\r\u{1b}[J${cut (view all) from to}${space}${up (last - row)}\u{1b}[${column + 1}G"
-    s.shown := "${cut (view all) from (extent (view all))}"
+    s.drawn := "${cut (view all) from (extent (view all))}"
     (
       s.spot := at - from;
     )
 
-// Shows the characters that would move the cursor.
+// Shows the characters that would change the terminal or move the cursor.
 let seen : str -> string / work :=
-  | text -> swapped 27 "^[" (view (swapped 13 "^M" (view (swapped 8 "^H" text))))
+  | text -> match is_harmless text with
+    | true  -> "${text}"
+    | false ->
+      let into := mut (fresh ())
+      loop 0 with
+        | i when i < extent text ->
+          let (c, size) := char_at text i
+          match c with
+            | _ when c = 9 ∨ c = 10 ∨ (31 < c ∧ c < 127) ∨ (159 < c ∧ c < 0x10ff80) ->
+              add (cut text i (i + size)) into
+            | _ when c < 128 ->
+              texts.put 94 into
+              texts.put (c ^ 64) into
+            | _ ->
+              let digits := "0123456789abcdef"
+              texts.put 60 into
+              texts.put (octet digits (c >> 4 & 15)) into
+              texts.put (octet digits (c & 15)) into
+              texts.put 62 into
+          next (i + size)
+        | _                      -> ()
+      texts.text into
+
+// Whether all bytes belong to characters that can go to the terminal. 194 begins some that
+// cannot, and 244 begins a byte that is no character.
+let is_harmless : str -> bool / diverge :=
+  | text -> loop 0 with
+    | i when i < extent text -> match octet text i with
+      | c when (c < 32 ∧ ¬(c = 9 ∨ c = 10)) ∨ c = 127 ∨ c = 194 ∨ c = 244 -> false
+      | _ -> next (i + 1)
+    | _                      -> true
 
 // What moves the cursor up by so many rows.
 let up : u32 -> string / work :=
@@ -338,7 +617,9 @@ let place : u32 -> str -> u32 -> u32 -> (u32, u32, u32) / diverge :=
               | _                               -> next (k + 1)
           next (behind, row, column)
         | c ->
-          let cells := 1 + within_spans broad c - within_spans bare c
+          let cells := match 31 < c ∧ c < 127 with
+            | true  -> 1
+            | false -> 1 + within_spans broad c - within_spans bare c
           match wide < column + cells with
             | true when 0 < column    -> next (i, row + 1, 0)
             | _ when i < stop ∧ 0 < c -> next (i + size, row, column + cells)

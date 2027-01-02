@@ -9,6 +9,7 @@ let env.core.(
   mem.(alloc),
 )
 let env.package.(
+  complete.(known),
   edit.(ask, read_plain),
   rows.(
     attempt, book, bool, cons, decide_bool, err, false, get, i32, ignore, inl, inr,
@@ -74,6 +75,8 @@ let {pub} source := (
   waiting : vec waiting := vec.empty (),
   aliases : book string := rows.fresh (),
   store := empty_store (),
+  // What Tab looks through, while somebody types.
+  known := known (),
 )
 
 let {pub} splice := (
@@ -181,12 +184,16 @@ let more : mut source -> bool / act :=
       | _ -> "${s.prompt}"
     let line := mut (no_bytes ())
     let got  := match 0 < s.modes ∧ is_terminal s.fd ∧ is_terminal 2 with
-      | true  -> match ask s.fd s.modes s.mends (view prompt) s.past with
-        | some typed ->
-          bytes_of (view typed) line
-          push 10 line
-          true
-        | none -> false
+      | true  ->
+        let before := texts.text s.typed
+        match ask s.fd s.modes s.mends (view prompt) s.past (
+          view before
+        ) s.aliases.names s.known with
+          | some typed ->
+            bytes_of (view typed) line
+            push 10 line
+            true
+          | none -> false
       | false ->
         match view prompt with
           | "" -> ()
