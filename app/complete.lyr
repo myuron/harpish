@@ -57,8 +57,9 @@ let scan := (
   fixed : u32    := 0,
   // The quote that is open at the end of the word, or 0.
   quote : u32 := 0,
-  // Whether it stands between `.
+  // Whether it stands between `, and whether something in front of it was hard to read.
   ticked := false,
+  murky  := false,
   // How deep the commands lie in others.
   depth : u32 := 0,
   // The ends of the here-documents that begin behind the next line feed, with a - in front
@@ -118,9 +119,10 @@ let {pub} offered :
             | _ when run   -> runs_or_holds (view "${place}${name}")
             | _            -> true
         ) names
-    // Between ` a character may lose its backslash before it means something, and quotes may
-    // not be what they seem. So there are only names that need neither.
-    match s.ticked with
+    // Between ` a character may lose its backslash before it means something, and behind what
+    // is hard to read quotes may not be what they seem. So there are only names that need
+    // neither.
+    match s.ticked ∨ s.murky with
       | true  -> retain (| name -> is_plain (view name)) names
       | false -> ()
     sort_unstable by_text names
@@ -303,6 +305,9 @@ let protected : u32 -> bool -> str -> string / work :=
               | _  -> false
             match (special, quote, c) with
               | (_, 39, 39)  -> texts.add "'\\''" into
+              // So they run nothing, even if the quote is not what it seems to be.
+              | (_, 39, 36)  -> texts.add "'\\$'" into
+              | (_, 39, 96)  -> texts.add "'\\`'" into
               | (true, _, _) ->
                 put 92 into
                 add_char c into
@@ -388,12 +393,18 @@ let commands_in : str -> u32 -> ref known -> mut scan -> () / act :=
         | _ when among "<>" c  ->
           let here := decide_bool (c = 60 ∧ octet text (s.at + 1) = 60)
           s.at := behind_operator text s.at
+          match octet text s.at with
+            | 92 -> (
+              s.murky := true;
+            )
+            | _  -> ()
           match here with
             | false -> next (first, true)
             | true  ->
               let kind := pick (decide_bool (octet text (s.at - 1) = 45)) "-" " "
               blanks text s
               let _ := word text close 2 known s
+              s.murky := true
               s.ends := cons ("${kind}${s.text}", mem.replace s.ends nil)
               next (first, false)
         | _ when among " \t" c ->
@@ -404,7 +415,14 @@ let commands_in : str -> u32 -> ref known -> mut scan -> () / act :=
           next (true, false)
         | _ ->
           let how  := pick file 1 (pick first 0 1)
+          let from := s.at
           let more := word text close how known s
+          // The ) behind a pattern looks like the end of $( ).
+          match how < 1 ∧ decide_bool (cut text from s.at = "case") with
+            | true  -> (
+              s.murky := true;
+            )
+            | false -> ()
           next (first ∧ (file ∨ more), false)
 
 // Says what the cursor is at, if it is at no word.
@@ -493,9 +511,9 @@ let word : str -> u32 -> u32 -> ref known -> mut scan -> bool / act :=
           | 61 when quote < 1 ∧ way < 1 ∧ ¬assigned -> is_name (cut text from at)
           | _                                       -> false
         let starts := quote < 1 ∧ texts.len into < 1
-        // Whether the cursor is right behind this byte, which may mean something together
-        // with what Tab puts in.
-        let joins := decide_bool (s.stop = at + 1)
+        // Whether the cursor is right behind this byte, or the word ends there. The byte may
+        // mean something together with what Tab puts in.
+        let joins := decide_bool (s.stop = at + 1 ∨ d = 0)
         match c with
           | _ when s.over ∨ extent text < at -> false
           | _ when ends ∧ (past ∨ quote < 1) ->
@@ -543,12 +561,15 @@ let word : str -> u32 -> u32 -> ref known -> mut scan -> bool / act :=
               | _  ->
                 texts.add (cut text (at + 1) (at + 1 + size)) into
                 s.at := at + 1 + size
-                next (quote, sure ∧ 0 < d ∧ ¬joins, assigned)
+                next (quote, sure ∧ ¬joins, assigned)
+          | 36 when quote < 39 ∧ d = 92 ∧ octet text (at + 2) = 10 ->
+            finish nothing s
+            false
           | 36 when quote < 39 -> match expands quote d with
             | false ->
               put 36 into
               step s
-              next (quote, sure ∧ ¬joins, assigned)
+              next (quote, sure ∧ at + 1 < s.stop, assigned)
             | true when past ->
               finish nothing s
               false
@@ -654,6 +675,7 @@ let expansion :
             s.at := match seek 125 at text with
               | some i -> i + 1
               | none   -> extent text
+            s.murky := true
             // The cursor may be at the end of one that is still open.
             match octet text (s.at - 1) with
               | 125 -> ()
@@ -662,6 +684,10 @@ let expansion :
       | d when starts_name d ->
         let size := name_end (cut text (at + 1) (extent text)) 0
         s.at := at + 1 + size
+        // The name may go on in the next line.
+        match decide_bool (octet text s.at = 92 ∧ octet text (s.at + 1) = 10) with
+          | true  -> finish nothing s
+          | false -> ()
         add_value (cut text (at + 1) (at + 1 + size)) splits known into s
       | _                    -> false
 
@@ -731,7 +757,10 @@ let characters : str -> mut builder -> mut scan -> bool / work :=
           | _ when 48 ≤ d ∧ d < 56 ->
             s.at := s.at - 1
             number text 8 3 into s
-          | _ when among "'\"" d   -> put d into
+          | 99 ->
+            s.murky := true
+            put 99 into
+          | _ when among "'\"" d -> put d into
           | _ ->
             put 92 into
             put d  into
