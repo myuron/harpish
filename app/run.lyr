@@ -1025,8 +1025,8 @@ let opened : i32 -> os.way -> str -> bool -> mut shell -> bool / run :=
         check s
         // No other open waits.
         match look true path with
-          | some f when ¬(is_regular f) -> breakable how path
-          | _                           -> os.open how path
+          | some f when ¬(is_regular f ∨ is_directory f) -> breakable how path
+          | _                                            -> os.open how path
     match given with
       | ok from -> moved from fd s
       | err 4   ->
