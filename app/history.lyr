@@ -1,4 +1,4 @@
-// What somebody typed before: the list, the file that keeps it, and fc.
+// What somebody typed before: the list, the file that keeps it, fc and history.
 //
 // In the file each command begins on a line of its own, and its other lines begin with a tab.
 // Every shell only adds to the end, one command with one write, so that several shells can

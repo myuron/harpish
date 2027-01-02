@@ -62,7 +62,7 @@ POSIX テストの結果の読み方は [tests/posix/README.md](tests/posix/READ
 | `app/expand.lyr`、`pattern.lyr` | 単語の展開と計算、パターン |
 | `app/job.lyr` | 子プロセス、ジョブ、シグナルと、そのコマンド |
 | `app/builtin.lyr`、`talk.lyr` | 組み込みコマンド。`talk.lyr` は `echo`、`printf`、`test`、`read`、`getopts` |
-| `app/history.lyr` | 履歴と `fc` |
+| `app/history.lyr` | 履歴と、`fc`、`history` |
 | `app/shell.lyr` | シェルの状態 |
 | `app/texts.lyr`、`rows.lyr` | 文字列と、並びや表 |
 | `app/sys/` | C ライブラリの呼び出し。Lyren とシステムの間にあるのは `c.lyr` だけ |
