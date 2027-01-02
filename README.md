@@ -115,16 +115,18 @@ POSIX テストの結果の読み方は [tests/posix/README.md](tests/posix/READ
 
 Harpish は、ファイルごとに組み立ててからつなぎます。Lyren が1度に扱える大きさには上限があり、1つのファイルと、そこから使うほかのファイルの関数の型などを、合わせて数えます。
 
-| 数えるもの | 上限 | いちばん大きい `run.lyr`(2027-01-02) |
+| 数えるもの | 上限 | いちばん大きいファイル(2027-01-02) |
 | --- | ---: | ---: |
-| 節(名前、数、関数の呼び出しなど) | 65,520 | 24,748 |
-| 型の検査の手数 | 400,000 | 129,882 |
+| 節(名前、数、関数の呼び出しなど) | 65,520 | 約19,300(`builtin.lyr`) |
+| 型の検査の手数 | 400,000 | 約93,000(`run.lyr`) |
 
 越えると、`limit steps` などのエラーになります。ファイルを分ければ、また足せます。次の書き方をすると、関数が型だけでなく中身ごと相手のファイルに写り、急に大きくなります。
 
-- **ほかのファイルで名前を付けた効果:** `{pub}` の関数の型に、`rows.(act)` のように import した効果を書かない。`work`、`act`、`runs` は、ファイルごとに書き直す。
+- **ほかのファイルで名前を付けた効果:** `{pub}` の関数の型に、`rows.(act)` のように import した効果を書かない。`work`、`act`、`runs` はファイルごとに書き直し、もとになる `alloc` や `fail` は `rows` ではなく `env.core` から取る。
+- **import した名前と同じ名前の引数:** `number` を import したファイルの `| number words s ->` のように、最後でない引数が同じ名前だと、`{pub}` の関数が写る。引数の名前を変える。
 - **関数を受け取る関数、型変数のある関数:** `{pub}` にするのは、小さいものだけにする。
-- **`when` の付いた節で始まる関数:** 大きいものを `{pub}` にするときは、付かない節を先に書く。
+
+C の関数を呼ぶ値を、ファイルのいちばん外側に `let` で置いてはいけません。使うたびに呼び直され、ほかのファイルの関数を通して呼ぶと、エラーにもなりません。
 
 シェルの状態 `shell` の項目は、コードによく出るものほど前に置きます。後ろの項目ほど、型の検査に手数がかかるからです。
 
@@ -133,11 +135,11 @@ Harpish は、ファイルごとに組み立ててからつなぎます。Lyren 
 Lyren は、C の関数を呼ぶプログラムを分けて組み立てることを断ります。Harpish は `nix/lyren-c-apart.patch` で2か所を直して使います。
 
 - `lyren/coda/c_imports.lyr`: 断っている1行を消す。
-- `lyren/coda/link/read.lyr`: いくつものファイルが呼ぶ同じ C の関数を、1つにまとめる。まとめないと、`unsupported size` で止まる。同じ関数の型がファイルで食い違えば、`two signatures for one function of C` で止まる。
+- `lyren/coda/link/read.lyr`: いくつものファイルが呼ぶ同じ C の関数を、1つにまとめる。まとめないと、`unsupported size` で止まる。同じ関数の型がファイルで食い違えば、`two signatures for one function of C` で止まる。Mac の Lyren が自分で使う関数は、まとめない。
 
 `flake.nix` のコミットを書き換えたら、次の順で確かめます。
 
 1. `nix develop -c lyr build` を走らせる。直しが当たらなければ、ここで止まる。Lyren の `lyren/coda/README.md` に、分けた組み立て(separate objects)では C の関数を使えないと書いてある間は、直しが要る。
-2. [テスト](#テスト)を3つとも走らせる。Mac の分は CI で確かめる。
+2. `nix develop -c lyr test` と、[テスト](#テスト)の `run.py` と `keys.py` を走らせる。Mac の分は CI で確かめる。
 3. [速さ](bench/README.md)を、前の Harpish と比べる。
-4. 直しを書き換えたときは、Lyren のリポジトリに当てて、Lyren 自身のテストも走らせる。`./x boot` のあと、`lyr ci --all` と、`tests/compiler/native/README.md` にある `replay` を使う。直さない Lyren でも落ちるものがあるので、両方の結果を比べる。
+4. 直しを書き換えたときは、Lyren のリポジトリに当てて、Lyren 自身のテストも走らせる。`./x boot` で作った `"$(cat .work/boot-path)"` を使い、`ci --all` と、`tests/compiler/native/README.md` にある `replay` を使う。直さない Lyren でも落ちるものがあるので、両方の結果を比べる。
