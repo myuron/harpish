@@ -3,12 +3,12 @@
 let env.package.(
   rows.(
     act, bool, decide_bool, diverge, false, i32, mut, no_bytes, none, nth, ok, option,
-    pick, push, ref, some, str, string, true, u32, u64, u8, vec, work
+    pick, push, ref, some, str, string, true, u32, u64, u8, vec, work,
   ),
   sys.os.(arrived, await, blocked, by_key, by_line, window, read_some, tell, waiting),
   texts.(
     among, char_at, code_at, cut, extent, octet, start_of, starts_name, swapped,
-    text_of, view, whole, within
+    text_of, view, whole, within,
   ),
 )
 
@@ -279,7 +279,7 @@ let draw : str -> mut typing -> () / act :=
       | false -> (
         pick (decide_bool (octet (view all) (to - 1) = 10)) (to - 1) to,
         last - 1,
-        ""
+        "",
       )
     tell
       "${up was}\r\u{1b}[J${cut (view all) from to}${space}${up (last - row)}\u{1b}[${column + 1}G"
@@ -311,7 +311,7 @@ let place : u32 -> str -> u32 -> u32 -> (u32, u32, u32) / diverge :=
           next (
             i + 1,
             row,
-            pick ((column | 7) + 1 < wide) ((column | 7) + 1) (wide - 1)
+            pick ((column | 7) + 1 < wide) ((column | 7) + 1) (wide - 1),
           )
         // A color or a title in the prompt.
         | 27 when i < stop ->

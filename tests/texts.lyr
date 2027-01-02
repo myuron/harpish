@@ -10,7 +10,7 @@ let env.deps.(
   app.rows.(cons, list, nil, work),
   app.texts.(
     begins, between, bytes_of, char_at, code_at, is_name, pair, pieces, text_of,
-    trimmed, within
+    trimmed, within,
   ),
 )
 let env.std.testing.(expect, it, suite)

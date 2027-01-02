@@ -4,7 +4,7 @@ let env.package.(
   rows.(
     act, book, bool, decide_bool, diverge, drop_name, effect, err, fail, false, get,
     i32, ignore, mut, none, ok, option, push, ref, shared, some, state, str, string,
-    true, u32, u64, u8, unsafe, vec, work
+    true, u32, u64, u8, unsafe, vec, work,
   ),
   syntax.tree,
   syntax.tree.(command, empty_store),
@@ -12,7 +12,7 @@ let env.package.(
   sys.os.(bit, load, message, string_at, symbol, tell),
   texts.(
     between, code_at, extent, is_digit, is_name, pair, pieces, place_in, seek, trimmed,
-    view, whole
+    view, whole,
   ),
 )
 let env.package.rows
@@ -21,7 +21,7 @@ let env.package.rows
 // interactive one reads on.
 let {pub} stop := new (
   ends   : bool,
-  status : u32
+  status : u32,
 )
 
 let {pub} run : effect := (act, fail stop)
@@ -140,13 +140,13 @@ let {pub} variable := (
 // A variable that another value hides for a while.
 let {pub} kept := (
   name : string,
-  old  : option variable
+  old  : option variable,
 )
 
 // The descriptor and its copy, or -1 if it was closed.
 let {pub} saved := (
   fd   : i32,
-  copy : i32
+  copy : i32,
 )
 
 let {pub} job := (
@@ -165,7 +165,7 @@ let {pub} job := (
 
 let {pub} member := (
   pid   : i32,
-  state : state_of
+  state : state_of,
 )
 
 let {pub} state_of := (
@@ -394,7 +394,7 @@ let {pub} mark : bool -> bool -> str -> mut shell -> () / work :=
     let v     := variable (
       value    := value,
       exported := shared ∨ exported,
-      fixed    := is_fixed ∨ fixed
+      fixed    := is_fixed ∨ fixed,
     )
     restore name (some v) s
 

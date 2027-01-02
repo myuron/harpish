@@ -6,18 +6,18 @@ let env.package.(
   rows.(
     act, bool, decide_bool, div, err, fail, false, i32, ignore, mem, mod, mut, none,
     nth, ok, option, pick, push, ref, result, some, state, str, string, take_at, true,
-    u32, u64, unsafe, vec, work
+    u32, u64, unsafe, vec, work,
   ),
   shell.(
     complain, fault, halted, has, interactive, is_deaf, job, member, number, over, run,
-    running, shell, state_of, staying, stop
+    running, shell, state_of, staying, stop,
   ),
   sys.os,
   sys.os.(
     arrived, bit, block, both, by_name, caught, child_signal, choose, close, copy_away,
     copy_onto, ended, fork, handler_of, ignored, itself, join, load, message, name_of,
     nobody, nothing, open, reads, release, respond, response, room, signal_text, take,
-    tell, usual
+    tell, usual,
   ),
   texts.(begins, behind, full, view, within),
 )

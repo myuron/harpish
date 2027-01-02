@@ -6,11 +6,11 @@
 let env.package.(
   rows.(
     bool, decide_bool, diverge, false, mut, none, option, pick, some, str, string, true,
-    u32, work
+    u32, work,
   ),
   texts.(
     add_char, builder, char_at, code_at, cut, extent, fresh, in_name, is_digit, octet,
-    seek, start_of, starts_name, view
+    seek, start_of, starts_name, view,
   ),
 )
 let env.package.texts

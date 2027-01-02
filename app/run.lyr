@@ -1,43 +1,43 @@
 // How commands run: pipelines, redirections, programs, substitutions and whole scripts.
 let env.package.(
   builtin.(
-    copy_all, each_word, join, kind_at, kind_of, number_of, requote, replacing, unknown
+    copy_all, each_word, join, kind_at, kind_of, number_of, requote, replacing, unknown,
   ),
   expand.(add_declaration, add_fields, all_fields, pattern_of, text_of, value_of),
   history.(note),
   job.(
     add_job, check, command_of, drop_traps, find_deaf, fire, go_behind, pid_of, set,
-    split, wait_front
+    split, wait_front,
   ),
   pattern.(matches),
   rows.(
     act, attempt, bool, cons, decide_bool, diverge, err, fail, false, get, i32, ignore,
     list, mem, mut, nil, no_bytes, no_names, none, nth, ok, option, pick, push, put,
-    ref, result, shared, some, state, str, string, true, u32, u8, vec, work
+    ref, result, shared, some, state, str, string, true, u32, u8, vec, work,
   ),
   shell.(
     assign, breaking, complain, copy_of, exits, find, fresh, give_up, going_on, has,
     interactive, kept, lacks_path, member, new_pipe, no_clobber, no_log, reads_only,
     refuse, restore, returning, run, running, saved, set_flag, shell, shows_input,
-    staying, stop, take_variable, traces
+    staying, stop, take_variable, traces,
   ),
   syntax.source,
   syntax.source.(
-    drop_text, in_document, next_command, of_file, of_text, source, syntax_error
+    drop_text, in_document, next_command, of_file, of_text, source, syntax_error,
   ),
   syntax.tree,
   syntax.tree.(
     always, append_to, arithmetic, arm, arm_of, assignment, case_of, copy_input,
     definition, double, for_each, if_false, if_then, if_true, item, item_of, link,
     link_of, literal, parameter, part, read_from, read_write, redirect, redirect_of,
-    repeat, subshell, substitution, write_over, write_to
+    repeat, subshell, substitution, write_over, write_to,
   ),
   sys.os,
   sys.os.(
     allows, appends, arrived, both, breakable, close, close_hidden, copy_away,
-    copy_onto, die_of, ended, fork, is_directory, is_regular,
-    keep_from_programs, leave, look, makes, may, message, name_of, nobody, read_all,
-    reads, take, tell, wait, write, write_text, writes
+    copy_onto, die_of, ended, fork, is_directory, is_regular, keep_from_programs, leave,
+    look, makes, may, message, name_of, nobody, read_all, reads, take, tell, wait,
+    write, write_text, writes,
   ),
   texts.(begins, extent, full, pieces, seek, view, within),
 )
@@ -377,10 +377,9 @@ let compound : ref tree.body -> mut shell -> () / run :=
               | false -> next rest
 
 let wait_for : i32 -> str -> mut shell -> () / act :=
-  | pid text s ->
-    (
-      s.status := wait_front (job.alone pid) text s;
-    )
+  | pid text s -> (
+    s.status := wait_front (job.alone pid) text s;
+  )
 
 // Whether the commands of a condition succeed, or none if they leave it.
 let holds : ref (list item) -> mut shell -> option bool / run :=
@@ -704,7 +703,7 @@ let {pub} execute : mut (vec string) -> mut shell -> () / run :=
             status := match why with
               | 2  -> 127
               | 20 -> 127
-              | _  -> 126
+              | _  -> 126,
           )
         )
 
@@ -761,11 +760,11 @@ let output_here : str -> mut (vec u8) -> mut shell -> option u32 / run :=
           some (
             cons (
               item_of (cons (link_of (_, false, cons (one, nil)), nil), false, _),
-              nil
+              nil,
             )
           )
         ),
-        ok none
+        ok none,
       ) -> match way_of one s with
         | 1 -> some (alone false one data s)
         | 2 -> some (output_there (some one) (| s -> command one s) data s)
@@ -778,7 +777,7 @@ let alone : bool -> ref tree.command -> mut (vec u8) -> mut shell -> u32 / run :
   | parks one data s ->
     let hidden  := mut (vec.empty ())
     let catches := mem.replace s.inside.catches true
-    let parked  := mem.replace s.inside.parks parks
+    let parked  := mem.replace s.inside.parks   parks
     let status  := s.status
     let line    := s.line
     // The command around it runs traps, and stops for a Ctrl-C.

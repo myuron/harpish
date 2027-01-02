@@ -6,18 +6,18 @@ let env.package.(
   job.(calm, control, enders, find_deaf, report),
   rows.(
     act, attempt, bool, err, fail, false, i32, mut, no_names, none, nth, ok, push, ref,
-    some, str, string, true, u32, u64, unsafe, vec, work
+    some, str, string, true, u32, u64, unsafe, vec, work,
   ),
   run.(all, close_down, expanded, open, step),
   shell.(
     find, fresh, from_input, from_text, has, interactive, monitors, put, refuse,
-    restore, run, set_flag, shell, staying, stop, take_environment, value_of, variable
+    restore, run, set_flag, shell, staying, stop, take_environment, value_of, variable,
   ),
   syntax.source,
   syntax.source.(drop_text, source),
   sys.os.(
     blank, blocked, caught, child_signal, close, is_terminal, load, look, respond,
-    string_at, symbol
+    string_at, symbol,
   ),
   texts.(begins, seek, view),
 )
@@ -123,15 +123,14 @@ let start : ref (vec string) -> mut shell -> () / run :=
         take_parameters (at + 1) words s
         rename at words s
         match open (nth at words) s with
-          | none    ->
-            fail (
-              stop (
-                ends   := true,
-                status := match look true (nth at words) with
-                  | some _ -> 128
-                  | none   -> 127
-              )
+          | none    -> fail (
+            stop (
+              ends   := true,
+              status := match look true (nth at words) with
+                | some _ -> 128
+                | none   -> 127,
             )
+          )
           | some fd ->
             let from := mut (source.of_file fd)
             all from s

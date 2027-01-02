@@ -4,19 +4,19 @@ let env.package.(
   rows.(
     act, add_at, bool, cons, decide_bool, div, diverge, false, i64, list, mut, nil,
     no_names, none, nth, option, pick, push, quot, ref, rem, some, state, str, string,
-    sure, true, u32, u64, vec, work
+    sure, true, u32, u64, vec, work,
   ),
   run.(output_of),
   shell.(assign, find, letters_of, no_glob, no_unset, refuse, run, separators, shell),
   syntax.tree,
   syntax.tree.(
     arithmetic, cut_end, cut_start, double, length, or_assign, or_default, or_error,
-    or_other, part, plain, substitution
+    or_other, part, plain, substitution,
   ),
   sys.os.(home_of, is_directory, look, names_in),
   texts.(
     add, among, between, char_at, code_at, cut, digit_value, extent, fresh, full,
-    in_name, is_digit, is_name, octet, pair, seek, starts_name, trimmed, view
+    in_name, is_digit, is_name, octet, pair, seek, starts_name, trimmed, view,
   ),
 )
 let env.package.pattern
@@ -540,7 +540,7 @@ let walk : str -> str -> mut (vec string) -> () / act :=
             let path := "${path}${name}"
             match (
               shown (view name) (view part) ∧ matches (view part) (view name),
-              view gap
+              view gap,
             ) with
               | (false, _) -> ()
               | (_, "")    -> put_path path found

@@ -9,7 +9,7 @@ let env.package.(
     act, alloc, attempt, book, bool, cons, decide_bool, effect, err, fail, false, get,
     i32, ignore, inl, inr, list, mem, mut, nil, no_bytes, none, ok, oom, option, pick,
     push, ref, slice, some, state, str, string, take_at, true, turned, u32, u64, vec,
-    work
+    work,
   ),
   syntax.tree,
   syntax.tree.(
@@ -18,13 +18,13 @@ let env.package.(
     empty_store, for_each, group, if_false, if_then, if_true, item, item_of, length,
     link, link_of, literal, or_assign, or_default, or_error, or_other, parameter, part,
     plain, read_from, read_write, redirect, redirect_kind, redirect_of, repeat, simple,
-    subshell, substitution, use, write_over, write_to
+    subshell, substitution, use, write_over, write_to,
   ),
   sys.os.(arrived, can_seek, is_terminal, read_line, write, write_text),
   texts.(
     add, add_bytes, add_char, among, builder, bytes_of, char_at, code_at, digit_value,
     escaped, extent, fresh, full, in_name, is_digit, is_name, len, name_end, octet, put,
-    starts_name, trimmed, view, whole, within
+    starts_name, trimmed, view, whole, within,
   ),
 )
 let env.package.rows
@@ -84,7 +84,7 @@ let {pub} waiting := (
 // Why a script does not parse.
 let {pub} syntax_error := new (
   line   : u32,
-  reason : string
+  reason : string,
 )
 
 let {pub} reading : effect := (act, fail syntax_error)
@@ -1038,7 +1038,7 @@ let branches : mut source -> tree.body / reading :=
         let one  := compound (branches s, nil, line)
         cons (
           item_of (cons (link_of (always, false, cons (one, nil)), nil), false, ""),
-          nil
+          nil,
         )
       | false ->
         let last := match accept "else" s with

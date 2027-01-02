@@ -3,7 +3,7 @@
 let env.package.rows.(
   alloc, bool, bytes, cons, decide_bool, diverge, err, false, list, mut, nil, no_bytes,
   none, ok, option, push, ref, slice, some, str, string, sure, true, turned, u32, u8,
-  vec, work
+  vec, work,
 )
 
 // Where the byte stands at or behind a place.
@@ -177,13 +177,13 @@ let read_at : bytes -> u32 -> (u32, u32) :=
     | b when b < 224 -> (((b & 31) << 6) | last_bits data (i + 1), 2)
     | b when b < 240 -> (
       ((b & 15) << 12) | (last_bits data (i + 1) << 6) | last_bits data (i + 2),
-      3
+      3,
     )
     | b -> (
       (
         ((b & 7) << 18) | (last_bits data (i + 1) << 12)
       ) | (last_bits data (i + 2) << 6) | last_bits data (i + 3),
-      4
+      4,
     )
   | _ _ -> (0, 1)
 
