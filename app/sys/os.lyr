@@ -155,9 +155,7 @@ let {pub} home_of : str -> option string / act :=
     let entry := with_path user (| at -> c.getpwnam at)
     match entry with
       | 0 -> none
-      | _ ->
-        let place := choose (u64 32) 48
-        some (string_at (load (entry + place)))
+      | _ -> some (string_at (load (entry + choose (u64 32) 48)))
 
 // What the system calls a signal, as in Terminated.
 let {pub} signal_text : u32 -> string / act :=
@@ -187,8 +185,9 @@ let {pub} look : bool -> str -> option file / act :=
   | follow path ->
     let at := room 256
     let (here, itself) := choose (-100, 0x100) (-2, 0x20)
-    let how   := pick follow 0 itself
-    let found := match with_path path (| name -> c.fstatat here name at how) with
+    let found := match with_path path (
+      | name -> c.fstatat here name at (pick follow 0 itself)
+    ) with
       | 0 ->
         some (
           file (
@@ -270,8 +269,7 @@ let {pub} open : way -> str -> result i32 u32 / act :=
       | makes_own -> u64 384
       | adds_own  -> 384
       | _         -> 438
-    let fd := with_path path (| at -> c.open at flags mode 0 0 0 0 0 mode)
-    answer fd
+    answer (with_path path (| at -> c.open at flags mode 0 0 0 0 0 mode))
 
 // A copy of the descriptor from 100 on, which other programs do not get and scripts
 // hardly name, or from 10 on if there are not so many.
@@ -311,9 +309,7 @@ let {pub} allows : bool -> i32 -> bool / io :=
     let flags := fcntl fd 3 0 0 0 0 0 0 0
     match flags < 0 ∨ is_hidden fd with
       | true  -> false
-      | false ->
-        let other := pick reading (i32 1) 0
-        decide_bool (¬(flags & 3 = other))
+      | false -> decide_bool (¬(flags & 3 = pick reading (i32 1) 0))
 
 let {pub} copy_onto : i32 -> i32 -> result i32 u32 / act :=
   | from to -> with unsafe
@@ -347,12 +343,13 @@ let control : i32 -> u64 -> u64 -> u64 -> i32 / io :=
     c.ioctl fd (choose linux mac) at 0 0 0 0 0 at
 
 // Lets the terminal give each key at once, and show none. Keys that send signals still do.
-// The answer is for by_line.
-let {pub} by_key : i32 -> u64 / act :=
-  | fd ->
-    let old   := blank ()
-    let new   := blank ()
-    let _     := control fd 0x5401 0x40487413 old
+// The modes to come back to go to the address, if it does not have them already.
+let {pub} by_key : i32 -> u64 -> bool -> () / act :=
+  | fd old has ->
+    let new := blank ()
+    match has with
+      | true  -> by_line fd old
+      | false -> ignore (control fd 0x5401 0x40487413 old)
     let _     := control fd 0x5401 0x40487413 new
     let modes := new + choose 12 24
     let least := new + choose 20 48
@@ -361,23 +358,23 @@ let {pub} by_key : i32 -> u64 / act :=
     // A read waits for one byte, and for no time.
     store_u32 least (load_u32 least & choose 0xffff 0xffff0000 | choose 0x1000000 1)
     by_line fd new
-    old
+    release new
 
 // Gives a terminal the modes that lie at the address.
 let {pub} by_line : i32 -> u64 -> () / io :=
-  | fd modes ->
-    let _ := control fd 0x5403 0x80487415 modes
-    release modes
+  | fd modes -> ignore (control fd 0x5403 0x80487415 modes)
 
 // How many bytes of a terminal wait to be read.
 let {pub} waiting : i32 -> u64 / act :=
   | fd -> asked (| at -> control fd 0x541b 0x4004667f at)
 
-// How many columns a terminal has.
-let {pub} columns : i32 -> u32 / act :=
-  | fd -> match (asked (| at -> control fd 0x5413 0x40087468 at)) >> 16 & 0xffff with
-    | 0    -> 80
-    | wide -> u32 wide
+// How many columns and rows a terminal has.
+let {pub} window : i32 -> (u32, u32) / act :=
+  | fd ->
+    let size := asked (| at -> control fd 0x5413 0x40087468 at)
+    let high := u32 (size & 0xffff)
+    let wide := u32 (size >> 16 & 0xffff)
+    (pick (0 < wide) wide 80, pick (1 < high) high 24)
 
 // Directories
 
@@ -568,7 +565,7 @@ let asked : (u64 -> i32 / (io, unsafe)) -> u64 / act :=
     word
 
 // 256 bytes of zeros.
-let blank : () -> u64 / io :=
+let {pub} blank : () -> u64 / io :=
   | () -> zeros 64
 
 let {pub} bit : u32 -> u64 :=

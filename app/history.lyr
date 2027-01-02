@@ -52,8 +52,7 @@ let trim : mut shell -> () / work :=
     match most < all with
       | false -> ()
       | true  ->
-        let kept := rest_of (all - most) s.past.lines
-        s.past.lines := kept
+        s.past.lines := rest_of (all - most) s.past.lines
         (
           s.past.first := s.past.first + (all - most);
         )
@@ -92,8 +91,7 @@ let {pub} load : mut shell -> () / act :=
         | _                                                     -> ()
       close fd
       // A command whose start is not there does not count.
-      let start := pick cuts "\t" ""
-      let text  := "${start}${text_of (vec.view data)}\n"
+      let text := "${pick cuts "\t" ""}${text_of (vec.view data)}\n"
       loop (pieces 10 (view text), "", ¬cuts) with
         | (nil, _, _) -> trim s
         | (cons (line, rest), command, whole) -> match behind "\t" (view line) with
@@ -154,8 +152,7 @@ let {pub} numbered : str -> ref shell -> string / work :=
 let place_of : str -> u32 -> ref past -> option (u32, bool) / work :=
   | word size p ->
     let sign := octet word 0
-    let from := pick (among "+-" sign) 1 0
-    match number (cut word from (extent word)) with
+    match number (cut word (pick (among "+-" sign) 1 0) (extent word)) with
       | none   -> loop size with
         | 0 -> none
         | n -> match begins word (nth (n - 1) p.lines) with

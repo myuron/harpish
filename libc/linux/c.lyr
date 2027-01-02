@@ -4,7 +4,7 @@
 // An address of C is a u64 here. What it leads to is read and written in
 // app/sys/os.lyr. Each system has such a file, with the same names.
 //
-// open and fcntl take a variable number of inputs. On Linux the third one goes in the third
+// open, fcntl and ioctl take a variable number of inputs. On Linux the third one goes in the third
 // register. On macOS it goes on the stack, where the ninth input is the first one to go, so
 // callers give it in both places.
 //

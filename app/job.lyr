@@ -143,8 +143,9 @@ let {pub} wait_front : vec member -> str -> mut shell -> u32 / act :=
     to_front 0 s
     match state_of_all members with
       | halted signal ->
-        let n := add_job false group (mem.replace members (vec.empty ())) text s
-        show_job (place_of n 0 s) s
+        show_job (
+          place_of (add_job false group (mem.replace members (vec.empty ())) text s) 0 s
+        ) s
         384 + signal
       | _ ->
         let status := status_of pipe_fails members
@@ -662,9 +663,8 @@ let {pub} bg : ref (vec string) -> mut shell -> () / run :=
 
 let {pub} wait : ref (vec string) -> mut shell -> () / run :=
   | words s ->
-    let at    := first_operand words
-    let child := bit (child_signal ())
-    block (s.signals.mask | s.signals.heard | child)
+    let at := first_operand words
+    block (s.signals.mask | s.signals.heard | bit (child_signal ()))
     let signal := match at < vec.len words with
       | true  -> wait_named at words s
       | false -> wait_all s
@@ -884,5 +884,4 @@ let {pub} times : mut shell -> () / act :=
 let minutes : u64 -> string / work :=
   | ticks ->
     let part := mod ticks 100
-    let zero := pick (part < 10) "0" ""
-    "${div ticks 6000}m${mod (div ticks 100) 60}.${zero}${part}s"
+    "${div ticks 6000}m${mod (div ticks 100) 60}.${pick (part < 10) "0" ""}${part}s"

@@ -16,8 +16,8 @@ let env.package.(
   syntax.source,
   syntax.source.(drop_text, source),
   sys.os.(
-    blocked, caught, child_signal, close, is_terminal, load, look, respond, string_at,
-    symbol
+    blank, blocked, caught, child_signal, close, is_terminal, load, look, respond,
+    string_at, symbol
   ),
   texts.(begins, seek, view),
 )
@@ -138,10 +138,9 @@ let start : ref (vec string) -> mut shell -> () / run :=
         let from := mut (source.of_file 0)
         from.breaks := types
         from.keeps := types
-        from.edits := types
-          ∧ is_terminal 0
-          ∧ is_terminal 2
-          ∧ ¬(begins "dumb" (view (value_of "TERM" s)))
+        from.modes := match begins "dumb" (view (value_of "TERM" s)) with
+          | true  -> 0
+          | false -> blank ()
         match types with
           | false -> all from s
           | true  ->
@@ -156,6 +155,7 @@ let converse : mut source -> mut shell -> () / run :=
     s.past.own := 0
     s.past.repeats := false
     let prompt := run.prompt "PS1" "$ " s
+    from.mends := 384 < s.status ∧ 0 < from.modes ∧ 0 < load from.modes
     from.first := numbered (view prompt) s
     from.prompt := run.prompt "PS2" "> " s
     let over := with attempt stop

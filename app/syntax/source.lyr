@@ -8,7 +8,8 @@ let env.package.(
   rows.(
     act, alloc, attempt, book, bool, cons, decide_bool, effect, err, fail, false, get,
     i32, ignore, inl, inr, list, mem, mut, nil, no_bytes, none, ok, oom, option, pick,
-    push, ref, slice, some, state, str, string, take_at, true, turned, u32, vec, work
+    push, ref, slice, some, state, str, string, take_at, true, turned, u32, u64, vec,
+    work
   ),
   syntax.tree,
   syntax.tree.(
@@ -19,7 +20,7 @@ let env.package.(
     plain, read_from, read_write, redirect, redirect_kind, redirect_of, repeat, simple,
     subshell, substitution, use, write_over, write_to
   ),
-  sys.os.(arrived, can_seek, read_line, write, write_text),
+  sys.os.(arrived, can_seek, is_terminal, read_line, write, write_text),
   texts.(
     add, add_bytes, add_char, among, builder, bytes_of, char_at, code_at, digit_value,
     escaped, extent, fresh, full, in_name, is_digit, is_name, len, name_end, octet, put,
@@ -45,8 +46,10 @@ let {pub} source := (
   // it.
   first  : string := "",
   prompt : string := "",
-  // Whether keys can change the line, and the commands that they can bring back.
-  edits := false,
+  // Where the modes of the terminal lie while keys can change the line, or 0 if they cannot,
+  // whether to go back to those, and the commands that keys can bring back.
+  modes : u64 := 0,
+  mends := false,
   past : vec string := vec.empty (),
   // Whether a Ctrl-C takes back what somebody types, and whether one did.
   breaks := false,
@@ -168,8 +171,8 @@ let more : mut source -> bool / act :=
       | 0 -> mem.replace s.first ""
       | _ -> "${s.prompt}"
     let line := mut (no_bytes ())
-    let got  := match s.edits with
-      | true  -> match ask s.fd (view prompt) s.past with
+    let got  := match 0 < s.modes ∧ is_terminal s.fd ∧ is_terminal 2 with
+      | true  -> match ask s.fd s.modes s.mends (view prompt) s.past with
         | some typed ->
           bytes_of (view typed) line
           push 10 line
@@ -243,6 +246,8 @@ let forget : mut source -> () / act :=
     vec.truncate 0 s.text.octets
     add (view rest) s.text
     s.at := 0
+    // A Ctrl-D counts for one command.
+    s.over := false
     vec.truncate 0 s.splices
   | _                                       -> ()
 
@@ -254,7 +259,6 @@ let {pub} drop_text : mut source -> () / act :=
     vec.truncate 0 s.waiting
     s.at := 0
     s.cut := false
-    s.over := false
     (
       s.eligible := false;
     )
@@ -563,8 +567,7 @@ let used : bool -> string -> mut source -> part / reading :=
           | 37 when ¬colon -> cut_end   (took 37 s)
           | _              -> broken "a bad expansion in \${…}" s
         // A pattern has quotes of its own, also between double quotes.
-        let at   := pick (double ∧ ¬(among "#%" sign)) braced_double braced
-        let rest := word at s
+        let rest := word (pick (double ∧ ¬(among "#%" sign)) braced_double braced) s
         closed s
         parameter (name, use, colon, rest)
 
@@ -944,9 +947,8 @@ let next_item : mut source -> (item, bool) / reading :=
 let links_from : condition -> mut source -> list link -> list link / reading :=
   | runs s done ->
     settle first s
-    let negated  := accept "!" s
-    let commands := pipeline s nil
-    let links    := cons (link_of (runs, negated, commands), done)
+    let negated := accept "!" s
+    let links   := cons (link_of (runs, negated, pipeline s nil), done)
     settle "" s
     match twice 38 s with
       | true  -> further if_true s links
@@ -987,9 +989,8 @@ let pipeline : mut source -> list command -> list command / reading :=
 let one_command : mut source -> command / reading :=
   | s ->
     settle first s
-    let c    := peek s
     let line := s.line
-    match c with
+    match peek s with
       | 40 ->
         step s
         let items := some_list s
@@ -1033,10 +1034,12 @@ let branches : mut source -> tree.body / reading :=
     let body      := some_list s
     let otherwise := match accept "elif" s with
       | true  ->
-        let line  := s.line
-        let one   := compound (branches s, nil, line)
-        let links := cons (link_of (always, false, cons (one, nil)), nil)
-        cons (item_of (links, false, ""), nil)
+        let line := s.line
+        let one  := compound (branches s, nil, line)
+        cons (
+          item_of (cons (link_of (always, false, cons (one, nil)), nil), false, ""),
+          nil
+        )
       | false ->
         let last := match accept "else" s with
           | true  -> some_list s
@@ -1083,9 +1086,7 @@ let for_loop : mut source -> tree.body / reading :=
                 settle "" s
                 match ends_word (peek s) with
                   | true  -> turned done nil
-                  | false ->
-                    let one := word bare s
-                    next (cons (one, done))
+                  | false -> next (cons (word bare s, done))
             separator s
             some words
     for_each (name, words, do_group s)
@@ -1124,8 +1125,7 @@ let arms_from : mut source -> list arm -> list arm / reading :=
             match among ";&" e with
               | true  -> ()
               | false -> broken "unexpected \";\"" s
-            let falls := decide_bool (e = 38)
-            arms_from s (cons (arm_of (patterns, body, falls), done))
+            arms_from s (cons (arm_of (patterns, body, decide_bool (e = 38)), done))
           | _  ->
             expect "esac" s
             turned (cons (arm_of (patterns, body, false), done)) nil
@@ -1257,25 +1257,22 @@ let number_before : u32 -> i32 -> mut source -> option (i32, u32) / act :=
       | _                              -> none
 
 let redirect_to : i32 -> mut source -> redirect / reading :=
-  | fd s ->
-    let c := take_next s
-    match (c, peek s) with
-      | (60, 60) ->
-        step s
-        here_document fd s
-      | (60, 38) -> to fd 0 copy_input  1 s
-      | (60, 62) -> to fd 0 read_write  1 s
-      | (60, _)  -> to fd 0 read_from   0 s
-      | (_, 38)  -> to fd 1 copy_output 1 s
-      | (_, 62)  -> to fd 1 append_to   1 s
-      | (_, 124) -> to fd 1 write_over  1 s
-      | _        -> to fd 1 write_to    0 s
+  | fd s -> match (take_next s, peek s) with
+    | (60, 60) ->
+      step s
+      here_document fd s
+    | (60, 38) -> to fd 0 copy_input  1 s
+    | (60, 62) -> to fd 0 read_write  1 s
+    | (60, _)  -> to fd 0 read_from   0 s
+    | (_, 38)  -> to fd 1 copy_output 1 s
+    | (_, 62)  -> to fd 1 append_to   1 s
+    | (_, 124) -> to fd 1 write_over  1 s
+    | _        -> to fd 1 write_to    0 s
 
 let to : i32 -> i32 -> redirect_kind -> u32 -> mut source -> redirect / reading :=
   | fd usual kind more s ->
     advance more s
-    let target := operand s
-    redirect_of (chosen fd usual, kind, target)
+    redirect_of (chosen fd usual, kind, operand s)
 
 let chosen : i32 -> i32 -> i32 :=
   | fd wanted -> match wanted with

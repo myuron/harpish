@@ -7,13 +7,16 @@
 決めていないので、yash のテストにはない。
 """
 
+import fcntl
 import os
 import pty
 import re
 import select
 import signal
+import struct
 import sys
 import tempfile
+import termios
 import time
 
 LEFT, RIGHT, UP, DOWN = "\x1b[D", "\x1b[C", "\x1b[A", "\x1b[B"
@@ -35,8 +38,8 @@ CASES = [
     ("単語を消して戻す", [": aa bb\x17\x17\x19cc"], [": aa cc"]),
     ("行を全部消す", ["abc\x15: d"], [": d"]),
     ("終わりまで消す", [": abcd" + LEFT * 2 + "\x0b"], [": ab"]),
-    ("単語ごとに動く", [": aa bb cc\x1bb\x1bbX\x1bfY"], [": aa XbbY cc"]),
-    ("Ctrl と矢印", [": aa bb\x1b[1;5D\x1b[1;5DX\x1b[1;5CY"], [": XaaY bb"]),
+    ("単語ごとに動く", [": aa bb cc\x1bb\x1bbX\x1bfY"], [": aa Xbb Ycc"]),
+    ("Ctrl と矢印", [": aa bb\x1b[1;5D\x1b[1;5DX\x1b[1;5CY"], [": Xaa Ybb"]),
     ("Alt-D と Alt-Backspace", [": aa bb cc\x1bb\x1bd\x1b\x7f"], [": aa "]),
     ("意味のないキー", [": a\x1b[15~\x00\x1bx\x1b[?1;2c\x1b[99~b"], [": ab"]),
     ("上", [UP], [": twenty"]),
@@ -49,6 +52,7 @@ CASES = [
     ("Ctrl-R の文字を消す", ["\x12thr\x7f\x7fw"], [": twenty"]),
     ("Ctrl-R から直しに移る", ["\x12two" + LEFT + "X"], [": twXo"]),
     ("Ctrl-R をやめる", [": mine\x12one\x07"], [": mine"]),
+    ("Ctrl-R をやめると、探す前に出ていたコマンドに戻る", [UP * 2 + "\x12one\x07"], [": three"]),
     ("Ctrl-C は行を捨てる", [": lost\x03", ": kept"], [": kept"]),
     ("続きの行", ["for i in 1", "do :; don" + "e"], ["for i in 1\n\tdo :; done"]),
     ("続きの行を呼び出して直す", ["{ :", "}", UP + LEFT * 2 + "a"], ["{ :\n\t}", "{ :a\n\t}"]),
@@ -148,9 +152,13 @@ def others(shell, home):
     terminal.type("echo helo\x7flo\r")
     terminal.read(lambda seen: b"\nhello" in seen and seen.endswith(b"$ "))
     yield "TERM=dumb", b"\nhello" in terminal.seen and b"\x1b" not in terminal.seen, terminal.seen
+    terminal.type("lost\x03")
+    terminal.read(lambda seen: seen.endswith(b"$ "))
+    terminal.type(":\r")
+    terminal.read(lambda seen: seen.endswith(b"$ "))
     terminal.type("\x04")
     status = terminal.status()
-    yield "TERM=dumb でも、1回の Ctrl-D で終わる", status == 0, status
+    yield "TERM=dumb でも、Ctrl-C のあと、1回の Ctrl-D で終わる", status == 0, status
 
     # 改行で終わらない出力を消さない。全角の文字は2桁と数える。
     _, terminal = start(shell, home)
@@ -161,6 +169,60 @@ def others(shell, home):
     terminal.type("日本")
     terminal.read(lambda seen: seen.endswith(b"\x1b[7G"))
     yield "全角の幅", terminal.seen.endswith(b"\x1b[7G"), terminal.seen
+    terminal.type("\x15✅⭐")
+    terminal.read(lambda seen: seen.endswith(b"\x1b[7G"))
+    yield "絵文字の幅", terminal.seen.endswith(b"\x1b[7G"), terminal.seen
+    terminal.type("\x15\x04")
+    terminal.status()
+
+    # 題名を変える列は幅を持たない。PS1 を展開すると、\\ は \ になる。
+    _, terminal = start(shell, home, PS1="\x1b]0;title\x1b\\\\\x1b7\x1b8$ ")
+    terminal.ready()
+    yield "題名を変えるプロンプトの幅", terminal.seen.endswith(b"\x1b[3G"), terminal.seen
+    # ヒアドキュメントを終わらせた Ctrl-D は、シェルを終わらせない。
+    terminal.type("cat <<E\rfoo\r")
+    terminal.read(lambda seen: b"foo" in seen and seen.endswith(b">  \x1b[3G"))
+    terminal.type("\x04")
+    terminal.ready()
+    yield "ヒアドキュメントの中の Ctrl-D", b"foo" in terminal.seen, terminal.seen
+    # シグナルで終わったコマンドが変えた設定は、元に戻す。
+    terminal.type("sh -c 'stty raw -echo; kill -9 $$'\r")
+    terminal.ready()
+    terminal.type("lost\x03")
+    terminal.ready()
+    terminal.type(f"stty -a > {out}\r")
+    terminal.ready()
+    with open(out) as file:
+        modes = file.read().replace(";", " ").split()
+    yield "シグナルで終わったコマンドのあとの設定", "icanon" in modes and "echo" in modes, modes
+    # 標準エラー出力が端末でなくなったら、編集しない。
+    terminal.type(f"exec 2>{out}\r")
+    terminal.read(lambda seen: seen.endswith(b"\n"))
+    time.sleep(0.3)
+    terminal.type("echo helo\x7flo\r")
+    terminal.read(lambda seen: b"\nhello" in seen)
+    yield "exec 2> のあと", b"\nhello" in terminal.seen, terminal.seen
+    terminal.type("\x04")
+    terminal.status()
+
+    # 窓に入らない行は、カーソルのまわりだけを出す。
+    _, terminal = start(shell, home)
+    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("4H", 5, 20, 0, 0))
+    terminal.ready()
+    text = b"$ : " + b"0123456789" * 20 + b"XY"
+    terminal.type(text[2:-1])
+    terminal.read(lambda seen: seen.endswith(b"X \x1b[6G"))
+    terminal.type("Y")
+    terminal.read(lambda seen: seen.endswith(b"XY \x1b[7G"))
+    end = terminal.seen
+    terminal.type("\x01")
+    terminal.read(lambda seen: seen.endswith(b"\x1b[3G"))
+    drawn = end, terminal.seen
+    good = drawn == (
+        b"\x1b[4A\r\x1b[J" + text[120:] + b" \x1b[7G",
+        b"\x1b[4A\r\x1b[J" + text[:100] + b"\x1b[4A\x1b[3G",
+    )
+    yield "窓より長い行", good, drawn
     terminal.type("\x15\x04")
     terminal.status()
 

@@ -242,8 +242,7 @@ let value : how -> str -> mut out -> () / work :=
       loop 0 with
         | i when i < extent text ->
           let (c, size) := char_at text i
-          let blank := c ≤ 32 ∧ among " \t\n" c
-          match (holds (view gaps) c, blank) with
+          match (holds (view gaps) c, c ≤ 32 ∧ among " \t\n" c) with
             | (false, _) ->
               add_one c false o.field
               o.begun := true
@@ -476,8 +475,7 @@ let each :
               o.soft := false;
             )
         | false -> gap name o
-    let text := "${view s.parameters[i]}"
-    used at name (some text) use false word o s
+    used at name (some "${view s.parameters[i]}") use false word o s
     each at name (i + 1) use word o s
   // "$*" is a field also without parameters, and "$@" is not.
   | quoted "*" 0 _ _ o _ -> (
@@ -539,9 +537,11 @@ let walk : str -> str -> mut (vec string) -> () / act :=
         loop vec.pop names with
           | none -> ()
           | some name ->
-            let fits := shown (view name) (view part) ∧ matches (view part) (view name)
             let path := "${path}${name}"
-            match (fits, view gap) with
+            match (
+              shown (view name) (view part) ∧ matches (view part) (view name),
+              view gap
+            ) with
               | (false, _) -> ()
               | (_, "")    -> put_path path found
               | _ -> match look true (view path) with
@@ -559,8 +559,7 @@ let shown : str -> str -> bool :=
   | name part -> match code_at name 0 with
     | 46 ->
       let d := code_at part 0
-      let e := code_at part 1
-      decide_bool (d = 46 ∨ (d = 92 ∧ e = 46))
+      decide_bool (d = 46 ∨ (d = 92 ∧ code_at part 1 = 46))
     | _  -> true
 
 // Sums
@@ -614,8 +613,7 @@ let choice : str -> mut u32 -> bool -> mut shell -> operand / run :=
           | _  -> bad text s
         at := at + 1
         let other := choice text at (live ∧ ¬yes) s
-        let other := number_in text other (live ∧ ¬yes) s
-        number (pick yes one other)
+        number (pick yes one (number_in text other (live ∧ ¬yes) s))
       | _  ->
         let (operator, size) := operator_at text (u32 at)
         let size := match operator with
@@ -814,8 +812,9 @@ let {pub} decimal : str -> option i64 / diverge :=
     let text := trimmed text
     let (minus, from) := sign_of text
     let (n, to, over) := digits text from 10
-    let most := pick minus (u64 0x8000000000000000) 0x7fffffffffffffff
-    match over ∨ most < n ∨ to < extent text ∨ to ≤ from with
+    match over ∨ (
+      pick minus (u64 0x8000000000000000) 0x7fffffffffffffff
+    ) < n ∨ to < extent text ∨ to ≤ from with
       | true  -> none
       | false -> some (with_sign minus n)
 

@@ -169,10 +169,8 @@ let members : str -> u32 -> u32 -> bool -> bool -> option (bool, u32) / work :=
     match c with
       | 93 when ¬is_first -> some (hit, i + 1)
       | 91 when e = 58    -> match named p (i + 2) 58 with
-        | some (name, next) ->
-          let has := in_class (view name) d
-          members p next d false (hit ∨ has)
-        | none -> range p i d hit
+        | some (name, next) -> members p next d false (hit ∨ in_class (view name) d)
+        | none              -> range p i d hit
       | _                 -> range p i d hit
   | _ _ _ _ _ -> none
 
@@ -181,15 +179,11 @@ let range : str -> u32 -> u32 -> bool -> option (bool, u32) / work :=
   | p i d hit ->
     let (low, next) := element p i
     let c := code_at p next
-    let e := code_at p (next + 1)
-    match decide_bool (c = 45 ∧ ¬(e = 93) ∧ next + 1 < extent p) with
+    match decide_bool (c = 45 ∧ ¬(code_at p (next + 1) = 93) ∧ next + 1 < extent p) with
       | true  ->
         let (high, next) := element p (next + 1)
-        let has := decide_bool (low ≤ d ∧ d ≤ high)
-        members p next d false (hit ∨ has)
-      | false ->
-        let has := decide_bool (low = d)
-        members p next d false (hit ∨ has)
+        members p next d false (hit ∨ decide_bool (low ≤ d ∧ d ≤ high))
+      | false -> members p next d false (hit ∨ decide_bool (low = d))
 
 // A character, which may stand as [.a.] or [=a=].
 let element : str -> u32 -> (u32, u32) / work :=

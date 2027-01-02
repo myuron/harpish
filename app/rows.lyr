@@ -100,10 +100,6 @@ let {pub} pick : bool -> a -> a -> a :=
 let {pub} ignore : a -> () :=
   | _ -> ()
 
-// How many things the vec holds, for all but the checks in front of an index.
-let {pub} amount : ref (vec a) -> u32 :=
-  | things -> vec.len things
-
 // What a call gave. Only a lack of memory lets one fail that goes through here.
 let {pub} sure : result a e -> a / fail oom :=
   | given -> match given with
@@ -121,8 +117,7 @@ let {pub} add_at : u32 -> a -> mut (vec a) -> () / work :=
 
 let {pub} take_at : u32 -> mut (vec a) -> option a / work :=
   | at from when at < vec.len from ->
-    let size := vec.len from
-    vec.turn at (at + 1) size from
+    vec.turn at (at + 1) (vec.len from) from
     vec.pop from
   | _ _ -> none
 

@@ -113,8 +113,7 @@ let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
     | 28 -> unalias words s
     // eval
     | 5  ->
-      let from := first_operand words
-      let text := join " " (rest_of from words)
+      let text := join " " (rest_of (first_operand words) words)
       s.status := before
       run.text (view text) s
     // exec
@@ -859,8 +858,10 @@ let {pub} options :
               | (_, true) when i + 1 < vec.len words ->
                 next (i + 2, found, "${nth (i + 1) words}")
               | (_, takes) ->
-                let what := pick takes "no operand" "no such option"
-                fault 2 "${nth 0 words}: ${word}: ${what}" s
+                fault
+                  2
+                  "${nth 0 words}: ${word}: ${pick takes "no operand" "no such option"}"
+                  s
                 none
 
 let {pub} holds : str -> ref string -> bool / work :=
@@ -980,8 +981,7 @@ let escape : bool -> str -> u32 -> mut printing -> u32 / work :=
         p.ends := true
         i + 1
       | c when 48 ≤ c ∧ c < 56 ->
-        let from := pick (in_operand ∧ decide_bool (c = 48)) (i + 1) i
-        loop (from, u32 3, u32 0) with
+        loop (pick (in_operand ∧ decide_bool (c = 48)) (i + 1) i, u32 3, u32 0) with
           | (i, most, n) -> match digit_value (code_at text i) with
             | d when 0 < most ∧ d < 8 -> next (i + 1, most - 1, n * 8 + d)
             | _ ->
@@ -1199,8 +1199,9 @@ let put_number : u32 -> bool -> u64 -> ref shape -> mut printing -> () / work :=
       | (true, 88)  when 0 < plain -> "0X"
       | (true, 111)                -> pick (begins "0" (view text)) "" "0"
       | _                          -> sign
-    let zero := shape.zero ∧ decide_bool (shape.most = 0xffffffff)
-    padded start (view text) (extent (view text)) zero shape p
+    padded start (view text) (extent (view text)) (
+      shape.zero ∧ decide_bool (shape.most = 0xffffffff)
+    ) shape p
 
 // Conditions: test and [
 

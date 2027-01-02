@@ -1145,9 +1145,7 @@ let {pub} step : mut source -> mut shell -> bool / run :=
     lend from s
     let cut := from.cut
     match from.keeps with
-      | true  ->
-        let defines := bodies < vec.len s.store.bodies
-        note (cut ∨ (defines ∧ has no_log s)) from s
+      | true  -> note (cut ∨ (bodies < vec.len s.store.bodies ∧ has no_log s)) from s
       | false -> ()
     // Nothing is left of what was typed.
     match cut with
