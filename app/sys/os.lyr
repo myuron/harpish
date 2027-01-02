@@ -520,6 +520,7 @@ let {pub} response := (
   | ignored
   // The signal waits until somebody takes it, as long as it is blocked.
   | caught
+  | noted
 )
 
 // The news of a child always comes, as the shell could not wait without it, and lets reads
@@ -535,6 +536,8 @@ let {pub} respond : u32 -> response -> () / act :=
       | ignored         -> 1
       // It comes only while await lets it through, and then raises itself again.
       | caught          -> symbol "raise"
+      // It leaves the error 14, as no text is at the address 2, and does nothing else.
+      | noted           -> symbol "chdir"
     with unsafe
       let at := blank ()
       store at handler
@@ -598,23 +601,21 @@ let {pub} take : u64 -> u32 / act :=
     release at
     got
 
-// Makes a call that may wait for long, as for the other end of a FIFO, and that INT ends with
-// the error 4.
-let {pub} breakable : (() -> a / act) -> a / act :=
-  | call ->
+// Makes a call that may wait for long, as for the other end of a FIFO, and that INT, which is
+// caught, ends with the error 4. The signal has arrived then, also if it was too late for that.
+let {pub} breakable : way -> str -> result i32 u32 / act :=
+  | how path ->
     let before := blocked ()
-    let at     := blank ()
-    let old    := blank ()
-    store at (symbol "getpid")
-    let _ := with unsafe
-      sigaction 2 at old
+    respond 2 noted
+    store_u32 (with unsafe (c.errno_place ())) 0
     block (before & 0xfffffffffffffffd)
-    let given := call ()
+    let given := open how path
     block before
-    let _ := with unsafe
-      sigaction 2 old 0
-    release at
-    release old
+    let why := errno ()
+    respond 2 caught
+    match decide_bool (why = 4 ∨ why = 14) with
+      | true  -> ignore (send 2 (itself ()))
+      | false -> ()
     given
 
 // Waits until the descriptor has something to read, while only the signals of the set are

@@ -39,6 +39,6 @@ jobs:
       # passing.txt に記録したテストが通らなくなると落ちる。
       - name: Run the POSIX tests
         run: nix develop -c tests/posix/run.py
-      # 擬似端末でキーを打ち、行の編集を調べる。
+      # 擬似端末でキーを打ち、行の編集と Ctrl-C を調べる。
       - name: Run the tests of the line editor
         run: nix develop -c tests/keys.py

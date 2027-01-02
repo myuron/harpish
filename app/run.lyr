@@ -35,9 +35,9 @@ let env.package.(
   sys.os,
   sys.os.(
     allows, appends, arrived, both, breakable, close, close_hidden, copy_away,
-    copy_onto, die_of, ended, fork, is_directory, is_regular, itself,
+    copy_onto, die_of, ended, fork, is_directory, is_regular,
     keep_from_programs, leave, look, makes, may, message, name_of, nobody, read_all,
-    reads, send, take, tell, wait, write, write_text, writes
+    reads, take, tell, wait, write, write_text, writes
   ),
   texts.(begins, extent, full, pieces, seek, view, within),
 )
@@ -164,9 +164,8 @@ let pipeline : ref (list tree.command) -> str -> mut shell -> () / run :=
     | commands ->
       let members := mut (vec.empty ())
       piped commands (-1) members s
-      let status := wait_front (mem.replace members (vec.empty ())) text s
       (
-        s.status := status;
+        s.status := wait_front (mem.replace members (vec.empty ())) text s;
       )
 
 let piped :
@@ -177,6 +176,7 @@ let piped :
       let is_last := match rest with
         | nil -> true
         | _   -> false
+      // To close -1 does nothing.
       let (from, to) : (i32, i32) := match is_last with
         | true  -> (-1, -1)
         | false -> new_pipe s
@@ -198,7 +198,7 @@ let piped :
           let pid := child true (pid_of members 0) (
             | s -> (
               connect input 0;
-              close_one from;
+              close from;
               connect to 1;
               match done with
                 | some status -> (
@@ -213,8 +213,8 @@ let piped :
           ) s
           member (pid := pid, state := running)
       push member members
-      close_one input
-      close_one to
+      close input
+      close to
       piped rest from members s
 
 // Starts a program between two pipes, which gets no other ends of them.
@@ -247,10 +247,6 @@ let connect : i32 -> i32 -> () / act :=
   | from to ->
     let _ := copy_onto from to
     close from
-
-let close_one : i32 -> () / io :=
-  | fd when fd < 0 -> ()
-  | fd             -> close fd
 
 // Ends a copy of the shell.
 let {pub} close_down : result () stop -> mut shell -> () / act :=
@@ -382,9 +378,8 @@ let compound : ref tree.body -> mut shell -> () / run :=
 
 let wait_for : i32 -> str -> mut shell -> () / act :=
   | pid text s ->
-    let status := wait_front (job.alone pid) text s
     (
-      s.status := status;
+      s.status := wait_front (job.alone pid) text s;
     )
 
 // Whether the commands of a condition succeed, or none if they leave it.
@@ -641,11 +636,8 @@ let {pub} program : bool -> mut (vec string) -> mut shell -> () / run :=
     | false when s.inside.catches ∧ ¬s.inside.parks ->
       let data := mut (no_bytes ())
       mem.swap data s.inside.caught
-      let status := output_there none (| s -> execute words s) data s
+      s.status := output_there none (| s -> execute words s) data s
       mem.swap data s.inside.caught
-      (
-        s.status := status;
-      )
     | false ->
       let pid := match spawn words s with
         | pid when pid < 0 -> child true 0 (| s -> execute words s) s
@@ -733,6 +725,13 @@ let {pub} output_of : str -> mut shell -> string / run :=
       | some status -> status
       | none        -> output_there none (| s -> text commands s) data s
     s.inside.inner := some status
+    // A Ctrl-C ends the command around it, too. Not before here, as alone would take that for
+    // the end of its own command.
+    match s.signals.calm & (s.signals.busy ^ 2) & 2 with
+      | 0 -> ()
+      | _ -> match (command_of 2 s, arrived () & 2) with
+        | (none, 2) -> fire (take 2) s
+        | _         -> ()
     loop vec.len data with
       | n when 0 < n ∧ n ≤ vec.len data -> match data[n - 1] with
         | 10 ->
@@ -778,12 +777,12 @@ let output_here : str -> mut (vec u8) -> mut shell -> option u32 / run :=
 let alone : bool -> ref tree.command -> mut (vec u8) -> mut shell -> u32 / run :=
   | parks one data s ->
     let hidden  := mut (vec.empty ())
-    let catches := s.inside.catches
-    let parked  := s.inside.parks
+    let catches := mem.replace s.inside.catches true
+    let parked  := mem.replace s.inside.parks parks
     let status  := s.status
     let line    := s.line
-    s.inside.catches := true
-    s.inside.parks := parks
+    // The command around it runs traps, and stops for a Ctrl-C.
+    let busy := mem.replace s.signals.busy 0xffffffffffffffff
     mem.swap data   s.inside.caught
     mem.swap hidden s.inside.hidden
     let over := with attempt stop
@@ -794,6 +793,7 @@ let alone : bool -> ref tree.command -> mut (vec u8) -> mut shell -> u32 / run :
       | ok _    -> s.status
       | err why -> why.status
     bring_back hidden s
+    s.signals.busy := busy
     s.inside.catches := catches
     s.inside.parks := parked
     s.status := status
@@ -878,9 +878,6 @@ let output_there :
         | ended (_, status) -> status
         | nobody            -> 127
         | _                 -> next (wait true first.pid)
-    match (command_of 2 s, s.signals.calm & arrived () & 2) with
-      | (none, 2) -> fire (take 2) s
-      | _         -> ()
     status
 
 // Traces
@@ -896,8 +893,12 @@ let trace_text : string -> mut shell -> () / run :=
   | text s when has traces s ->
     // The commands in it leave no traces.
     let flags := s.rest.flags
+    let busy  := s.signals.busy
     set_flag traces false s
+    // A Ctrl-C waits for the command, since a prompt would only end early.
+    s.signals.busy := busy | 2
     let prompt := prompt "PS4" "+ " s
+    s.signals.busy := busy
     s.rest.flags := flags
     tell "${prompt}${text}\n"
   | _ _ -> ()
@@ -1018,15 +1019,17 @@ let save : i32 -> bool -> mut shell -> () / run :=
 let opened : i32 -> os.way -> str -> bool -> mut shell -> bool / run :=
   | fd how path stays s ->
     save fd stays s
-    let given := match s.signals.calm & 2 with
+    let given := match s.signals.calm & s.signals.heard & 2 with
       | 0 -> os.open how path
       | _ ->
         check s
-        breakable (| () -> os.open how path)
+        // No other open waits.
+        match look true path with
+          | some f when ¬(is_regular f ∨ is_directory f) -> breakable how path
+          | _                                            -> os.open how path
     match given with
       | ok from -> moved from fd s
       | err 4   ->
-        let _ := send 2 (itself ())
         check s
         false
       | err why ->

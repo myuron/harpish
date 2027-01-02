@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""端末でキーを打ち、行の編集が思ったとおりの行を作るかを調べる。
+"""端末でキーを打ち、行の編集が思ったとおりの行を作るかと、Ctrl-C でループが止まるかを調べる。
 
     tests/keys.py [シェル]
 
 シェルを擬似端末で動かし、打ったあとの行を履歴のファイルで見る。POSIX は行の編集の動きを
-決めていないので、yash のテストにはない。
+決めていないので、yash のテストにはない。走っている途中の Ctrl-C も、そこにはない。
 """
 
 import fcntl
@@ -59,6 +59,22 @@ CASES = [
     ("まとめて貼り付ける", [": a\n: b\n: c"], [": a", ": b", ": c"]),
     ("長い行", [": " + "0123456789" * 40 + LEFT * 200 + "X"],
      [": " + "0123456789" * 20 + "X" + "0123456789" * 20]),
+]
+
+# 1回の Ctrl-C で止まるはずのループ。前もって打つ行と、ループの中身。
+LOOPS = [
+    ("$(…) の中の小数の printf", "", 'x=$(printf "%.1f" 1)'),
+    ("引数の $(…) の中の小数の printf", "", ': "$(printf "%.1f" 1)"'),
+    ("関数の $(…) の中の小数の printf", 'f() { x=$(printf "%.1f" 1); }', "f"),
+    ("set +m で、パイプラインの中の小数の printf", "set +m", 'printf "%.1f" 1 | cat >/dev/null'),
+    ("PS4 の $(…)", "PS4='$(printf %.1f 1) '; set -x", ":"),
+    ("$(…) の中の組み込みコマンド", "", "x=$(echo a)"),
+    ("$(…) の中のプログラム", "", "x=$(sleep 0.01)"),
+    ("リダイレクト", "", ": >/dev/null"),
+    ("開けないリダイレクト", "", "true 2>/dev/null </dev/null/none"),
+    ("ディレクトリへのリダイレクト", "", "true 2>/dev/null >/"),
+    # 開いている間に当たりやすいように、たくさん並べる。
+    ("$(…) の中のリダイレクト", "", "x=$(/bin/cat" + " </dev/null" * 50 + ")"),
 ]
 
 
@@ -227,6 +243,29 @@ def others(shell, home):
     terminal.status()
 
 
+# Ctrl-C は、どの瞬間に押しても効くはずなので、ずらしながら何回も押す。
+def interrupts(shell, home):
+    for name, before, body in LOOPS:
+        _, terminal = start(shell, home)
+        terminal.ready()
+        terminal.type(f"{before or ':'}\r")
+        terminal.ready()
+        good = True
+        for i in range(15):
+            terminal.type(f"while true; do {body}; done; echo no\r")
+            time.sleep(0.05 + i * 0.0013)
+            terminal.type("\x03")
+            terminal.ready()
+            # 止まれば、後ろのコマンドも走らずに、次のプロンプトが出る。
+            good = terminal.seen.endswith(b"\x1b[3G") and b"\nno" not in terminal.seen
+            if not good:
+                break
+        yield f"Ctrl-C で止まる: {name}", good, (i + 1, terminal.seen[-200:])
+        os.kill(terminal.pid, signal.SIGKILL)
+        os.waitpid(terminal.pid, 0)
+        os.close(terminal.fd)
+
+
 def main():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     shell = os.path.abspath((sys.argv[1:] or [os.path.join(here, ".work/dev/app/harpish")])[0])
@@ -240,6 +279,7 @@ def main():
             )
             results.append((name, found == wanted and status is not None, (found, status)))
         results += others(shell, home)
+        results += interrupts(shell, home)
     for name, good, found in results:
         if not good:
             failed += 1

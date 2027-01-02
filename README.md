@@ -80,7 +80,7 @@ alias r='fc -s'    # こうしておくと、r や r make でもう一度走ら�
 ```sh
 nix develop -c lyr task check         # 中の部品のテスト
 nix develop -c tests/posix/run.py     # yash の POSIX テスト
-nix develop -c tests/keys.py          # 行の編集。擬似端末でキーを打って調べる
+nix develop -c tests/keys.py          # 行の編集と Ctrl-C。擬似端末でキーを打って調べる
 ```
 
 POSIX テストの結果の読み方は [tests/posix/README.md](tests/posix/README.md) にあります。
