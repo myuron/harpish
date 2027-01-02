@@ -128,6 +128,22 @@ let main : () -> () / act :=
     expect
       "PATH=$PATH:/foo; command -p env | grep -c ^PATH.*:/foo; command -p eval x=1; echo $x"
       "1\n1\n" wrong
+    // runs its own commands without PATH, but still finds no programs
+    expect
+      "unset PATH; echo a; printf '%s\\n' b; true; [ $? = 0 ] && test c && echo c; false || echo d; cd /; pwd; x=$(echo e); echo $x; echo f | { read x; echo $x; }; command echo g; cat /dev/null 2>/dev/null; echo $?"
+      "a\nb\nc\nd\n/\ne\nf\ng\n127\n" wrong
+    // names them without PATH
+    expect
+      "unset PATH; command -v echo; type [; hash pwd && echo found"
+      "echo\n[: a built-in\nfound\n" wrong
+    // leaves fractions to the program printf without PATH, and then finds no other ones
+    expect
+      "unset PATH; printf '%.1f\\n' 1; x=$(printf %.2f 2); echo $x; cat /dev/null 2>/dev/null; echo $?"
+      "1.0\n2.00\n127\n" wrong
+    // an empty PATH is not a missing one
+    expect
+      "PATH=; echo a 2>/dev/null; x=$?; PATH=/none echo b 2>/dev/null; y=$?; unset PATH; echo $x $y"
+      "127 127\n" wrong
     // printf gives the number in front of an error
     expect
       "printf \"%d\\n\" 12ab 2>/dev/null; echo $?; printf \"%d\\n\" 99999999999999999999 2>/dev/null; echo $?; printf \"%u\\n\" 18446744073709551615 2>/dev/null"

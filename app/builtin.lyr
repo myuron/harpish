@@ -13,8 +13,8 @@ let env.package.(
   run.(execute, holds_slash, invoke, names_of, program, program_at, serves),
   shell.(
     breaking, by_letter, by_name, complain, fault, find, forget, give, give_up,
-    going_on, has, interactive, is_fixed, monitors, names_in_order, number, returning,
-    run, separators, set_flag, shell, staying, stop, value_of
+    going_on, has, interactive, is_fixed, lacks_path, monitors, names_in_order, number,
+    returning, run, separators, set_flag, shell, staying, stop, value_of
   ),
   syntax.source,
   syntax.source.(is_reserved, of_file),
@@ -271,7 +271,9 @@ let describe : bool -> str -> mut shell -> () / run :=
 
 let meaning : bool -> str -> ref shell -> option string / act :=
   | long name s ->
-    let kind  := kind_of name
+    let kind := match (kind_of name, lacks_path s) with
+      | (replacing, true) -> regular
+      | (kind, _)         -> kind
     let found := match holds_slash name with
       | false -> program_at name s
       | true  -> match (serves 1 name, begins "/" name, os.here ()) with
@@ -955,7 +957,11 @@ let {pub} printf : ref (vec string) -> mut shell -> () / run :=
         match p.passes with
           | true  ->
             let words := mut (rest_of 0 words)
+            s.rest.standard := lacks_path s
             program false words s
+            (
+              s.rest.standard := false;
+            )
           | false -> say (texts.text p.out) s
 
 // What stands behind a backslash, and where the text goes on. In %b octal numbers have a 0

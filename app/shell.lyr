@@ -57,13 +57,13 @@ let {pub} shell := (
 )
 
 let {pub} rest := (
+  // Whether commands come from the standard directories, as command -p wants.
+  standard := false,
   // The terminal of a shell with job control.
   terminal : i32 := -1,
   // $!, or 0.
   background : i32 := 0,
-  flags := 0,
-  // Whether commands come from the standard directories, as command -p wants.
-  standard  := false,
+  flags     := 0,
   subshell  := false,
   lent_jobs := false,
   // Whether an error of the builtin that runs ends the shell.
@@ -306,6 +306,12 @@ let {pub} peek : str -> ref shell -> option str / diverge :=
         | some text -> some (view text)
         | none      -> none
       | none   -> none
+
+// Whether PATH is unset, which is not the same as empty.
+let {pub} lacks_path : ref shell -> bool / diverge :=
+  | s -> match peek "PATH" s with
+    | none -> true
+    | _    -> false
 
 // The same with an empty text for a variable without a value.
 let {pub} value_of : str -> ref shell -> string / work :=

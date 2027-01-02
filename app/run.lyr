@@ -17,9 +17,9 @@ let env.package.(
   ),
   shell.(
     assign, breaking, complain, copy_of, exits, find, fresh, give_up, going_on, has,
-    interactive, kept, member, new_pipe, no_clobber, no_log, reads_only, refuse,
-    restore, returning, run, running, saved, set_flag, shell, shows_input, staying,
-    stop, take_variable, traces
+    interactive, kept, lacks_path, member, new_pipe, no_clobber, no_log, reads_only,
+    refuse, restore, returning, run, running, saved, set_flag, shell, shows_input,
+    staying, stop, take_variable, traces
   ),
   syntax.source,
   syntax.source.(
@@ -902,12 +902,13 @@ let trace_text : string -> mut shell -> () / run :=
 
 // Where programs are
 
-// Whether the path has the program, which the shell remembers.
+// Whether the path has the program, which the shell remembers. Without a PATH nothing says
+// where programs are, so what the shell can run itself counts as there.
 let remembers : str -> mut shell -> bool / act :=
   | name s -> match get name s.rest.places with
     | some _ when ¬s.rest.standard -> true
     | _ -> match program_at name s with
-      | none -> false
+      | none -> lacks_path s
       | some path ->
         // Another directory has other programs under ./ and the like.
         match begins "/" (view path) ∧ ¬s.rest.standard with
