@@ -4,7 +4,7 @@
 // Every shell only adds to the end, one command with one write, so that several shells can
 // share a file and none of them ever takes something out of it.
 let env.package.(
-  builtin.(options, quote, rest_of, run_file, say),
+  builtin.(options, requote, rest_of, run_file, say),
   rows.(
     act, attempt, bool, cons, decide_bool, err, fail, false, i32, ignore, mem, mut, nil,
     no_bytes, none, nth, ok, option, pick, push, ref, some, str, string, true, u32, u64,
@@ -278,7 +278,7 @@ let edit_file : str -> str -> mut shell -> () / run :=
     let editor := match editor with
       | "" -> "\${FCEDIT:-ed}"
       | _  -> editor
-    let command := "${editor} ${quote path}"
+    let command := "${editor} ${requote path}"
     let over    := with attempt stop
       run.text (view command) s
     let made := run.open path s

@@ -280,7 +280,7 @@ let meaning : bool -> str -> ref shell -> option string / act :=
     match (get name s.aliases, is_reserved name, kind, get name s.functions) with
       | (some text, _, _, _) -> match long with
         | true  -> some "${name}: an alias for ${text}\n"
-        | false -> some "alias ${name}=${quote (view text)}\n"
+        | false -> some "alias ${name}=${requote (view text)}\n"
       | (_, true, _, _)    -> told long name "a reserved word"    name
       | (_, _, special, _) -> told long name "a special built-in" name
       | (_, _, _, some _)  -> told long name "a function"         name
@@ -328,7 +328,7 @@ let mark_one : bool -> str -> mut shell -> () / run :=
 // Variables without a value only show what they are.
 let show : string -> str -> mut shell -> () / act :=
   | start name s -> match (find name s, view start) with
-    | (some value, _) -> say "${start}${name}=${quote (view value)}\n" s
+    | (some value, _) -> say "${start}${name}=${requote (view value)}\n" s
     | (_, "")         -> ()
     | _               -> say "${start}${name}\n" s
 
@@ -433,7 +433,7 @@ let alias_one : str -> mut shell -> () / run :=
     | some (name, value) when full name -> put (view name) value s.aliases
     | _ ->
       let known := match get word s.aliases with
-        | some text -> "${word}=${quote (view text)}\n"
+        | some text -> "${word}=${requote (view text)}\n"
         | none      -> ""
       match view known with
         | "" -> fault 1 "alias: ${word}: no such alias" s
@@ -881,7 +881,7 @@ let count_of : u32 -> u32 -> ref (vec string) -> mut shell -> u32 / run :=
     | false -> usual
 
 // The text in quotes if the shell would else read it in another way.
-let {pub} quote : str -> string / work :=
+let {pub} requote : str -> string / work :=
   | text -> match text with
     | ""   -> "''"
     | text ->

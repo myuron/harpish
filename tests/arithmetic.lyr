@@ -98,7 +98,7 @@ let quotes : mut u32 -> () / act :=
     loop 0 with
       | i when i < slice.len cases ->
         let (text, wanted) := cases[i]
-        expect (builtin.quote text) "${wanted}" wrong
+        expect (builtin.requote text) "${wanted}" wrong
         next (i + 1)
       | _                          -> ()
 

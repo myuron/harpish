@@ -2,7 +2,7 @@
 // fg, bg, wait, kill, trap and times.
 let env.deps.c
 let env.package.(
-  builtin.(each_word, first_operand, holds, options, quote, say),
+  builtin.(each_word, first_operand, holds, options, requote, say),
   rows.(
     act, bool, decide_bool, div, err, fail, false, i32, ignore, mem, mod, mut, none,
     nth, ok, option, pick, push, ref, result, some, state, str, string, take_at, true,
@@ -861,7 +861,7 @@ let show_trap : bool -> u32 -> mut shell -> () / act :=
     | some name ->
       let deaf := is_deaf n s
       match command_of n s with
-        | some text      -> say "trap -- ${quote (view text)} ${name}\n" s
+        | some text      -> say "trap -- ${requote (view text)} ${name}\n" s
         | none when deaf -> say "trap -- '' ${name}\n" s
         | none -> match all with
           | true  -> say "trap -- - ${name}\n" s

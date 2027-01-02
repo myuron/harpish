@@ -1,7 +1,7 @@
 // How commands run: pipelines, redirections, programs, substitutions and whole scripts.
 let env.package.(
   builtin.(
-    copy_all, each_word, join, kind_at, kind_of, number_of, quote, replacing, unknown
+    copy_all, each_word, join, kind_at, kind_of, number_of, requote, replacing, unknown
   ),
   expand.(add_declaration, add_fields, all_fields, pattern_of, text_of, value_of),
   history.(note),
@@ -543,7 +543,7 @@ let assign_all : ref (list assignment) -> mut shell -> () / run :=
       assign_all rest s
 
 let trace_assignment : str -> str -> mut shell -> () / run :=
-  | name value s when has traces s -> trace_text "${name}=${quote value}" s
+  | name value s when has traces s -> trace_text "${name}=${requote value}" s
   | _ _ _ -> ()
 
 // Redirections come before the assignments that only the command sees.
@@ -885,7 +885,7 @@ let output_there :
 let trace : ref (vec string) -> mut shell -> () / run :=
   | words s when has traces s ->
     let quoted := mut (no_names ())
-    each_word 0 words (| word _ -> push (quote word) quoted) s
+    each_word 0 words (| word _ -> push (requote word) quoted) s
     trace_text (join " " quoted) s
   | _ _ -> ()
 
