@@ -1,3 +1,5 @@
+<img src="assets/icon.png" alt="harpish のアイコン。貝殻と一つになった竪琴" width="160">
+
 # harpish
 
 [Lyren](https://github.com/lyren-lang/lyren) だけで書いた、POSIX に忠実なシェルです。Linux(x86-64)と macOS(Apple silicon)で動きます。
