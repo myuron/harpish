@@ -5,18 +5,18 @@
 // in the end. So it stands there as escape_mark.
 let env.package.(
   rows.(
-    bool, decide_bool, diverge, false, mut, none, option, some, str, string, true, u32,
-    work
+    bool, decide_bool, diverge, false, mut, none, option, pick, some, str, string, true,
+    u32, work
   ),
   texts.(
-    add_char, builder, char_at, code_at, cut, fresh, in_name, is_digit, octet, seek,
-    start_of, starts_name, view
+    add_char, builder, char_at, code_at, cut, extent, fresh, in_name, is_digit, octet,
+    seek, start_of, starts_name, view
   ),
 )
 let env.package.texts
 
 // U+FDD0, which is no character of any text.
-let escape_mark : u32 := 0xfdd0
+let escape_mark := 0xfdd0
 
 // Whether the character may mean something in a pattern or at the start of a word.
 let is_special : u32 -> bool :=
@@ -27,28 +27,21 @@ let is_special : u32 -> bool :=
 let {pub} add_quoted : str -> mut builder -> () / work :=
   | text into -> add text true into
 
-// Puts text from an expansion in, whose backslashes count only in a pattern.
-let {pub} add_expanded : str -> mut builder -> () / work :=
-  | text into -> add text false into
-
-let add : str -> bool -> mut builder -> () / work :=
+// Puts text in, whose backslashes count only in a pattern if it came from an expansion.
+let {pub} add : str -> bool -> mut builder -> () / work :=
   | text quoted into -> loop (0, 0) with
-    // What stands between the two places has no meaning.
+    // What stands between the two places has no meaning. 0xef starts the mark.
     | (from, i) -> match octet text i with
-      | c when i < str.len text ∧ ¬(may_mean c) -> next (from, i + 1)
+      | c when i < extent text ∧ ¬(is_special c ∨ decide_bool (c = 0xef)) ->
+        next (from, i + 1)
       | _ ->
         texts.add (cut text from i) into
-        match i < str.len text with
+        match i < extent text with
           | true  ->
             let (c, size) := char_at text i
             add_one c quoted into
             next (i + size, i + size)
           | false -> ()
-
-// Whether a character that is special can start with the byte.
-let may_mean : u32 -> bool :=
-  | c when c < 128 -> is_special c
-  | c              -> decide_bool (c = 0xef)
 
 let {pub} add_one : u32 -> bool -> mut builder -> () / work :=
   | c true into when is_special c ->
@@ -66,27 +59,27 @@ let {pub} plain : str -> string / work :=
     let into := mut (fresh ())
     loop (0, 0) with
       | (from, i) -> match octet pattern i with
-        | c when i < str.len pattern ∧ ¬(c = 92 ∨ c = 0xef) -> next (from, i + 1)
+        | c when i < extent pattern ∧ ¬(c = 92 ∨ c = 0xef) -> next (from, i + 1)
         | c ->
           texts.add (cut pattern from i) into
           let (d, size) := char_at pattern i
-          match i < str.len pattern with
+          match i < extent pattern with
             | false -> ()
             | true  -> match d with
               | 0xfdd0 ->
                 add_char 92 into
                 next (i + size, i + size)
               // The character behind a backslash, which may be another one, stays.
-              | 92 when i + 1 < str.len pattern ->
+              | 92 when i + 1 < extent pattern ->
                 let (_, more) := char_at pattern (i + 1)
                 next (i + 1, i + 1 + more)
-              | _                               -> next (i, i + size)
+              | _                              -> next (i, i + size)
     texts.text into
 
 // Whether the pattern has a * or ? or [ that counts.
 let {pub} is_wild : str -> bool / diverge :=
   | pattern -> loop 0 with
-    | i when i < str.len pattern -> match octet pattern i with
+    | i when i < extent pattern -> match octet pattern i with
       | 42 -> true
       | 63 -> true
       | 91 -> match seek 93 i pattern with
@@ -100,7 +93,7 @@ let {pub} is_wild : str -> bool / diverge :=
             next (i + size + more)
           | _                               -> next (i + size)
       | _                        -> next (i + 1)
-    | _                          -> false
+    | _                         -> false
 
 let {pub} matches : str -> str -> bool / work :=
   | p t ->
@@ -109,25 +102,25 @@ let {pub} matches : str -> str -> bool / work :=
     loop (0, 0, no_star) with
       | (i, j, star) ->
         let (c, size) := char_at p i
-        let onward := match i < str.len p with
-          | false -> match j < str.len t with
+        let onward := match i < extent p with
+          | false -> match j < extent t with
             | true  -> none
             | false -> some (i, j)
           | true  -> match one p i t j with
             | _ when c = 42 -> some (i, j)
             | found         -> found
         match (onward, star) with
-          | (some _, _) when str.len p ≤ i ∨ (c = 42 ∧ str.len p = i + size) -> true
+          | (some _, _) when extent p ≤ i ∨ (c = 42 ∧ extent p = i + size) -> true
           | (some (_, j), _) when c = 42 -> next (i + size, j, some (i + size, j))
           | (some (i, j), _)             -> next (i, j, star)
-          | (none, some (i, j)) when j < str.len t ->
+          | (none, some (i, j)) when j < extent t ->
             let (_, size) := char_at t j
             next (i, j + size, some (i, j + size))
-          | _                                      -> false
+          | _                                     -> false
 
 // Where both go on if the character of the text matches.
 let one : str -> u32 -> str -> u32 -> option (u32, u32) / work :=
-  | p i t j when j < str.len t ->
+  | p i t j when j < extent t ->
     let (c, size) := char_at p i
     let (d, step) := char_at t j
     match c with
@@ -148,7 +141,7 @@ let one : str -> u32 -> str -> u32 -> option (u32, u32) / work :=
 let letter : str -> u32 -> (u32, u32) :=
   | p i ->
     let (c, size) := char_at p i
-    match decide_bool ((c = 92 ∨ c = escape_mark) ∧ i + size < str.len p) with
+    match decide_bool ((c = 92 ∨ c = escape_mark) ∧ i + size < extent p) with
       | true  ->
         let (d, more) := char_at p (i + size)
         // Two backslashes out of an expansion are one that means itself.
@@ -170,7 +163,7 @@ let bracket : str -> u32 -> u32 -> option (bool, u32) / work :=
       | false -> members p i d true false
 
 let members : str -> u32 -> u32 -> bool -> bool -> option (bool, u32) / work :=
-  | p i d is_first hit when i < str.len p ->
+  | p i d is_first hit when i < extent p ->
     let c := code_at p i
     let e := code_at p (i + 1)
     match c with
@@ -189,7 +182,7 @@ let range : str -> u32 -> u32 -> bool -> option (bool, u32) / work :=
     let (low, next) := element p i
     let c := code_at p next
     let e := code_at p (next + 1)
-    match decide_bool (c = 45 ∧ ¬(e = 93) ∧ next + 1 < str.len p) with
+    match decide_bool (c = 45 ∧ ¬(e = 93) ∧ next + 1 < extent p) with
       | true  ->
         let (high, next) := element p (next + 1)
         let has := decide_bool (low ≤ d ∧ d ≤ high)
@@ -214,7 +207,7 @@ let named : str -> u32 -> u32 -> option (string, u32) / work :=
   | p i sign ->
     let name := mut (fresh ())
     loop i with
-      | i when i < str.len p ->
+      | i when i < extent p ->
         let (c, _) := char_at p i
         let e := code_at p (i + 1)
         match decide_bool (c = sign ∧ e = 93) with
@@ -223,7 +216,7 @@ let named : str -> u32 -> u32 -> option (string, u32) / work :=
             let (d, after) := letter p i
             add_char d name
             next after
-      | _                    -> none
+      | _                   -> none
 
 let in_class : str -> u32 -> bool :=
   | name c -> match name with
@@ -250,18 +243,14 @@ let is_alpha : u32 -> bool :=
 // longest. The places between its characters are tried one after another.
 let {pub} without : bool -> bool -> str -> str -> str / work :=
   | at_start longest pattern text ->
-    let size  := str.len text
+    let size  := extent text
     let up    := ¬(decide_bool (at_start = longest))
-    let first := match up with
-      | true  -> 0
-      | false -> size
+    let first := pick up 0 size
     // The letter of the pattern at the place that moves, or 0 if it may mean another one.
     let edge := match at_start with
-      | true  -> octet pattern (str.len pattern - 1)
+      | true  -> octet pattern (extent pattern - 1)
       | false -> octet pattern 0
-    let edge := match is_special edge ∨ 127 < edge with
-      | true  -> 0
-      | false -> edge
+    let edge := pick (is_special edge ∨ 127 < edge) 0 edge
     loop first with
       | at ->
         let head := cut text 0  at

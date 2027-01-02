@@ -90,6 +90,20 @@ let {pub} nth : u32 -> ref (vec string) -> str :=
   | i texts when i < vec.len texts -> string.view texts[i]
   | _ _ -> ""
 
+// One of two things that are there already.
+let {pub} pick : bool -> a -> a -> a :=
+  | yes one other -> match yes with
+    | true  -> one
+    | false -> other
+
+// For a call whose answer does not matter.
+let {pub} ignore : a -> () :=
+  | _ -> ()
+
+// How many things the vec holds, for all but the checks in front of an index.
+let {pub} amount : ref (vec a) -> u32 :=
+  | things -> vec.len things
+
 // What a call gave. Only a lack of memory lets one fail that goes through here.
 let {pub} sure : result a e -> a / fail oom :=
   | given -> match given with

@@ -1,0 +1,310 @@
+// The line that somebody types on a terminal, and the keys that change it, as zsh has them in
+// its usual mode.
+let env.package.(
+  rows.(
+    act, bool, diverge, false, i32, mut, no_bytes, none, nth, ok, option, pick, push,
+    ref, some, str, string, true, u32, u8, vec, work
+  ),
+  sys.os.(arrived, await, blocked, by_key, by_line, columns, read_some, tell, waiting),
+  texts.(
+    among, char_at, code_at, cut, extent, octet, start_of, starts_name, swapped,
+    text_of, view, whole, within
+  ),
+)
+
+let typing := (
+  line : string := "",
+  // The byte at which the cursor stands.
+  at := 0,
+  // Which command of the history stands here, or their number if it is none, and then the
+  // line that waits for a way back from them.
+  from : u32,
+  own  : string := "",
+  // What Ctrl-Y puts in again.
+  taken : string := "",
+  // What Ctrl-R looks for.
+  wanted : option string := none,
+  // What the terminal shows in front of the cursor.
+  shown : string := "",
+)
+
+// A key is 256 and the byte that it types, or a letter for what it does. a, e, b, f, w and x
+// go to the start, the end, and by a character or a word. As capitals they take what lies
+// between, and D takes the character under the cursor and U the line. p and n go through the
+// history, r looks for something in it, and g ends that. y puts in again what was taken, l
+// clears the screen, and m ends the line. 0 and ~ do nothing, and 255 is the end of the
+// input or a signal that takes the line back.
+//
+// What the keys with Ctrl do, from @ on.
+let controls := "~ab~DefgB~mElmn~p~r~~U~W~y~~~~~~"
+
+// Lets somebody type a line behind the prompt.
+let {pub} ask : i32 -> str -> ref (vec string) -> option string / act :=
+  | fd prompt past ->
+    let old := by_key fd
+    let s   := mut (typing (from := vec.len past,))
+    // If a program left the cursor in a line, this goes on to the next one.
+    let few  := "        "
+    let many := swapped 32 (view (swapped 32 few few)) few
+    tell "\u{1b}[7m%\u{1b}[m${cut (view many) 0 (columns 2 - 1)}\r"
+    let got := loop () with
+      | () ->
+        // What comes at once is drawn at once.
+        match waiting fd with
+          | 0 -> draw prompt s
+          | _ -> ()
+        match (key fd, view s.line) with
+          | (255, _)    -> none
+          | (68, "")    -> none
+          | (109, line) -> some "${line}"
+          | (c, _) ->
+            change c past s
+            next ()
+    s.wanted := none
+    s.at := extent (view s.line)
+    draw prompt s
+    match (arrived ()) & 2 with
+      | 0 -> tell "\n"
+      | _ -> ()
+    by_line fd old
+    got
+
+// Reads a line without changes, up to its end or a Ctrl-D.
+let {pub} read_plain : i32 -> mut (vec u8) -> bool / act :=
+  | fd line ->
+    loop byte fd with
+      | 255 -> ()
+      | c   ->
+        push (u8 (c & 255)) line
+        match c with
+          | 266 -> ()
+          | _   -> next (byte fd)
+    0 < vec.len line
+
+// Waits for a byte. A Ctrl-C ends that, and another signal does not.
+let byte : i32 -> u32 / act :=
+  | fd ->
+    let came := await fd (blocked () & 0xfffffffffffffffd)
+    let data := mut (no_bytes ())
+    match ((arrived ()) & 2, came) with
+      | (0, true) -> byte fd
+      | (0, _)    -> match read_some fd 1 data with
+        | ok 1 when 0 < vec.len data -> 256 + u32 data[0]
+        | _                          -> 255
+      | _         -> 255
+
+// The next key. Behind an ESC stands what the terminal sends for other keys.
+let key : i32 -> u32 / act :=
+  | fd -> match byte fd with
+    | 283 -> match byte fd with
+      | 347 -> sequence fd
+      | 335 -> sequence fd
+      // With Alt.
+      | 354 -> 119
+      | 356 -> 88
+      | 358 -> 120
+      | 383 -> 87
+      | _   -> 0
+    | 265 -> 265
+    | 383 -> 66
+    | c when 256 ≤ c ∧ c < 287 -> octet controls (c - 256)
+    | c -> c
+
+// What the terminal sends for a key without a character, from behind the ESC [ on: a number,
+// as 3 for Delete and 1;5 for Ctrl, and a letter.
+let sequence : i32 -> u32 / act :=
+  | fd -> loop 0 with
+    | n -> match byte fd with
+      | c when 304 ≤ c ∧ c < 314 -> next (n * 10 + (c - 304) & 0xffff)
+      | c when 315 ≤ c ∧ c < 320 -> next n
+      | 323 when 12 < n          -> 120
+      | 324 when 12 < n          -> 119
+      | 382            -> octet "~a~Fe~~ae" n
+      // The arrows, End and Home.
+      | c when 321 ≤ c -> octet "pnfb~e~a" (c - 321)
+      | 255            -> 255
+      | _              -> 0
+
+// Does what the key says. Keys have another meaning while Ctrl-R looks for something.
+let change : u32 -> ref (vec string) -> mut typing -> () / act :=
+  | c past s ->
+    let data := mut (no_bytes ())
+    push (u8 (c & 255)) data
+    let typed := text_of (vec.view data)
+    let most  := vec.len past
+    match ref s.wanted with
+      | some wanted -> match c with
+        | 114 -> find "${wanted}" s.from past s
+        | 66  ->
+          let size := extent (view wanted)
+          find "${cut (view wanted) 0 (target 98 (view wanted) size)}" most past s
+        | _ when 255 < c -> find (whole "${wanted}${typed}") (s.from + 1) past s
+        | _ ->
+          s.wanted := none
+          match c with
+            | 103 -> recall most past s
+            | _   -> change c past s
+      | none -> match c with
+        | _ when 255 < c         -> put s.at s.at (view typed) s
+        | 112 when 0 < s.from    -> recall (s.from - 1) past s
+        | 110 when s.from < most -> recall (s.from + 1) past s
+        | 114 -> find "" 0 past s
+        | 108 ->
+          tell "\u{1b}[H\u{1b}[2J"
+          (
+            s.shown := "";
+          )
+        | 121 ->
+          let again := "${s.taken}"
+          put s.at s.at (view again) s
+        | 85  ->
+          s.at := 0
+          change 69 past s
+        | c when c < 64 -> ()
+        | c ->
+          let way := c | 32
+          let to  := target way (view s.line) s.at
+          match c < 97 with
+            | false -> (
+              s.at := to;
+            )
+            | true  ->
+              let (from, to) := pick (to < s.at) (to, s.at) (s.at, to)
+              match among "bdf" way with
+                | true  -> ()
+                | false -> (
+                  s.taken := "${cut (view s.line) from to}";
+                )
+              put from to "" s
+
+// Puts a text in place of a part of the line, and the cursor behind it.
+let put : u32 -> u32 -> str -> mut typing -> () / work :=
+  | from to new s ->
+    let old := view s.line
+    // The bytes of a character come one by one.
+    let front := whole "${cut old 0 from}${new}"
+    let at    := extent (view front)
+    s.line := "${front}${cut old to (extent old)}"
+    (
+      s.at := at;
+    )
+
+// Shows a command of the history, or the own line behind the last one.
+let recall : u32 -> ref (vec string) -> mut typing -> () / work :=
+  | n past s ->
+    match s.from < vec.len past with
+      | true  -> ()
+      | false -> (
+        s.own := "${s.line}";
+      )
+    let line := match n < vec.len past with
+      | true  -> "${nth n past}"
+      | false -> "${s.own}"
+    s.from := n
+    put 0 (extent (view s.line)) (view line) s
+
+// Takes the last command with the text in front of a place, if there is one.
+let find : string -> u32 -> ref (vec string) -> mut typing -> () / work :=
+  | wanted before past s ->
+    loop before with
+      | 0 -> ()
+      | n -> match within (view wanted) (nth (n - 1) past) with
+        | true  -> recall (n - 1) past s
+        | false -> next (n - 1)
+    (
+      s.wanted := some wanted;
+    )
+
+// Where a key leads to from a place of the line.
+let target : u32 -> str -> u32 -> u32 / diverge :=
+  | c line at -> match c with
+    | 97             -> 0
+    | 101            -> extent line
+    | 98 when 0 < at -> start_of line (at - 1)
+    | 119            -> behind_word 98  line at
+    | 120            -> behind_word 102 line at
+    | _ when at < extent line ∧ (c = 102 ∨ c = 100) ->
+      let (_, size) := char_at line at
+      at + size
+    | _                                             -> at
+
+// Goes on by a character at a time until it has passed a word.
+let behind_word : u32 -> str -> u32 -> u32 / diverge :=
+  | c line at -> loop (at, false) with
+    | (at, found) ->
+      let to   := target c line at
+      let over := code_at line (pick (to < at) to at)
+      let fits := 32 < over ∧ ¬(among "\"'`|,:\\" over)
+      match fits with
+        | false when found -> at
+        | _ when to = at   -> at
+        | _                -> next (to, fits)
+
+// Draws the line anew from its first row on, and puts the cursor at its place.
+let draw : str -> mut typing -> () / act :=
+  | prompt s ->
+    let line   := view s.line
+    let wide   := columns 2
+    let before := "${prompt}${swapped 27 "^[" (cut line 0 s.at)}"
+    let all    := "${before}${swapped 27 "^[" (cut line s.at (extent line))}"
+    let all    := match ref s.wanted with
+      | some wanted ->
+        let fails := pick (within (view wanted) line) "" "failing "
+        "${all}\n${fails}bck-i-search: ${wanted}_"
+      | none -> all
+    let (was, _) := place wide (view s.shown)
+    let (row, column) := place wide (view before)
+    let (last, _) := place wide (view all)
+    tell "${up was}\r\u{1b}[J${all} ${up (last - row)}\u{1b}[${column + 1}G"
+    (
+      s.shown := before;
+    )
+
+// What moves the cursor up by so many rows.
+let up : u32 -> string / work :=
+  | n -> match n with
+    | 0 -> ""
+    | _ -> "\u{1b}[${n}A"
+
+// The row and the column of the cursor behind a text.
+let place : u32 -> str -> (u32, u32) / diverge :=
+  | wide text -> loop (0, 0, 0) with
+    | (i, row, column) when i < extent text ->
+      let (c, size) := char_at text i
+      match c with
+        | 10 -> next (i + 1, row + 1, 0)
+        | 9  -> next (i + 1, row, (column | 7) + 1)
+        // A color or a title in the prompt goes up to a letter or a Ctrl-G.
+        | 27 ->
+          let behind := loop (i + 2) with
+            | k -> match octet text k with
+              | 0 -> k
+              | 7 -> k + 1
+              | c when starts_name c ∧ octet text (i + 1) < 93 -> k + 1
+              | _                                              -> next (k + 1)
+          next (behind, row, column)
+        | c  ->
+          let cells := 1 + within_spans broad c - within_spans bare c
+          match wide < column + cells with
+            | true  -> next (i + size, row + 1, cells)
+            | false -> next (i + size, row, column + cells)
+    | (_, row, column) when column < wide   -> (row, column)
+    | (_, row, _) -> (row + 1, 0)
+
+// The characters that take two columns and none, in parts: the first one of a part, and the
+// one behind it. Those without a column inside of a broad part have parts of their own.
+let broad :=
+  "\u{1100}\u{1160}\u{2e80}\u{303f}\u{3041}\u{3099}\u{309b}\u{a4d0}\u{ac00}\u{d7a4}\u{f900}\u{fb00}\u{fe30}\u{fe70}\u{ff00}\u{ff61}\u{ffe0}\u{ffe7}\u{1f300}\u{1f650}\u{1f680}\u{1f700}\u{1f900}\u{1fb00}\u{20000}\u{3fffe}"
+
+let bare :=
+  "\u{1} \u{300}\u{370}\u{200b}\u{2010}\u{3099}\u{309b}\u{fe00}\u{fe10}\u{e0100}\u{e01f0}"
+
+// 1 if the character lies in one of the parts, and else 0.
+let within_spans : str -> u32 -> u32 / diverge :=
+  | parts c -> loop (0, 0) with
+    | (i, inside) when i < extent parts ->
+      let (edge, size) := char_at parts i
+      match edge ≤ c with
+        | true  -> next (i + size, 1 - inside)
+        | false -> inside
+    | (_, inside) -> inside

@@ -1,5 +1,7 @@
+let env.s0.mem.(bytes)
 let env.std.build.(
-  build, full, lint, member, native, profile, task, test, workspace,
+  arch, arm64, build, full, lint, member, native, profile, task, test, workspace,
+  x86_64,
 )
 
 let dev     := profile (name := "dev", backend := native)
@@ -18,9 +20,20 @@ let steps   := [
   task (name := "test_texts",   action := test "tests/texts.lyr"),
 ]
 
-let {pub} root := workspace (
-  members  := [member (name := "app", path := "app")],
-  profiles := [dev, profile (name := "release", backend := native)],
-  tasks    := [task (name := "check", after := steps), ..steps],
-  dialect  := full,
-)
+// The functions of the C library for the machine that builds: a Mac has arm64, and Linux is
+// supported on x86-64.
+let functions : arch -> bytes :=
+  | machine -> match machine with
+    | arm64  -> "libc/mac"
+    | x86_64 -> "libc/linux"
+
+let {pub} root : arch -> workspace :=
+  | machine -> workspace (
+    members := [
+      member (name := "app", path := "app"),
+      member (name := "c",   path := functions machine),
+    ],
+    profiles := [dev, profile (name := "release", backend := native)],
+    tasks    := [task (name := "check", after := steps), ..steps],
+    dialect  := full,
+  )

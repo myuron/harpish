@@ -18,10 +18,10 @@ let {pub} seek : u32 -> u32 -> str -> option u32 / diverge :=
 let {pub} behind : str -> str -> option str :=
   | start text -> match begins start text with
     | false -> none
-    | true  -> some (cut text (str.len start) (str.len text))
+    | true  -> some (cut text (extent start) (extent text))
 
 let {pub} begins : str -> str -> bool :=
-  | start text -> stands (str.bytes start) (str.bytes text) 0 (str.len start)
+  | start text -> stands (str.bytes start) (str.bytes text) 0 (extent start)
 
 // Whether the first bytes of the part, as many as the number says, stand at a place.
 let {pub} stands : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -37,9 +37,9 @@ let {pub} stands : bytes -> bytes -> u32 -> u32 -> bool :=
 
 // Whether the part stands anywhere in the text.
 let {pub} within : str -> str -> bool / diverge :=
-  | part text -> loop str.len text with
+  | part text -> loop extent text with
     | at ->
-      let found := stands (str.bytes part) (str.bytes text) at (str.len part)
+      let found := stands (str.bytes part) (str.bytes text) at (extent part)
       match at with
         | _ when found -> true
         | 0            -> false
@@ -48,38 +48,34 @@ let {pub} within : str -> str -> bool / diverge :=
 // The name and the value of name=value.
 let {pub} pair : str -> option (string, string) / work :=
   | text -> match seek 61 0 text with
-    | some at -> some (between text 0 at, between text (at + 1) (str.len text))
+    | some at -> some (between text 0 at, between text (at + 1) (extent text))
     | none    -> none
 
 // What stands between the bytes.
 let {pub} pieces : u32 -> str -> list string / work :=
-  | byte text ->
-    let empty : list string := nil
-    loop (0, empty) with
-      | (from, done) -> match seek byte from text with
-        | some at -> next (at + 1, cons (between text from at, done))
-        | none    -> turned (cons (between text from (str.len text), done)) nil
+  | byte text -> loop (0, nil) with
+    | (from, done) -> match seek byte from text with
+      | some at -> next (at + 1, cons (between text from at, done))
+      | none    -> turned (cons (between text from (extent text), done)) nil
 
 // The text with another one in place of each such byte.
 let {pub} swapped : u32 -> str -> str -> string / work :=
-  | byte other text ->
-    let empty : string := ""
-    loop (0, empty) with
-      | (from, done) -> match seek byte from text with
-        | some at -> next (at + 1, "${done}${cut text from at}${other}")
-        | none    -> "${done}${cut text from (str.len text)}"
+  | byte other text -> loop (0, "") with
+    | (from, done) -> match seek byte from text with
+      | some at -> next (at + 1, "${done}${cut text from at}${other}")
+      | none    -> "${done}${cut text from (extent text)}"
 
 // Where the blanks at the start of the text end.
 let {pub} behind_blanks : str -> u32 / diverge :=
   | text -> loop 0 with
-    | i when i < str.len text ∧ octet text i ≤ 32 -> next (i + 1)
+    | i when i < extent text ∧ octet text i ≤ 32 -> next (i + 1)
     | i -> i
 
 // The text without the blanks around it.
 let {pub} trimmed : str -> str / diverge :=
   | text ->
     let from := behind_blanks text
-    let to   := loop str.len text with
+    let to   := loop extent text with
       | n when from < n ∧ octet text (n - 1) ≤ 32 -> next (n - 1)
       | n -> n
     cut text from to
@@ -97,7 +93,7 @@ let {pub} is_digit : u32 -> bool :=
 
 // Whether the byte stands in the text.
 let {pub} among : str -> u32 -> bool :=
-  | text byte -> is_in text byte (str.len text)
+  | text byte -> is_in text byte (extent text)
 
 let is_in : str -> u32 -> u32 -> bool :=
   | text byte n -> match n with
@@ -120,20 +116,20 @@ let {pub} is_name : str -> bool / diverge :=
     | ""   -> false
     | text ->
       let size := name_end text 0
-      decide_bool (size = str.len text)
+      decide_bool (size = extent text)
 
 // Where the name at the start of the bytes ends.
 let {pub} name_end : str -> u32 -> u32 / diverge :=
   | data i -> match i with
-    | 0 when 0 < str.len data -> match starts_name (code_at data 0) with
+    | 0 when 0 < extent data -> match starts_name (code_at data 0) with
       | true  -> name_end data 1
       | false -> 0
-    | i when i < str.len data -> match in_name (code_at data i) with
+    | i when i < extent data -> match in_name (code_at data i) with
       | true  -> name_end data (i + 1)
       | false -> i
     | i -> i
 
-let inner_byte : u32 := 0x110000
+let inner_byte := 0x110000
 
 // The byte at a place, or 0 behind the end.
 let {pub} octet : str -> u32 -> u32 :=
@@ -153,7 +149,7 @@ let {pub} code_at : str -> u32 -> u32 :=
 
 // Where the character of the byte at a place starts.
 let {pub} start_of : str -> u32 -> u32 / diverge :=
-  | text n when n < str.len text ∧ code_at text n = inner_byte -> start_of text (n - 1)
+  | text n when n < extent text ∧ code_at text n = inner_byte -> start_of text (n - 1)
   | _ n -> n
 
 // What the letter means behind a backslash, or 0 if it has no meaning in both $'…' and printf.
@@ -298,7 +294,7 @@ let {pub} whole : string -> string / work :=
 // How many bytes the character at i has, or 0 if none is there.
 let character : bytes -> u32 -> u32 :=
   | data i when i < slice.len data ->
-    let size : u32 := match data[i] with
+    let size := match data[i] with
       | b when b < 128 -> 1
       | b when b < 224 -> 2
       | b when b < 240 -> 3
@@ -332,3 +328,11 @@ let {pub} bytes_of : str -> mut (vec u8) -> () / work :=
             push data[i] into
             next (i + 1)
         | _                         -> ()
+
+// How many bytes a text has.
+let {pub} extent : str -> u32 :=
+  | text -> str.len text
+
+// Whether a text has any bytes.
+let {pub} full : ref string -> bool :=
+  | text -> 0 < str.len (view text)

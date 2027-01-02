@@ -1,42 +1,46 @@
 // The commands that the shell runs by itself, and the special ones among them.
+let env.deps.c
 let env.package.(
-  expand.(digits),
+  expand.(base_at, decimal, digits, sign_of),
   history.(fc, history, settle),
-  job.(bg, control, fg, jobs, kill, times, trap_words, wait),
+  job.(bg, check, control, fg, jobs, kill, times, trap_words, wait),
   rows.(
     act, attempt, bool, bytes, cons, decide_bool, div, diverge, drop_name, err, fail,
-    false, fresh, get, i32, list, mem, mut, nil, no_names, none, nth, ok, option, push,
-    put, ref, some, str, string, take_at, true, u32, u64, unsafe, vec, work
+    false, get, i32, ignore, list, mem, mod, mut, nil, no_bytes, no_names, none, nth,
+    ok, option, pick, push, put, ref, some, str, string, take_at, true, u32, u64, u8,
+    unsafe, vec, work
   ),
-  run.(execute, holds_slash, invoke, names_of, program_at, serves),
+  run.(execute, holds_slash, invoke, names_of, program, program_at, serves),
   shell.(
     breaking, by_letter, by_name, complain, fault, find, forget, give, give_up,
-    going_on, has, interactive, is_fixed, monitors, names_in_order, returning, run,
-    set_flag, shell, staying, stop, value_of
+    going_on, has, interactive, is_fixed, monitors, names_in_order, number, returning,
+    run, separators, set_flag, shell, staying, stop, value_of
   ),
   syntax.source,
   syntax.source.(is_reserved, of_file),
-  sys.c, sys.os,
+  sys.os,
   sys.os.(
-    answer, choose, close, go, is_directory, load, look, message, missing, release,
-    room, store, write_text
+    await, can_seek, choose, close, file, go, is_directory, is_terminal, load, look,
+    may, message, read_line, read_some, release, room, store, write_text
   ),
-  talk.(echo, getopts, printf, test),
   texts.(
-    among, begins, between, bytes_of, char_at, code_at, cut, in_name, is_digit, is_name,
-    octet, pair, pieces, stands, swapped, view, within
+    add, add_char, among, begins, between, builder, bytes_of, char_at, code_at, content,
+    cut, digit_value, escaped, extent, fresh, full, in_name, is_digit, is_name, octet,
+    pair, pieces, seek, stands, swapped, text_of, trimmed, view, within
   ),
 )
+let env.package.expand
 let env.package.pattern
+let env.package.rows
 let env.package.run
 let env.package.shell
-let env.package.talk
+let env.package.texts
 
 // Runs the builtin with its words, of which the first one is its name.
 let {pub} call : u32 -> ref (vec string) -> mut shell -> () / run :=
   | number words s ->
     let before := s.status
-    s.standard := false
+    s.rest.standard := false
     s.status := 0
     match number with
       // :
@@ -64,7 +68,7 @@ let {pub} call : u32 -> ref (vec string) -> mut shell -> () / run :=
       // umask
       | 27 -> umask words s
       // read
-      | 25 -> talk.read words s
+      | 25 -> read words s
       // getopts
       | 21 -> getopts words s
       // command
@@ -117,7 +121,7 @@ let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
     | 6  -> exec words s
     // exit and return, which end with the status from in front of a trap.
     | n when n = 7 ∨ n = 10 ->
-      let usual := match s.in_trap with
+      let usual := match s.signals.in_trap with
         | some status -> status
         | none        -> before
       let status := count_of (first_operand words) usual words s
@@ -162,7 +166,7 @@ let exec : ref (vec string) -> mut shell -> () / run :=
       )
       | true  ->
         let words := mut (rest_of from words)
-        match s.subshell with
+        match s.rest.subshell with
           | true  -> ()
           | false -> settle s
         let over := with attempt stop
@@ -231,20 +235,20 @@ let run_plain : ref (vec string) -> mut shell -> () / run :=
       let rest  := mut (rest_of from words)
       let short := holds "v" found
       let long  := holds "V" found
-      s.standard := holds "p" found
+      s.rest.standard := holds "p" found
       match short ∨ long with
         | true  -> each_word 0 rest (describe long) s
         | false -> match vec.len rest with
           | 0 -> ()
           | _ -> invoke false false rest s
       (
-        s.standard := false;
+        s.rest.standard := false;
       )
 
 // Whether the names stand for commands. The shell looks them up again each time.
 let hash : ref (vec string) -> mut shell -> () / run :=
   | words s ->
-    s.places := fresh ()
+    s.rest.places := rows.fresh ()
     match options "r" "" words s with
       | none -> ()
       | some (_, _, from) -> each_word from words (
@@ -347,9 +351,7 @@ let unset : ref (vec string) -> mut shell -> () / run :=
 
 let unset_one : bool -> str -> mut shell -> () / run :=
   | functions name s -> match (functions, is_fixed name s) with
-    | (true, _) ->
-      let _ := drop_name name s.functions
-      ()
+    | (true, _) -> ignore (drop_name name s.functions)
     | (_, true) -> fault 1 "unset: ${name}: the variable is read-only" s
     | _         -> forget name s
 
@@ -377,18 +379,18 @@ let {pub} flags :
     match (word, c) with
       | ("--", _) -> some (i + 1, true)
       | ("-", _)  -> some (i + 1, starting)
-      | (_, c) when (c = 45 ∨ c = 43) ∧ 1 < str.len word ->
+      | (_, c) when (c = 45 ∨ c = 43) ∧ 1 < extent word ->
         match each_flag starting (decide_bool (c = 45)) word 1 i words s with
           | some next -> flags starting next words s
           | none      -> none
-      | _                                                -> some (i, false)
+      | _                                               -> some (i, false)
   | _ i _ _ -> some (i, false)
 
 // The letters of one word. An o takes its name from the next word.
 let each_flag :
   bool -> bool -> str -> u32 -> u32 -> ref (vec string) -> mut shell ->
     option u32 / run :=
-  | starting on word k i words s when k < str.len word ->
+  | starting on word k i words s when k < extent word ->
     let letter := between word k (k + 1)
     let c      := code_at word k
     match (c, by_letter c) with
@@ -439,7 +441,7 @@ let alias : ref (vec string) -> mut shell -> () / run :=
 
 let alias_one : str -> mut shell -> () / run :=
   | word s -> match pair word with
-    | some (name, value) when 0 < str.len (view name) -> put (view name) value s.aliases
+    | some (name, value) when full name -> put (view name) value s.aliases
     | _ ->
       let known := match get word s.aliases with
         | some text -> "${word}=${quote (view text)}\n"
@@ -453,7 +455,7 @@ let unalias : ref (vec string) -> mut shell -> () / run :=
     | none -> ()
     | some (found, _, at) -> match holds "a" found with
       | true  -> (
-        s.aliases := fresh ();
+        s.aliases := rows.fresh ();
       )
       | false -> each_word at words (
         | name s -> (
@@ -505,10 +507,10 @@ let cd : ref (vec string) -> mut shell -> () / run :=
           | path -> (some "${path}", false)
         | false -> (find "HOME" s, false)
       match wanted with
-        | some path when 0 < str.len (view path) ->
+        | some path when full path ->
           let (path, found_there) := on_path (view path) s
           enter (physical found) (view path) (shows ∨ found_there) s
-        | _                                      -> fault 2 "cd: no directory" s
+        | _                        -> fault 2 "cd: no directory" s
 
 // The directory below one of $CDPATH, and whether its name has to be shown.
 let on_path : str -> ref shell -> (string, bool) / act :=
@@ -528,11 +530,11 @@ let on_path : str -> ref shell -> (string, bool) / act :=
           | (cons (place, rest)) ->
             let here := match view place with
               | "" -> "${path}"
-              | p  -> match code_at p (str.len p - 1) with
+              | p  -> match code_at p (extent p - 1) with
                 | 47 -> "${p}${path}"
                 | _  -> "${p}/${path}"
             match look true (view here) with
-              | some f when is_directory f -> (here, 0 < str.len (view place))
+              | some f when is_directory f -> (here, full place)
               | _                          -> next rest
 
 let enter : bool -> str -> bool -> mut shell -> () / run :=
@@ -549,7 +551,8 @@ let enter : bool -> str -> bool -> mut shell -> () / run :=
       | true  -> some "${path}"
       | false -> clean "" (pieces 47 (view whole))
     let given := match target with
-      | none -> err missing
+      // ENOENT
+      | none -> err 2
       | some target -> match go (view target) with
         | ok _    -> ok target
         | err why -> err why
@@ -557,7 +560,7 @@ let enter : bool -> str -> bool -> mut shell -> () / run :=
       | err why   -> fault 2 "cd: ${path}: ${message why}" s
       | ok target ->
         // $PATH may name places below this one.
-        s.places := fresh ()
+        s.rest.places := rows.fresh ()
         let here := match real with
           | false -> target
           | true  -> match os.here () with
@@ -573,7 +576,7 @@ let enter : bool -> str -> bool -> mut shell -> () / run :=
 let clean : string -> list string -> option string / act :=
   | done parts -> loop (done, parts) with
     | (done, nil) -> some (
-      match str.len (view done) with
+      match extent (view done) with
         | 0 -> "/"
         | _ -> done
     )
@@ -612,8 +615,8 @@ let umask : ref (vec string) -> mut shell -> () / run :=
           let given := match is_digit (code_at text 0) with
             | false -> symbols text (mask ^ 511)
             | true  -> match digits text 0 8 with
-              | (n, to, false) when n < 512 ∧ to = str.len text -> some (u32 n)
-              | _                                               -> none
+              | (n, to, false) when n < 512 ∧ to = extent text -> some (u32 n)
+              | _                                              -> none
           match given with
             | some mask ->
               let _ := with unsafe
@@ -621,16 +624,8 @@ let umask : ref (vec string) -> mut shell -> () / run :=
               ()
             | none -> fault 2 "umask: ${text}: a bad mask" s
 
-let rights_text : u32 -> str :=
-  | n -> match n & 7 with
-    | 0 -> ""
-    | 1 -> "x"
-    | 2 -> "w"
-    | 3 -> "wx"
-    | 4 -> "r"
-    | 5 -> "rx"
-    | 6 -> "rw"
-    | _ -> "rwx"
+let rights_text : u32 -> str / diverge :=
+  | n -> trimmed (cut "   x  w  wx r  rx rw rwx" ((n & 7) * 3) ((n & 7) * 3 + 3))
 
 // The rights that u=rwx,g+w and the like make of some, as a mask.
 let symbols : str -> u32 -> option u32 / diverge :=
@@ -687,7 +682,7 @@ let permissions : str -> u32 -> u32 -> u32 -> (u32, u32) / diverge :=
 // Limits of the process
 
 // The letters of the limits, and their numbers on Linux and on macOS.
-let kinds : str := "cdfnstv"
+let kinds := "cdfnstv"
 
 // What they are and their units, in 24 letters each.
 let phrases :
@@ -731,11 +726,7 @@ let limit : u32 -> ref string -> str -> mut shell -> () / run :=
       c.getrlimit number at
     match wanted with
       | ""     ->
-        let now := load (
-          match hard with
-            | true  -> at + 8
-            | false -> at
-        )
+        let now  := load (pick hard (at + 8) at)
         let name := between kinds i (i + 1)
         let text := match now with
           | now when now = none_at_all -> "unlimited"
@@ -747,7 +738,7 @@ let limit : u32 -> ref string -> str -> mut shell -> () / run :=
         let (n, to, over) := digits wanted 0 10
         let free := decide_bool (wanted = "unlimited")
         let fits := free
-          ∨ (¬over ∧ n < 0x20000000000000 ∧ decide_bool (to = str.len wanted))
+          ∨ (¬over ∧ n < 0x20000000000000 ∧ decide_bool (to = extent wanted))
         let limit := match free with
           | true  -> none_at_all
           | false -> n * unit
@@ -761,7 +752,7 @@ let limit : u32 -> ref string -> str -> mut shell -> () / run :=
           | false -> fault 2 "ulimit: ${wanted}: no number" s
           | true  ->
             let set := with unsafe
-              answer (c.setrlimit number at)
+              os.answer (c.setrlimit number at)
             match set with
               | ok _    -> ()
               | err why -> fault 1 "ulimit: ${message why}" s
@@ -793,7 +784,7 @@ let {pub} kind_at : u32 -> kind :=
 // A few letters tell which name of the table it can only be.
 let {pub} number_of : str -> u32 :=
   | name ->
-    let size := str.len name
+    let size := extent name
     let from := (octet name 0 + octet name (size - 1) + 8 * octet name 1 + size & 127)
       * 10
     match stands (str.bytes name) (str.bytes names) from size with
@@ -813,7 +804,7 @@ let names :
 
 // Writes to the output. An error there is one of the command.
 let {pub} say : string -> mut shell -> () / act :=
-  | text s when s.catches -> bytes_of (view text) s.caught
+  | text s when s.inside.catches -> bytes_of (view text) s.inside.caught
   | text s -> match write_text 1 (view text) with
     | ok _    -> ()
     | err why ->
@@ -845,7 +836,7 @@ let {pub} options :
     loop (1, empty, nothing) with
       | (i, found, given) ->
         let word := nth i words
-        let size := str.len word
+        let size := extent word
         match word with
           | "--" -> some (found, given, i + 1)
           | _
@@ -868,9 +859,7 @@ let {pub} options :
               | (_, true) when i + 1 < vec.len words ->
                 next (i + 2, found, "${nth (i + 1) words}")
               | (_, takes) ->
-                let what := match takes with
-                  | true  -> "no operand"
-                  | false -> "no such option"
+                let what := pick takes "no operand" "no such option"
                 fault 2 "${nth 0 words}: ${word}: ${what}" s
                 none
 
@@ -906,12 +895,12 @@ let {pub} quote : str -> string / work :=
     | ""   -> "''"
     | text ->
       let plain := loop 0 with
-        | i when i < str.len text ->
+        | i when i < extent text ->
           let (c, size) := char_at text i
           match in_name c ∨ among "+,-./:@%" c with
             | true  -> next (i + size)
             | false -> false
-        | _                       -> true
+        | _                      -> true
       match plain with
         | true  -> "${text}"
         | false -> "'${swapped 39 "'\\''" text}'"
@@ -929,3 +918,708 @@ let {pub} join : str -> ref (vec string) -> string / work :=
       | (i, found) when i < vec.len words ->
         next (i + 1, "${found}${gap}${nth i words}")
       | (_, found) -> found
+
+// The builtins that write and read: echo, printf, test and [, read and getopts.
+
+let {pub} echo : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match nth 1 words with
+    | "-n" -> say (join " " (rest_of 2 words)) s
+    | _    -> say "${join " " (rest_of 1 words)}\n" s
+
+// What printf has made and where it stands among its operands.
+let printing := (
+  out := fresh (),
+  next : u32,
+  // \c ends all.
+  ends := false,
+  // The program printf has to do it.
+  passes := false,
+)
+
+let {pub} printf : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    let at := first_operand words
+    match at < vec.len words with
+      | false -> fault 2 "printf: no format" s
+      | true  ->
+        let p      := mut (printing (next := at + 1,))
+        let format := nth at words
+        // The format again and again as long as it takes operands.
+        loop p.next with
+          | before ->
+            loop 0 with
+              | i when i < extent format ∧ ¬p.ends ->
+                let (c, size) := char_at format i
+                match c with
+                  | 92 -> next (escape false format (i + 1) p)
+                  | 37 -> next (convert format (i + 1) words p s)
+                  | _  ->
+                    add_char c p.out
+                    next (i + size)
+              | _                                  -> ()
+            match ¬p.ends ∧ before < p.next ∧ p.next < vec.len words with
+              | true  -> next p.next
+              | false -> ()
+        match p.passes with
+          | true  ->
+            let words := mut (rest_of 0 words)
+            program false words s
+          | false -> say (texts.text p.out) s
+
+// What stands behind a backslash, and where the text goes on. In %b octal numbers have a 0
+// in front, and \c ends the output.
+let escape : bool -> str -> u32 -> mut printing -> u32 / work :=
+  | in_operand text i p ->
+    let (c, size) := char_at text i
+    let plain := escaped c
+    match c with
+      | _ when 0 < plain   ->
+        add_char plain p.out
+        i + 1
+      | 99 when in_operand ->
+        p.ends := true
+        i + 1
+      | c when 48 ≤ c ∧ c < 56 ->
+        let from := pick (in_operand ∧ decide_bool (c = 48)) (i + 1) i
+        loop (from, u32 3, u32 0) with
+          | (i, most, n) -> match digit_value (code_at text i) with
+            | d when 0 < most ∧ d < 8 -> next (i + 1, most - 1, n * 8 + d)
+            | _ ->
+              // A byte above 127 is no character by itself, and octets makes it one of these.
+              add_char (
+                match n & 255 with
+                  | n when n < 128 -> n
+                  | n              -> 0x10ff00 + n
+              ) p.out
+              i
+      | 0 ->
+        add_char 92 p.out
+        i
+      | c ->
+        add_char 92 p.out
+        add_char c  p.out
+        i + size
+
+// How a conversion fills its place.
+let shape := (
+  left : bool := false,
+  zero := false,
+  // + or a blank in front of numbers, or 0.
+  sign  := 0,
+  other := false,
+  width : u32 := 0,
+  // The precision, or 0xffffffff for none.
+  most := 0xffffffff,
+)
+
+// An operand that is missing counts as an empty text.
+let operand : ref (vec string) -> mut printing -> string / work :=
+  | words p when p.next < vec.len words ->
+    p.next := p.next + 1
+    "${nth (p.next - 1) words}"
+  | _ _ -> ""
+
+let convert :
+  str -> u32 -> ref (vec string) -> mut printing -> mut shell -> u32 / run :=
+  | format i words p s ->
+    let shape := mut (shape ())
+    let i     := loop i with
+      | i ->
+        let c := code_at format i
+        match c with
+          | 45 -> (
+            shape.left := true;
+          )
+          | 48 -> (
+            shape.zero := true;
+          )
+          | 35 -> (
+            shape.other := true;
+          )
+          | c when c = 43 ∨ c = 32 -> (
+            shape.sign := shape.sign | c;
+          )
+          | _                      -> ()
+        match c with
+          | c when among "-0+ #" c -> next (i + 1)
+          | _                      -> i
+    let (minus, width, i) := size_at format i words p s
+    let c := code_at format i
+    let (free, most, i) := match c with
+      | 46 -> size_at format (i + 1) words p s
+      | _  -> (true, 0, i)
+    shape.left := shape.left ∨ minus
+    shape.width := width
+    shape.most := pick free 0xffffffff most
+    let (c, size) := char_at format i
+    match c with
+      | 37  -> add_char 37 p.out
+      | 115 ->
+        let text := operand words p
+        put_text (view text) shape p
+      | 99  ->
+        let text := operand words p
+        shape.most := 1
+        put_text (view text) shape p
+      | 98  ->
+        let text  := operand words p
+        let inner := mut (printing (next := 0,))
+        loop 0 with
+          | i when i < extent (view text) ∧ ¬inner.ends ->
+            let (c, size) := char_at (view text) i
+            match c with
+              | 92 -> next (escape true (view text) (i + 1) inner)
+              | _  ->
+                add_char c inner.out
+                next (i + size)
+          | _                                           -> ()
+        put_text (content inner.out) shape p
+        (
+          p.ends := p.ends ∨ inner.ends;
+        )
+      | c when among "diuoxX" c ->
+        let (minus, n) := whole_or_char (among "di" c) words p s
+        put_number c minus n shape p
+      // The shell knows no fractions, and the program of this name does.
+      | c when 97 ≤ (c | 32) ∧ (c | 32) ≤ 103 ->
+        p.ends := true
+        (
+          p.passes := true;
+        )
+      | _ ->
+        p.ends := true
+        fault 1 "printf: a bad conversion in ${format}" s
+    i + size
+
+// A number in the format or the operand that a * takes.
+let size_at :
+  str -> u32 -> ref (vec string) -> mut printing -> mut shell ->
+    (bool, u32, u32) / run :=
+  | format i words p s -> match code_at format i with
+    | 42 ->
+      let (minus, n) := whole_or_char true words p s
+      (minus, u32 (n & 0x7fffffff), i + 1)
+    | _  ->
+      let (n, i, _) := digits format i 10
+      (false, u32 (n & 0x7fffffff), i)
+
+// The number of an operand, without its sign, and whether that is a minus. One that is too
+// large becomes the largest one.
+let whole_or_char :
+  bool -> ref (vec string) -> mut printing -> mut shell -> (bool, u64) / run :=
+  | signed words p s ->
+    let text := operand words p
+    let (c, size) := char_at (view text) 0
+    match c with
+      // '"A' is the number of the character A.
+      | c when among "\"'" c -> (false, u64 (code_at (view text) size))
+      | _ ->
+        let text := trimmed (view text)
+        let (minus, from) := sign_of text
+        let (start, base) := base_at text from
+        let (n, to, over) := digits text start base
+        let most := match (signed, minus) with
+          | (true, true) -> u64 0x8000000000000000
+          | (true, _)    -> 0x7fffffffffffffff
+          | _            -> 0xffffffffffffffff
+        let over := over ∨ most < n
+        match over ∨ to < extent text ∨ (to ≤ from ∧ 0 < to) with
+          | true  -> fault 1 "printf: ${text}: no number, or too large" s
+          | false -> ()
+        match over with
+          | true  -> (minus, most)
+          | false -> (minus ∧ 0 < n, n)
+
+// Widths and precisions count bytes.
+let put_text : str -> ref shape -> mut printing -> () / work :=
+  | text shape p ->
+    let data := mut (no_bytes ())
+    bytes_of text data
+    match shape.most < vec.len data with
+      | true  -> vec.truncate shape.most data
+      | false -> ()
+    let part := text_of (vec.view data)
+    padded "" (view part) (vec.len data) false shape p
+
+// The start of a number stays in front of its zeros.
+let padded : str -> str -> u32 -> bool -> ref shape -> mut printing -> () / work :=
+  | start text size zero shape p ->
+    let size   := extent start + size
+    let gap    := pick (size < shape.width) (shape.width - size) 0
+    let blanks := pick (shape.left ∨ zero) 0 gap
+    add_many 32 blanks p.out
+    add start p.out
+    match shape.left with
+      | true  ->
+        add text p.out
+        add_many 32 gap p.out
+      | false ->
+        add_many 48 (gap - blanks) p.out
+        add text p.out
+
+let add_many : u32 -> u32 -> mut builder -> () / work :=
+  | c count into -> loop count with
+    | 0 -> ()
+    | n ->
+      add_char c into
+      next (n - 1)
+
+let put_number : u32 -> bool -> u64 -> ref shape -> mut printing -> () / work :=
+  | c minus n shape p ->
+    let (sign, plain) := match (among "di" c, minus) with
+      | (true,  true) -> ("-", n)
+      | (false, true) -> ("", (n ^ 0xffffffffffffffff) + 1)
+      | (true, _)     -> match shape.sign with
+        | 43 -> ("+", n)
+        | 32 -> (" ", n)
+        | _  -> ("",  n)
+      | _             -> ("", n)
+    let (base, small) : (u64, str) := match c with
+      | 111 -> (8,  "0123456789abcdef")
+      | 120 -> (16, "0123456789abcdef")
+      | 88  -> (16, "0123456789ABCDEF")
+      | _   -> (10, "0123456789abcdef")
+    let empty : string := ""
+    let text := loop (plain, empty) with
+      | (n, done) ->
+        let digit := u32 (mod n base & 15)
+        let done  := "${between small digit (digit + 1)}${done}"
+        match div n base with
+          | 0    -> done
+          | more -> next (more, done)
+    let text := match (shape.most, plain) with
+      | (0, 0) -> ""
+      | (most, _) when most < 0xffffffff ∧ extent (view text) < most ->
+        let zeros := mut (fresh ())
+        add_many 48 (most - extent (view text)) zeros
+        "${content zeros}${text}"
+      | _                                                            -> text
+    let start := match (shape.other, c) with
+      | (true, 120) when 0 < plain -> "0x"
+      | (true, 88)  when 0 < plain -> "0X"
+      | (true, 111)                -> pick (begins "0" (view text)) "" "0"
+      | _                          -> sign
+    let zero := shape.zero ∧ decide_bool (shape.most = 0xffffffff)
+    padded start (view text) (extent (view text)) zero shape p
+
+// Conditions: test and [
+
+let {pub} test : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    let end := match nth 0 words with
+      | "[" -> match nth (vec.len words - 1) words with
+        | "]" -> vec.len words - 1
+        | _   -> 0
+      | _   -> vec.len words
+    match end with
+      | 0 -> fault 2 "[: no ] at the end" s
+      | _ -> match whole 1 end words with
+        | some true  -> ()
+        | some false -> (
+          s.status := 1;
+        )
+        | none -> fault 2 "test: a bad condition" s
+
+// The truth of the words between two places. Their number says how to read them, and none
+// is for words that make no sense.
+let whole : u32 -> u32 -> ref (vec string) -> option bool / act :=
+  | from to words ->
+    let a := nth from words
+    let b := nth (from + 1) words
+    let c := nth (from + 2) words
+    match to - from with
+      | 0              -> some false
+      | 1              -> some (0 < extent a)
+      | 2 when a = "!" -> opposite (whole (from + 1) to words)
+      | 2              -> unary (sign a) b
+      | 3 when is_binary (sign b) -> binary (sign b) a c
+      | n when n < 5 ∧ a = "!"    -> opposite (whole (from + 1) to words)
+      | n when n < 5 ∧ a = "(" ∧ nth (to - 1) words = ")" ->
+        whole (from + 1) (to - 1) words
+      | _ ->
+        let at    := mut from
+        let found := any at to words
+        match decide_bool (u32 at = to) with
+          | true  -> some found
+          | false -> none
+
+let opposite : option bool -> option bool :=
+  | truth -> match truth with
+    | some yes -> some (¬yes)
+    | none     -> none
+
+// Longer conditions from the left to the right: -o, then -a, then !. The place moves on,
+// and far behind the end if the words make no sense.
+let any : mut u32 -> u32 -> ref (vec string) -> bool / act :=
+  | at to words -> loop every at to words with
+    | found -> match nth (u32 at) words with
+      | "-o" ->
+        at := at + 1
+        let more := every at to words
+        next (found ∨ more)
+      | _    -> found
+
+let every : mut u32 -> u32 -> ref (vec string) -> bool / act :=
+  | at to words -> loop one at to words with
+    | found -> match nth (u32 at) words with
+      | "-a" ->
+        at := at + 1
+        let more := one at to words
+        next (found ∧ more)
+      | _    -> found
+
+let one : mut u32 -> u32 -> ref (vec string) -> bool / act :=
+  | at to words ->
+    let i := u32 at
+    let a := nth i words
+    let b := nth (i + 1) words
+    let c := nth (i + 2) words
+    let (size, found) := match sign b with
+      | by when is_binary by = true ∧ ¬(by = 0x2d61) ∧ ¬(by = 0x2d6f) ∧ i + 2 < to -> (
+        u32 3,
+        binary by a c
+      )
+      | _ -> match a with
+        | "!" ->
+          at := at + 1
+          (0, some (¬(one at to words)))
+        | "(" ->
+          at := at + 1
+          let inner := any at to words
+          let end   := match nth (u32 at) words with
+            | ")" -> some inner
+            | _   -> none
+          (1, end)
+        | _   -> match unary (sign a) b with
+          | some yes when i + 1 < to -> (2, some yes)
+          | _                        -> (1, some (0 < extent a))
+    match found with
+      | some found ->
+        at := at + size
+        found
+      | none ->
+        at := 0x40000000
+        false
+
+// An operator as one number of its bytes, as -f is 0x2d66, and 0 for a longer text.
+let sign : str -> u32 :=
+  | text -> match extent text with
+    | 1 -> octet text 0
+    | 2 -> octet text 0 * 256 + octet text 1
+    | 3 -> octet text 0 * 65536 + octet text 1 * 256 + octet text 2
+    | _ -> 0
+
+let unary : u32 -> str -> option bool / act :=
+  | by x -> match by with
+    | 0x2d6e -> some (0 < extent x) // -n
+    | 0x2d7a -> some (decide_bool (extent x = 0)) // -z
+    | 0x2d74 -> match number x with // -t
+      | none   -> some false
+      | some n -> some (is_terminal (i32 (n & 0x7fffffff)))
+    | 0x2d72 -> some (may 4 x) // -r
+    | 0x2d77 -> some (may 2 x) // -w
+    | 0x2d78 -> some (may 1 x) // -x
+    | _ -> match look (decide_bool (¬(by = 0x2d68 ∨ by = 0x2d4c))) x with
+      | found -> kind_is by found
+
+// What the mode and the size of a file say. The file is that of the name, and for -h and -L
+// the link itself.
+let kind_is : u32 -> option file -> option bool :=
+  | by found ->
+    let (mode, size) := match found with
+      | some f -> (f.mode, f.size)
+      | none   -> (0, 0)
+    let kind := match by with
+      | 0x2d68 -> 0xa000 // -h
+      | 0x2d4c -> 0xa000 // -L
+      | 0x2d62 -> 0x6000 // -b
+      | 0x2d63 -> 0x2000 // -c
+      | 0x2d64 -> 0x4000 // -d
+      | 0x2d66 -> 0x8000 // -f
+      | 0x2d70 -> 0x1000 // -p
+      | 0x2d53 -> 0xc000 // -S
+      | _      -> u32 0
+    match by with
+      | _ when 0 < kind -> some (decide_bool (mode & 0xf000 = kind))
+      | 0x2d65          -> some (0 < mode) // -e
+      | 0x2d73          -> some (0 < size) // -s
+      | 0x2d67          -> some (decide_bool (¬(mode & 0x400 = 0))) // -g
+      | 0x2d75          -> some (decide_bool (¬(mode & 0x800 = 0))) // -u
+      | _               -> none
+
+let is_binary : u32 -> bool :=
+  | sign -> match sign with
+    | 0x3d     -> true // =
+    | 0x213d   -> true // !=
+    | 0x3c     -> true // <
+    | 0x3e     -> true // >
+    | 0x2d61   -> true // -a
+    | 0x2d6f   -> true // -o
+    | 0x2d6e74 -> true // -nt
+    | 0x2d6f74 -> true // -ot
+    | 0x2d6566 -> true // -ef
+    | 0x2d6571 -> true // -eq
+    | 0x2d6e65 -> true // -ne
+    | 0x2d6774 -> true // -gt
+    | 0x2d6765 -> true // -ge
+    | 0x2d6c74 -> true // -lt
+    | 0x2d6c65 -> true // -le
+    | _        -> false
+
+let binary : u32 -> str -> str -> option bool / act :=
+  | by x y -> match by with
+    | 0x3d     -> some (decide_bool (x = y))
+    | 0x213d   -> some (decide_bool (¬(x = y)))
+    | 0x3c     -> some (x < y)
+    | 0x3e     -> some (y < x)
+    | 0x2d61   -> some (0 < extent x ∧ 0 < extent y)
+    | 0x2d6f   -> some (0 < extent x ∨ 0 < extent y)
+    | 0x2d6e74 -> newer x y
+    | 0x2d6f74 -> newer y x
+    | 0x2d6566 -> match (look true x, look true y) with
+      | (some f, some g) ->
+        some (decide_bool (f.device = g.device ∧ f.number = g.number))
+      | _                -> some false
+    | _ -> match (decimal x, decimal y) with
+      | (some n, some m) -> some (
+        match by with
+          | 0x2d6571 -> decide_bool (n = m)
+          | 0x2d6e65 -> decide_bool (¬(n = m))
+          | 0x2d6774 -> m < n
+          | 0x2d6765 -> m ≤ n
+          | 0x2d6c74 -> n < m
+          | _        -> n ≤ m
+      )
+      | _                -> none
+
+// A file that is there is newer than one that is not.
+let newer : str -> str -> option bool / act :=
+  | x y -> match (look true x, look true y) with
+    | (some f, some g) ->
+      some (g.time < f.time ∨ (decide_bool (f.time = g.time) ∧ g.part < f.part))
+    | (some _, none)   -> some true
+    | _                -> some false
+
+// Lines of the input
+
+let {pub} read : ref (vec string) -> mut shell -> () / run :=
+  | words s ->
+    let (found, given, at) := match options "r" "d" words s with
+      | some found -> found
+      | none       -> ("", "", vec.len words)
+    let raw   := holds "r" found
+    let until := match holds "d" found with
+      | true  -> u8 (code_at (view given) 0 & 255)
+      | false -> 10
+    match at < vec.len words with
+      | false -> match s.status with
+        | 0 -> fault 2 "read: no variable" s
+        | _ -> ()
+      | true  ->
+        let data  := mut (no_bytes ())
+        let ended := line raw until data s
+        let all   := text_of (vec.view data)
+        let text  := view all
+        let raw   := match seek 92 0 text with
+          | none   -> true
+          | some _ -> raw
+        let gaps := separators s
+        loop (at, past_blanks 0 raw text (view gaps)) with
+          | (n, from) when n < vec.len words ->
+            let (stop, after) := field from raw text (view gaps)
+            // The last variable gets all that is left, without the blanks at its end.
+            let stop := match n + 1 < vec.len words ∨ extent text ≤ after with
+              | true  -> stop
+              | false -> loop (from, from) with
+                | (i, end) when i < extent text ->
+                  let (c, size) := unit i raw text
+                  match is_blank_gap c (view gaps) with
+                    | true  -> next (i + size, end)
+                    | false -> next (i + size, i + size)
+                | (_, end) -> end
+            give (nth n words) (value_in from stop raw text) s
+            next (n + 1, after)
+          | _                                -> ()
+        match (ended, ref s.leave) with
+          | (false, staying) -> (
+            s.status := 1;
+          )
+          | _                -> ()
+
+// Takes bytes up to the delimiter, and none behind it. false says that the input ended.
+let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / run :=
+  | raw until data s ->
+    let many := (raw ∨ decide_bool (until = 10)) ∧ can_seek 0
+    loop () with
+      | () ->
+        // The commands of signals run at once.
+        let stays := loop (
+          0 < s.signals.heard ∧ await 0 (s.signals.mask | s.signals.busy)
+        ) with
+          | false -> true
+          | true  ->
+            check s
+            match ref s.leave with
+              | staying -> next (await 0 (s.signals.mask | s.signals.busy))
+              | _       -> false
+        let given := match stays with
+          | false -> ok 0
+          | true when many -> match read_line true until 0 data with
+            | true  -> ok (u64 1)
+            | false -> ok 0
+          | true -> read_some 0 1 data
+        match given with
+          | err 4 -> next ()
+          | ok n when 0 < n ∧ 0 < vec.len data ->
+            let last   := vec.len data - 1
+            let c      := data[last]
+            let masked := match decide_bool (c = 10 ∨ c = until ∧ ¬(c = 92)) with
+              | true  -> ¬raw ∧ is_masked last data
+              | false -> false
+            match c with
+              // A line goes on behind a backslash.
+              | 10 when masked ->
+                vec.truncate (last - 1) data
+                next ()
+              | c when c = until ∧ masked = false ∧ (raw = true ∨ ¬(until = 92)) ->
+                vec.truncate last data
+                true
+              | _ -> next ()
+          | _ ->
+            // Nothing is behind the last backslash.
+            match ¬raw ∧ is_masked (vec.len data) data with
+              | true  -> vec.truncate (vec.len data - 1) data
+              | false -> ()
+            false
+
+// Whether a backslash that counts stands in front of the place.
+let is_masked : u32 -> ref (vec u8) -> bool / diverge :=
+  | at data -> loop (at, false) with
+    | (n, odd) when 0 < n ∧ n ≤ vec.len data ∧ data[n - 1] = 92 -> next (n - 1, ¬odd)
+    | (_, odd) -> odd
+
+// The character at a place of the line and its size. One behind a backslash never parts words.
+let unit : u32 -> bool -> str -> (u32, u32) :=
+  | i raw text -> match char_at text i with
+    | (92, _) when ¬raw ->
+      let (_, size) := char_at text (i + 1)
+      (0x80000000, size + 1)
+    | found -> found
+
+let is_blank_gap : u32 -> str -> bool / work :=
+  | c gaps when c ≤ 32 ∧ among " \t\n" c -> expand.holds gaps c
+  | _ _ -> false
+
+let past_blanks : u32 -> bool -> str -> str -> u32 / work :=
+  | from raw text gaps -> loop from with
+    | i ->
+      let (c, size) := unit i raw text
+      match is_blank_gap c gaps with
+        | true  -> next (i + size)
+        | false -> i
+
+// Where the field that starts at the place ends, and where the next one starts.
+let field : u32 -> bool -> str -> str -> (u32, u32) / work :=
+  | from raw text gaps -> loop from with
+    | i when i < extent text ∧ ¬(gaps = "") ->
+      let (c, size) := unit i raw text
+      match expand.holds gaps c with
+        | false -> next (i + size)
+        | true  ->
+          let after := past_blanks i raw text gaps
+          let (c, size) := unit after raw text
+          match expand.holds gaps c ∧ after < extent text with
+            | true  -> (i, past_blanks (after + size) raw text gaps)
+            | false -> (i, after)
+    | _                                     -> (extent text, extent text)
+
+// The part of the line without the backslashes that protect something.
+let value_in : u32 -> u32 -> bool -> str -> string / work :=
+  | from to raw text -> match raw with
+    | true  -> between text from to
+    | false ->
+      let value := mut (fresh ())
+      loop (from, from) with
+        | (from, look) -> match seek 92 look text with
+          | some at when at < to ->
+            add (cut text from at) value
+            next (at + 1, at + 2)
+          | _                    -> add (cut text from to) value
+      texts.text value
+
+// The options of a script, one for each call
+
+let {pub} getopts : ref (vec string) -> mut shell -> () / run :=
+  | words s when nth 1 words = "--" -> getopts (rest_of 1 words) s
+  | words s when 2 < vec.len words  ->
+    let text  := value_of "OPTIND" s
+    let index := match number (view text) with
+      | some n when 0 < n -> n
+      | _                 -> 1
+    // The operands behind the variable, or else the parameters.
+    let given := mut (no_names ())
+    match 3 < vec.len words with
+      | true  -> copy_all 3 words given
+      | false -> copy_all 0 s.parameters given
+    match nth (index - 1) given with
+      | "--" when s.rest.option_at = 0 -> over (index + 1) words s
+      | text when s.rest.option_at = 0 ∧ (extent text < 2 ∨ begins "-" text = false) ->
+        over index words s
+      | text -> one_option text index given words s
+  | _ s -> fault 2 "getopts: too few operands" s
+
+let over : u32 -> ref (vec string) -> mut shell -> () / run :=
+  | index words s ->
+    answer "?" none index 0 words s
+    (
+      s.status := 1;
+    )
+
+let answer :
+  str -> option string -> u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
+  | found value index at words s ->
+    give (nth 2 words) "${found}" s
+    match value with
+      | some value -> give "OPTARG" value s
+      | none       -> forget "OPTARG" s
+    give "OPTIND" "${index}" s
+    (
+      s.rest.option_at := at;
+    )
+
+let one_option :
+  str -> u32 -> ref (vec string) -> ref (vec string) -> mut shell -> () / run :=
+  | text index given words s ->
+    let at := match s.rest.option_at with
+      | 0 -> u32 1
+      | n -> n
+    let (_, size) := char_at text at
+    let letter := between text at (at + size)
+    let rest   := between text (at + size) (extent text)
+    let (next, next_at) := match view rest with
+      | "" -> (index + 1, u32 0)
+      | _  -> (index, at + size)
+    let allowed := nth 1 words
+    let silent  := begins ":" allowed
+    let place   := match view letter with
+      | ":"    -> none
+      | letter -> seek (code_at letter 0) 0 allowed
+    match place with
+      | none -> match silent with
+        | true  -> answer "?" (some "${letter}") next next_at words s
+        | false ->
+          complain "getopts: -${letter}: no such option" s
+          answer "?" none next next_at words s
+      | some place ->
+        let sign := between allowed (place + size) (place + size + 1)
+        let here := index < vec.len given
+        match (view sign, view rest) with
+          | (":", "") when here ->
+            answer (view letter) (some "${nth index given}") (index + 2) 0 words s
+          | (":", "")   -> match silent with
+            | true  -> answer ":" (some "${letter}") next 0 words s
+            | false ->
+              complain "getopts: -${letter}: no argument" s
+              answer "?" none next 0 words s
+          | (":", rest) -> answer (view letter) (some "${rest}") (index + 1) 0 words s
+          | _           -> answer (view letter) none next next_at words s
