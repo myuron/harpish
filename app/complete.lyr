@@ -415,11 +415,10 @@ let commands_in : str -> u32 -> ref known -> mut scan -> () / act :=
           next (true, false)
         | _ ->
           let how  := pick file 1 (pick first 0 1)
-          let from := s.at
           let more := word text close how known s
           // The ) behind a pattern looks like the end of $( ).
-          let is_case := decide_bool (cut text from s.at = "case")
-          match how < 1 ∧ 0 < close ∧ is_case with
+          let is_case := decide_bool (view s.text = "case")
+          match 0 < close ∧ is_case with
             | true  -> (
               s.murky := true;
             )
