@@ -3,17 +3,24 @@
 // A pattern is a text in which a backslash protects the character behind it. A backslash
 // that came out of an expansion protects it, too, but it stays if the text is no pattern
 // in the end. So it stands there as escape_mark.
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
+)
 let env.package.(
   rows.(
-    bool, decide_bool, diverge, false, mut, none, option, pick, some, str, string, true,
-    u32, work
+    bool, decide_bool, false, mut, none, option, pick, some, str, string, true, u32,
   ),
   texts.(
     add_char, builder, char_at, code_at, cut, extent, fresh, in_name, is_digit, octet,
-    seek, start_of, starts_name, view
+    seek, start_of, starts_name, view,
   ),
 )
 let env.package.texts
+
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
 
 // U+FDD0, which is no character of any text.
 let escape_mark := 0xfdd0

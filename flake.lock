@@ -5,14 +5,14 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798807355,
-        "narHash": "sha256-BwVimvRm/bbdY29yf2mOuPUtVFU5o8wMJt2OFrRt5JA=",
+        "lastModified": 1798877285,
+        "narHash": "sha256-2nJ3np7jiSHBAaD3dJYO3swfAowIp/ui9QOssuykG7M=",
         "type": "tarball",
-        "url": "https://github.com/lyren-lang/lyren/archive/2b68f04acddb76b87b3536c943f3ecdaab74064a279dc2d2ca4a732233f7055b.tar.gz"
+        "url": "https://github.com/lyren-lang/lyren/archive/c2900a7dcdae8b57e79f8f5f773f95ff7cec2c5538c051203b75ff4142081680.tar.gz"
       },
       "original": {
         "type": "tarball",
-        "url": "https://github.com/lyren-lang/lyren/archive/2b68f04acddb76b87b3536c943f3ecdaab74064a279dc2d2ca4a732233f7055b.tar.gz"
+        "url": "https://github.com/lyren-lang/lyren/archive/c2900a7dcdae8b57e79f8f5f773f95ff7cec2c5538c051203b75ff4142081680.tar.gz"
       }
     },
     "nixpkgs": {

@@ -94,11 +94,11 @@ let numbers : mut u32 -> () / act :=
 // What the shell would read in another way gets quotes.
 let quotes : mut u32 -> () / act :=
   | wrong ->
-    let cases := [("a-b.c", "a-b.c"), ("", "''"), ("a'b $c", "'a'\\''b $c'"),]
+    let cases := [("a-b.c", "a-b.c"), ("", "''"), ("a'b $c", "'a'\\''b $c'")]
     loop 0 with
       | i when i < slice.len cases ->
         let (text, wanted) := cases[i]
-        expect (builtin.quote text) "${wanted}" wrong
+        expect (builtin.requote text) "${wanted}" wrong
         next (i + 1)
       | _                          -> ()
 

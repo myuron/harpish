@@ -19,6 +19,10 @@ let {pub} list :=
     | cons (a, list a)
   )
 
+// What functions may do. Most modules write these effects out again. A public function whose
+// effect has a name from another module goes as a whole text, not as a call, into each
+// module that uses it, see 大きさの上限 in README.md.
+
 // Work in memory alone.
 let {pub} work : effect := (alloc, diverge, fail oom, state)
 

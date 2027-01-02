@@ -3,27 +3,38 @@
 // In the file each command begins on a line of its own, and its other lines begin with a tab.
 // Every shell only adds to the end, one command with one write, so that several shells can
 // share a file and none of them ever takes something out of it.
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
+)
 let env.package.(
-  builtin.(options, quote, rest_of, run_file, say),
+  builtin.(options, requote, rest_of, run_file, say),
   rows.(
-    act, attempt, bool, cons, decide_bool, err, fail, false, i32, ignore, mem, mut, nil,
-    no_bytes, none, nth, ok, option, pick, push, ref, some, str, string, true, u32, u64,
-    vec, work
+    attempt, bool, cons, decide_bool, err, false, i32, ignore, mem, mut, nil, no_bytes,
+    none, nth, ok, option, pick, push, ref, some, str, string, true, u32, u64, vec,
   ),
   run.(expanded),
-  shell.(fault, number, past, run, shell, stop, value_of),
+  shell.(fault, number, past, shell, stop, value_of),
   syntax.source.(of_file, piece, source),
   sys.os.(
     adds_own, close, is_regular, look, makes_own, message, near_end, open, read_all,
-    remove, tell, write_text
+    remove, tell, write_text,
   ),
   texts.(
     among, begins, behind, behind_blanks, cut, extent, full, octet, pair, pieces, seek,
-    swapped, text_of, view, whole, within
+    swapped, text_of, view, whole, within,
   ),
 )
 let env.package.run
 let env.package.texts
+
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
+
+let {pub} act : effect := (work, io)
+
+let {pub} runs : effect := (act, fail stop)
 
 // How many commands the list holds.
 let limit : ref shell -> u32 / work :=
@@ -168,21 +179,21 @@ let place_of : str -> u32 -> ref past -> option (u32, bool) / work :=
           | _         -> some (size - 1, false)
 
 // What the options ask for, and then it lists the commands, runs one again or edits them.
-let {pub} fc : u32 -> ref (vec string) -> mut shell -> () / run :=
+let {pub} fc : u32 -> ref (vec string) -> mut shell -> () / runs :=
   | before words s -> match options "lnrs0" "e" words s with
     | none -> ()
     | some (found, editor, at) ->
       choose before (view editor) (view found) (rest_of at words) s
 
 // The same as fc -l, as in zsh. POSIX knows no such command.
-let {pub} history : ref (vec string) -> mut shell -> () / run :=
+let {pub} history : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match options "nr0" "" words s with
     | none -> ()
     | some (found, _, at) ->
       let letters := "l${found}"
       choose 0 "" (view letters) (rest_of at words) s
 
-let choose : u32 -> str -> str -> vec string -> mut shell -> () / run :=
+let choose : u32 -> str -> str -> vec string -> mut shell -> () / runs :=
   | before editor letters words s ->
     let lists  := among letters 108
     let direct := among letters 115 ∨ decide_bool (editor = "-")
@@ -227,7 +238,7 @@ let choose : u32 -> str -> str -> vec string -> mut shell -> () / run :=
       | _ -> fault 1 "fc: no such command" s
 
 // Runs commands again, with another text in place of the first part that is like the old one.
-let again : u32 -> option (string, string) -> str -> mut shell -> () / run :=
+let again : u32 -> option (string, string) -> str -> mut shell -> () / runs :=
   | before part text s ->
     let text := cut text 0 (extent text - 1)
     let made := match part with
@@ -252,7 +263,7 @@ let again : u32 -> option (string, string) -> str -> mut shell -> () / run :=
       ) s
 
 // Runs what an editor makes of the commands.
-let edit : str -> str -> mut shell -> () / run :=
+let edit : str -> str -> mut shell -> () / runs :=
   | editor text s ->
     let start := expanded "\${TMPDIR:-/tmp}/fc.$$." s
     loop u32 0 with
@@ -273,12 +284,12 @@ let edit : str -> str -> mut shell -> () / run :=
                 remove (view path)
                 fault 1 "fc: ${path}: ${message why}" s
 
-let edit_file : str -> str -> mut shell -> () / run :=
+let edit_file : str -> str -> mut shell -> () / runs :=
   | editor path s ->
     let editor := match editor with
       | "" -> "\${FCEDIT:-ed}"
       | _  -> editor
-    let command := "${editor} ${quote path}"
+    let command := "${editor} ${requote path}"
     let over    := with attempt stop
       run.text (view command) s
     let made := run.open path s
@@ -293,7 +304,7 @@ let edit_file : str -> str -> mut shell -> () / run :=
       | _            -> ()
 
 // Runs commands of fc, which do not include another fc that does this.
-let repeat : (mut shell -> () / run) -> mut shell -> () / run :=
+let repeat : (mut shell -> () / runs) -> mut shell -> () / runs :=
   | body s ->
     s.past.held := ""
     match s.past.repeats with

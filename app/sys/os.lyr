@@ -1,15 +1,25 @@
 // What the shell asks of the system: files, processes and groups of them.
 //
 // A call that fails gives the number of the error, and message says what it means.
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
+)
 let env.deps.(c, c.(fcntl, lseek, sigaction, sigprocmask))
 let env.package.(
   rows.(
-    act, bool, bytes, cons, decide_bool, err, false, i32, i64, ignore, list, mut,
-    no_bytes, none, ok, option, pick, push, ref, result, slice, some, str, string, true,
-    u32, u64, u8, unsafe, vec
+    bool, bytes, cons, decide_bool, err, false, i32, i64, ignore, list, mut, no_bytes,
+    none, ok, option, pick, push, ref, result, slice, some, str, string, true, u32, u64,
+    u8, unsafe, vec,
   ),
   texts.(bytes_of, pieces, place_in, text_of),
 )
+
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
+
+let {pub} act : effect := (work, io)
 
 // Linux or macOS, which number some things in their own way.
 let {pub} choose : a -> a -> a :=

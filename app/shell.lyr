@@ -1,10 +1,14 @@
 // What a shell knows: its variables, parameters, options and the commands that it read.
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
+)
 let env.deps.c
 let env.package.(
   rows.(
-    act, book, bool, decide_bool, diverge, drop_name, effect, err, fail, false, get,
-    i32, ignore, mut, none, ok, option, push, ref, shared, some, state, str, string,
-    true, u32, u64, u8, unsafe, vec, work
+    book, bool, decide_bool, drop_name, err, false, get, i32, ignore, mut, none, ok,
+    option, push, ref, shared, some, str, string, true, u32, u64, u8, unsafe, vec,
   ),
   syntax.tree,
   syntax.tree.(command, empty_store),
@@ -12,19 +16,24 @@ let env.package.(
   sys.os.(bit, load, message, string_at, symbol, tell),
   texts.(
     between, code_at, extent, is_digit, is_name, pair, pieces, place_in, seek, trimmed,
-    view, whole
+    view, whole,
   ),
 )
 let env.package.rows
+
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
+
+let {pub} act : effect := (work, io)
 
 // Leaves every command that runs. The shell ends if it has to, and else only an
 // interactive one reads on.
 let {pub} stop := new (
   ends   : bool,
-  status : u32
+  status : u32,
 )
 
-let {pub} run : effect := (act, fail stop)
+let {pub} runs : effect := (act, fail stop)
 
 // What the code names often comes first: the checker walks over all fields in front of one.
 let {pub} shell := (
@@ -140,13 +149,13 @@ let {pub} variable := (
 // A variable that another value hides for a while.
 let {pub} kept := (
   name : string,
-  old  : option variable
+  old  : option variable,
 )
 
 // The descriptor and its copy, or -1 if it was closed.
 let {pub} saved := (
   fd   : i32,
-  copy : i32
+  copy : i32,
 )
 
 let {pub} job := (
@@ -165,7 +174,7 @@ let {pub} job := (
 
 let {pub} member := (
   pid   : i32,
-  state : state_of
+  state : state_of,
 )
 
 let {pub} state_of := (
@@ -255,19 +264,19 @@ let {pub} complain : string -> ref shell -> () / act :=
   | text s -> tell "${s.name}: ${text}\n"
 
 // Says why, and leaves the commands. A shell that nobody types into ends.
-let {pub} refuse : string -> mut shell -> a / run :=
+let {pub} refuse : string -> mut shell -> a / runs :=
   | text s ->
     complain text s
     give_up 2 s
 
-let {pub} give_up : u32 -> mut shell -> a / run :=
+let {pub} give_up : u32 -> mut shell -> a / runs :=
   | status s ->
     s.status := status
     let ends := ¬(has interactive s) ∨ s.rest.subshell
     fail (stop (ends := ends, status := status))
 
 // An error of a builtin, which ends a shell that nobody types into if the builtin is special.
-let {pub} fault : u32 -> string -> mut shell -> () / run :=
+let {pub} fault : u32 -> string -> mut shell -> () / runs :=
   | status text s ->
     complain text s
     match s.rest.special with
@@ -281,7 +290,7 @@ let {pub} is_deaf : u32 -> ref shell -> bool :=
   | signal s -> decide_bool (¬(s.signals.deaf & bit signal = 0))
 
 // Where to read and where to write.
-let {pub} new_pipe : mut shell -> (i32, i32) / run :=
+let {pub} new_pipe : mut shell -> (i32, i32) / runs :=
   | s -> match os.pipe () with
     | ok both -> both
     | err why -> refuse "no pipe: ${message why}" s
@@ -325,14 +334,14 @@ let {pub} is_fixed : str -> ref shell -> bool / work :=
     | none   -> false
 
 // Gives the variable a value. One that is read-only ends the command.
-let {pub} assign : str -> string -> mut shell -> () / run :=
+let {pub} assign : str -> string -> mut shell -> () / runs :=
   | name value s -> match rows.found name s.variables.names with
     | some at when at < vec.len s.variables.values ∧ s.variables.values[at].fixed ->
       refuse "${name}: the variable is read-only" s
     | at -> put_at at name value s
 
 // The same for a builtin, which an error ends as any other one of it does.
-let {pub} give : str -> string -> mut shell -> () / run :=
+let {pub} give : str -> string -> mut shell -> () / runs :=
   | name value s -> match (is_name name, is_fixed name s) with
     | (false, _) -> fault 2 "${name}: no name of a variable"     s
     | (_, true)  -> fault 2 "${name}: the variable is read-only" s
@@ -394,7 +403,7 @@ let {pub} mark : bool -> bool -> str -> mut shell -> () / work :=
     let v     := variable (
       value    := value,
       exported := shared ∨ exported,
-      fixed    := is_fixed ∨ fixed
+      fixed    := is_fixed ∨ fixed,
     )
     restore name (some v) s
 

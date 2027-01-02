@@ -1,9 +1,10 @@
 {
   description = "harpish の開発環境";
 
-  # Lyren は毎日変わるので、コミットで固定する(2027-01-01 の main)。
-  # 上げるときは、コミット ID を書き換えて `nix flake lock` を実行する。
-  inputs.lyren.url = "tarball+https://github.com/lyren-lang/lyren/archive/2b68f04acddb76b87b3536c943f3ecdaab74064a279dc2d2ca4a732233f7055b.tar.gz";
+  # Lyren は毎日変わるので、コミットで固定する(2027-01-02 の main)。
+  # 上げるときは、コミット ID を書き換えて `nix flake lock` を実行し、README.md の
+  # 「Lyren を上げるとき」を読む。
+  inputs.lyren.url = "tarball+https://github.com/lyren-lang/lyren/archive/c2900a7dcdae8b57e79f8f5f773f95ff7cec2c5538c051203b75ff4142081680.tar.gz";
 
   # POSIX テストの取り込み元(yash 2.62 の3コミット後)。上げ方は tests/posix/README.md。
   inputs.yash = {
@@ -28,12 +29,18 @@
           pkgs = nixpkgs.legacyPackages.${system};
           posix-tests = pkgs.callPackage ./nix/posix-tests.nix { src = yash; };
 
+          # Lyren は、大きいプログラムを部品ごとに組み立ててつなぐ。C の関数を呼ぶ部品は
+          # 断るので、通すように直す。わけは README.md の「Lyren を上げるとき」にある。
+          #
           # Mac では、Lyren の作ったプログラムが、起動してすぐ SIGPIPE を無視する設定に
           # 変える。Linux で C の関数を呼ぶプログラムは、変えない。シェルは、起動したとき
           # の設定を見分けて子に渡すので、Mac でも変えさせない。
           lyren-tools = lyren.packages.${system}.lyren.overrideAttrs (
             old:
-            nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+            {
+              patches = (old.patches or [ ]) ++ [ ./nix/lyren-c-apart.patch ];
+            }
+            // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
               postPatch = old.postPatch + ''
                 substituteInPlace coda/system/macos/start.lyr \
                   --replace-fail 'match cells.load4 b tables.sends with' \

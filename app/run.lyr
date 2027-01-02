@@ -1,43 +1,48 @@
 // How commands run: pipelines, redirections, programs, substitutions and whole scripts.
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
+)
 let env.package.(
   builtin.(
-    copy_all, each_word, join, kind_at, kind_of, number_of, quote, replacing, unknown
+    copy_all, each_word, join, kind_at, kind_of, number_of, requote, replacing, unknown,
   ),
   expand.(add_declaration, add_fields, all_fields, pattern_of, text_of, value_of),
   history.(note),
   job.(
     add_job, check, command_of, drop_traps, find_deaf, fire, go_behind, pid_of, set,
-    split, wait_front
+    split, wait_front,
   ),
   pattern.(matches),
   rows.(
-    act, attempt, bool, cons, decide_bool, diverge, err, fail, false, get, i32, ignore,
-    list, mem, mut, nil, no_bytes, no_names, none, nth, ok, option, pick, push, put,
-    ref, result, shared, some, state, str, string, true, u32, u8, vec, work
+    attempt, bool, cons, decide_bool, err, false, get, i32, ignore, list, mem, mut, nil,
+    no_bytes, no_names, none, nth, ok, option, pick, push, put, ref, result, shared,
+    some, str, string, true, u32, u8, vec,
   ),
   shell.(
     assign, breaking, complain, copy_of, exits, find, fresh, give_up, going_on, has,
     interactive, kept, lacks_path, member, new_pipe, no_clobber, no_log, reads_only,
-    refuse, restore, returning, run, running, saved, set_flag, shell, shows_input,
-    staying, stop, take_variable, traces
+    refuse, restore, returning, running, saved, set_flag, shell, shows_input, staying,
+    stop, take_variable, traces,
   ),
   syntax.source,
   syntax.source.(
-    drop_text, in_document, next_command, of_file, of_text, source, syntax_error
+    drop_text, in_document, next_command, of_file, of_text, source, syntax_error,
   ),
   syntax.tree,
   syntax.tree.(
     always, append_to, arithmetic, arm, arm_of, assignment, case_of, copy_input,
     definition, double, for_each, if_false, if_then, if_true, item, item_of, link,
     link_of, literal, parameter, part, read_from, read_write, redirect, redirect_of,
-    repeat, subshell, substitution, write_over, write_to
+    repeat, subshell, substitution, write_over, write_to,
   ),
   sys.os,
   sys.os.(
     allows, appends, arrived, both, breakable, close, close_hidden, copy_away,
-    copy_onto, die_of, ended, fork, is_directory, is_regular,
-    keep_from_programs, leave, look, makes, may, message, name_of, nobody, read_all,
-    reads, take, tell, wait, write, write_text, writes
+    copy_onto, die_of, ended, fork, is_directory, is_regular, keep_from_programs, leave,
+    look, makes, may, message, name_of, nobody, read_all, reads, take, tell, wait,
+    write, write_text, writes,
   ),
   texts.(begins, extent, full, pieces, seek, view, within),
 )
@@ -48,7 +53,14 @@ let env.package.pattern
 let env.package.shell
 let env.package.texts
 
-let items : ref (list item) -> mut shell -> () / run :=
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
+
+let {pub} act : effect := (work, io)
+
+let {pub} runs : effect := (act, fail stop)
+
+let items : ref (list item) -> mut shell -> () / runs :=
   | list s -> match list with
     | nil -> ()
     | cons (x, rest) ->
@@ -58,7 +70,7 @@ let items : ref (list item) -> mut shell -> () / run :=
         | staying -> items rest s
         | _       -> ()
 
-let one_item : ref item -> mut shell -> () / run :=
+let one_item : ref item -> mut shell -> () / runs :=
   | (item_of (links, behind, text)) s -> match behind with
     | false -> chain links (view text) true s
     | true  ->
@@ -90,7 +102,7 @@ let one_item : ref item -> mut shell -> () / run :=
             | false -> ()
 
 // Runs commands in a copy of the shell, and gives its number to the shell.
-let child : bool -> i32 -> (mut shell -> () / run) -> mut shell -> i32 / act :=
+let child : bool -> i32 -> (mut shell -> () / runs) -> mut shell -> i32 / act :=
   | front group body s ->
     let pid := split front group s
     match pid with
@@ -102,7 +114,7 @@ let child : bool -> i32 -> (mut shell -> () / run) -> mut shell -> i32 / act :=
     pid
 
 // Pipelines with && and || between them.
-let chain : ref (list link) -> str -> bool -> mut shell -> () / run :=
+let chain : ref (list link) -> str -> bool -> mut shell -> () / runs :=
   | links text is_first s -> match links with
     | nil -> ()
     | cons (link_of (runs, negated, commands), rest) ->
@@ -142,7 +154,7 @@ let stays : ref shell -> bool :=
     | _       -> false
 
 // What set -e asks for. Compound commands have tested their own commands.
-let may_exit : ref (list tree.command) -> mut shell -> () / run :=
+let may_exit : ref (list tree.command) -> mut shell -> () / runs :=
   | commands s ->
     let tests := match commands with
       | (cons (tree.compound (body, _, _), nil)) -> match body with
@@ -153,12 +165,12 @@ let may_exit : ref (list tree.command) -> mut shell -> () / run :=
       | true  -> test_exit s
       | false -> ()
 
-let test_exit : mut shell -> () / run :=
+let test_exit : mut shell -> () / runs :=
   | s when s.tested = 0 ∧ ¬(s.status = 0) ∧ has exits s = true ->
     fail (stop (ends := true, status := s.status))
   | _                                                          -> ()
 
-let pipeline : ref (list tree.command) -> str -> mut shell -> () / run :=
+let pipeline : ref (list tree.command) -> str -> mut shell -> () / runs :=
   | commands text s -> match commands with
     | (cons (one, nil)) -> command one s
     | commands ->
@@ -169,7 +181,7 @@ let pipeline : ref (list tree.command) -> str -> mut shell -> () / run :=
       )
 
 let piped :
-  ref (list tree.command) -> i32 -> mut (vec member) -> mut shell -> () / run :=
+  ref (list tree.command) -> i32 -> mut (vec member) -> mut shell -> () / runs :=
   | commands input members s -> match commands with
     | nil -> ()
     | cons (one, rest) ->
@@ -219,7 +231,7 @@ let piped :
 
 // Starts a program between two pipes, which gets no other ends of them.
 let started :
-  i32 -> i32 -> i32 -> ref tree.command -> mut (vec u8) -> mut shell -> member / run :=
+  i32 -> i32 -> i32 -> ref tree.command -> mut (vec u8) -> mut shell -> member / runs :=
   | input from to one data s ->
     let mark := vec.len s.saved
     put_on input 0 s
@@ -235,7 +247,7 @@ let started :
       | false -> member (pid := 0,               state := shell.over status)
 
 // Puts a descriptor in the place of another one until take_back.
-let put_on : i32 -> i32 -> mut shell -> () / run :=
+let put_on : i32 -> i32 -> mut shell -> () / runs :=
   | from to s when from < 0 -> ()
   | from to s ->
     save to false s
@@ -260,7 +272,7 @@ let {pub} close_down : result () stop -> mut shell -> () / act :=
 
 // Commands
 
-let command : ref tree.command -> mut shell -> () / run :=
+let command : ref tree.command -> mut shell -> () / runs :=
   | one s ->
     let last := s.rest.last
     s.rest.last := false
@@ -292,7 +304,7 @@ let command : ref tree.command -> mut shell -> () / run :=
             again over
 
 // The redirections, which an error in a word takes back.
-let guarded : ref (list redirect) -> bool -> u32 -> mut shell -> bool / run :=
+let guarded : ref (list redirect) -> bool -> u32 -> mut shell -> bool / runs :=
   | redirects stays mark s ->
     let made := with attempt stop
       redirected redirects stays s
@@ -307,7 +319,7 @@ let again : result () stop -> () / fail stop :=
     | ok _    -> ()
     | err why -> fail why
 
-let compound : ref tree.body -> mut shell -> () / run :=
+let compound : ref tree.body -> mut shell -> () / runs :=
   | body s -> match body with
     | tree.group list -> items list s
     | subshell list   -> wait_for (child true 0 (| s -> items list s) s) "(…)" s
@@ -377,13 +389,12 @@ let compound : ref tree.body -> mut shell -> () / run :=
               | false -> next rest
 
 let wait_for : i32 -> str -> mut shell -> () / act :=
-  | pid text s ->
-    (
-      s.status := wait_front (job.alone pid) text s;
-    )
+  | pid text s -> (
+    s.status := wait_front (job.alone pid) text s;
+  )
 
 // Whether the commands of a condition succeed, or none if they leave it.
-let holds : ref (list item) -> mut shell -> option bool / run :=
+let holds : ref (list item) -> mut shell -> option bool / runs :=
   | test s ->
     s.tested := s.tested + 1
     items test s
@@ -413,7 +424,7 @@ let next_round : mut shell -> bool / state :=
           s.leave := going_on (n - 1)
           false
 
-let fits : str -> ref (list (list part)) -> mut shell -> bool / run :=
+let fits : str -> ref (list (list part)) -> mut shell -> bool / runs :=
   | subject patterns s -> loop patterns with
     | nil -> false
     | (cons (word, rest)) ->
@@ -423,7 +434,7 @@ let fits : str -> ref (list (list part)) -> mut shell -> bool / run :=
         | false -> next rest
 
 // The body of the arm, and with ;& the next one, too.
-let fall : ref (list arm) -> mut shell -> () / run :=
+let fall : ref (list arm) -> mut shell -> () / runs :=
   | arms s -> match arms with
     | nil -> ()
     | cons (arm_of (_, body, falls), rest) ->
@@ -441,7 +452,7 @@ let fall : ref (list arm) -> mut shell -> () / run :=
 
 let simple :
   ref (list assignment) -> ref (list (list part)) -> ref (list redirect) -> bool ->
-    mut shell -> () / run :=
+    mut shell -> () / runs :=
   | assigned words redirects last s ->
     s.inside.inner := none
     let fields := mut (no_names ())
@@ -504,7 +515,7 @@ let is_declaring : ref (vec string) -> bool / work :=
 
 // Redirections without a command happen in a subshell, so nothing of them stays. The
 // assignments are made even if they fail.
-let nameless : ref (list assignment) -> ref (list redirect) -> mut shell -> () / run :=
+let nameless : ref (list assignment) -> ref (list redirect) -> mut shell -> () / runs :=
   | assigned redirects s ->
     let status := match redirects with
       | nil -> 0
@@ -533,7 +544,7 @@ let last_inner : ref shell -> u32 :=
     | some n -> n
     | none   -> 0
 
-let assign_all : ref (list assignment) -> mut shell -> () / run :=
+let assign_all : ref (list assignment) -> mut shell -> () / runs :=
   | assigned s -> match assigned with
     | nil -> ()
     | cons (tree.assign (name, value), rest) ->
@@ -542,14 +553,14 @@ let assign_all : ref (list assignment) -> mut shell -> () / run :=
       assign (view name) made s
       assign_all rest s
 
-let trace_assignment : str -> str -> mut shell -> () / run :=
-  | name value s when has traces s -> trace_text "${name}=${quote value}" s
+let trace_assignment : str -> str -> mut shell -> () / runs :=
+  | name value s when has traces s -> trace_text "${name}=${requote value}" s
   | _ _ _ -> ()
 
 // Redirections come before the assignments that only the command sees.
 let with_redirects :
   ref (list assignment) -> ref (list redirect) -> bool -> mut (vec string) ->
-    mut (vec kept) -> mut shell -> () / run :=
+    mut (vec kept) -> mut shell -> () / runs :=
   | assigned redirects last words old s ->
     let mark    := vec.len s.saved
     let special := s.rest.special
@@ -593,7 +604,7 @@ let keeps_redirects : ref (vec string) -> bool / work :=
 
 // Runs a command whose words are ready: a special builtin, a function, another builtin or a
 // program, in this order.
-let {pub} invoke : bool -> bool -> mut (vec string) -> mut shell -> () / run :=
+let {pub} invoke : bool -> bool -> mut (vec string) -> mut shell -> () / runs :=
   | functions last words s ->
     let number := number_of (nth 0 words)
     let kind   := kind_at number
@@ -611,7 +622,7 @@ let {pub} invoke : bool -> bool -> mut (vec string) -> mut shell -> () / run :=
         | false -> program last words s
       | _                 -> builtin.call number words s
 
-let call : rc tree.command -> mut (vec string) -> mut shell -> () / run :=
+let call : rc tree.command -> mut (vec string) -> mut shell -> () / runs :=
   | body words s ->
     let mine := mut (no_names ())
     copy_all 1 words mine
@@ -629,7 +640,7 @@ let call : rc tree.command -> mut (vec string) -> mut shell -> () / run :=
 
 // Programs
 
-let {pub} program : bool -> mut (vec string) -> mut shell -> () / run :=
+let {pub} program : bool -> mut (vec string) -> mut shell -> () / runs :=
   | last words s -> match last with
     | true -> execute words s
     // printf leaves fractions to the program of its name.
@@ -663,7 +674,7 @@ let spawn : ref (vec string) -> mut shell -> i32 / act :=
         os.spawn (view path) words around
 
 // Runs the program in place of the shell, or says why not and gives the status.
-let {pub} execute : mut (vec string) -> mut shell -> () / run :=
+let {pub} execute : mut (vec string) -> mut shell -> () / runs :=
   | words s ->
     let name := "${nth 0 words}"
     let path := match holds_slash (view name) with
@@ -704,7 +715,7 @@ let {pub} execute : mut (vec string) -> mut shell -> () / run :=
             status := match why with
               | 2  -> 127
               | 20 -> 127
-              | _  -> 126
+              | _  -> 126,
           )
         )
 
@@ -718,7 +729,7 @@ let ready : mut shell -> () / act :=
 // Substitutions
 
 // What the commands write, without the line feeds at the end.
-let {pub} output_of : str -> mut shell -> string / run :=
+let {pub} output_of : str -> mut shell -> string / runs :=
   | commands s ->
     let data   := mut (no_bytes ())
     let status := match output_here commands data s with
@@ -742,7 +753,7 @@ let {pub} output_of : str -> mut shell -> string / run :=
     texts.text_of (vec.view data)
 
 // The same for a single command that the shell can run itself. The answer is its status.
-let output_here : str -> mut (vec u8) -> mut shell -> option u32 / run :=
+let output_here : str -> mut (vec u8) -> mut shell -> option u32 / runs :=
   | commands data s ->
     let bodies    := vec.len s.store.bodies
     let documents := vec.len s.store.documents
@@ -761,11 +772,11 @@ let output_here : str -> mut (vec u8) -> mut shell -> option u32 / run :=
           some (
             cons (
               item_of (cons (link_of (_, false, cons (one, nil)), nil), false, _),
-              nil
+              nil,
             )
           )
         ),
-        ok none
+        ok none,
       ) -> match way_of one s with
         | 1 -> some (alone false one data s)
         | 2 -> some (output_there (some one) (| s -> command one s) data s)
@@ -774,11 +785,11 @@ let output_here : str -> mut (vec u8) -> mut shell -> option u32 / run :=
 
 // Runs the command of a subshell without a process. Of what it does, only its variables would
 // stay. What it writes goes into the vec. The answer is its status.
-let alone : bool -> ref tree.command -> mut (vec u8) -> mut shell -> u32 / run :=
+let alone : bool -> ref tree.command -> mut (vec u8) -> mut shell -> u32 / runs :=
   | parks one data s ->
     let hidden  := mut (vec.empty ())
     let catches := mem.replace s.inside.catches true
-    let parked  := mem.replace s.inside.parks parks
+    let parked  := mem.replace s.inside.parks   parks
     let status  := s.status
     let line    := s.line
     // The command around it runs traps, and stops for a Ctrl-C.
@@ -851,8 +862,8 @@ let opens_at_once : ref (list redirect) -> bool / act :=
 
 // The same in a process of its own.
 let output_there :
-  option (ref tree.command) -> (mut shell -> () / run) -> mut (vec u8) -> mut shell ->
-    u32 / run :=
+  option (ref tree.command) -> (mut shell -> () / runs) -> mut (vec u8) -> mut shell ->
+    u32 / runs :=
   | program body data s ->
     let (from, to) := new_pipe s
     let controls := s.controls
@@ -882,14 +893,14 @@ let output_there :
 
 // Traces
 
-let trace : ref (vec string) -> mut shell -> () / run :=
+let trace : ref (vec string) -> mut shell -> () / runs :=
   | words s when has traces s ->
     let quoted := mut (no_names ())
-    each_word 0 words (| word _ -> push (quote word) quoted) s
+    each_word 0 words (| word _ -> push (requote word) quoted) s
     trace_text (join " " quoted) s
   | _ _ -> ()
 
-let trace_text : string -> mut shell -> () / run :=
+let trace_text : string -> mut shell -> () / runs :=
   | text s when has traces s ->
     // The commands in it leave no traces.
     let flags := s.rest.flags
@@ -965,7 +976,7 @@ let {pub} holds_slash : str -> bool / diverge :=
 
 // Does all of them, from the left to the right. false says that one failed, with a message.
 // Unless they stay, take_back takes them back.
-let redirected : ref (list redirect) -> bool -> mut shell -> bool / run :=
+let redirected : ref (list redirect) -> bool -> mut shell -> bool / runs :=
   | redirects stays s -> loop redirects with
     | nil -> true
     | (cons (x, rest)) -> match redirect_one x stays s with
@@ -991,7 +1002,7 @@ let take_back : bool -> u32 -> mut shell -> () / act :=
       | none     -> ()
     | _                              -> ()
 
-let redirect_one : ref redirect -> bool -> mut shell -> bool / run :=
+let redirect_one : ref redirect -> bool -> mut shell -> bool / runs :=
   | (redirect_of (fd, kind, target)) stays s -> match kind with
     | tree.document number -> document fd number stays s
     | kind ->
@@ -1006,7 +1017,7 @@ let redirect_one : ref redirect -> bool -> mut shell -> bool / run :=
         | _          -> copied false fd (view word) stays s
 
 // Keeps a copy of what the descriptor was.
-let save : i32 -> bool -> mut shell -> () / run :=
+let save : i32 -> bool -> mut shell -> () / runs :=
   | fd stays s -> match stays with
     | true  -> ()
     | false ->
@@ -1016,7 +1027,7 @@ let save : i32 -> bool -> mut shell -> () / run :=
         | err why -> refuse "${fd}: ${message why}" s
       push (saved (fd := fd, copy := copy)) s.saved
 
-let opened : i32 -> os.way -> str -> bool -> mut shell -> bool / run :=
+let opened : i32 -> os.way -> str -> bool -> mut shell -> bool / runs :=
   | fd how path stays s ->
     save fd stays s
     let given := match s.signals.calm & s.signals.heard & 2 with
@@ -1048,7 +1059,7 @@ let moved : i32 -> i32 -> mut shell -> bool / act :=
         false
 
 // With set -C a file that is there stays as it is.
-let written : i32 -> str -> bool -> mut shell -> bool / run :=
+let written : i32 -> str -> bool -> mut shell -> bool / runs :=
   | fd path stays s -> match has no_clobber s with
     | false -> opened fd writes path stays s
     | true  -> match look true path with
@@ -1058,7 +1069,7 @@ let written : i32 -> str -> bool -> mut shell -> bool / run :=
         false
       | some _ -> opened fd writes path stays s
 
-let copied : bool -> i32 -> str -> bool -> mut shell -> bool / run :=
+let copied : bool -> i32 -> str -> bool -> mut shell -> bool / runs :=
   | reading fd word stays s -> match word with
     | "-"  ->
       save fd stays s
@@ -1083,7 +1094,7 @@ let copied : bool -> i32 -> str -> bool -> mut shell -> bool / run :=
               | err _ -> false
 
 // A text in a pipe. What does not fit there comes from a process of its own.
-let document : i32 -> u32 -> bool -> mut shell -> bool / run :=
+let document : i32 -> u32 -> bool -> mut shell -> bool / runs :=
   | fd number stays s ->
     let parts : rc (list part) := match number with
       | n when n < vec.len s.store.documents -> shared s.store.documents[n]
@@ -1109,7 +1120,7 @@ let document : i32 -> u32 -> bool -> mut shell -> bool / run :=
 
 // Whole scripts: files, the input, and the texts of eval, sh -c and traps
 
-let {pub} text : str -> mut shell -> () / run :=
+let {pub} text : str -> mut shell -> () / runs :=
   | commands s ->
     let line := s.line
     let from := mut (of_text commands line)
@@ -1119,7 +1130,7 @@ let {pub} text : str -> mut shell -> () / run :=
     )
 
 // Runs one complete command after another, and reads none before it has to.
-let {pub} all : mut source -> mut shell -> () / run :=
+let {pub} all : mut source -> mut shell -> () / runs :=
   | from s -> match step from s with
     | true  -> all from s
     // A script without commands has done its work.
@@ -1130,7 +1141,7 @@ let {pub} all : mut source -> mut shell -> () / run :=
       )
 
 // The same for one command. false is the end, or that a command leaves the script.
-let {pub} step : mut source -> mut shell -> bool / run :=
+let {pub} step : mut source -> mut shell -> bool / runs :=
   | from s ->
     let bodies    := vec.len s.store.bodies
     let documents := vec.len s.store.documents

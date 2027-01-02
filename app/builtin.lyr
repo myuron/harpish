@@ -1,32 +1,36 @@
 // The commands that the shell runs by itself, and the special ones among them.
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
+)
 let env.deps.c
 let env.package.(
   expand.(base_at, decimal, digits, sign_of),
   history.(fc, history, settle),
   job.(bg, check, control, fg, jobs, kill, times, trap_words, wait),
   rows.(
-    act, attempt, bool, bytes, cons, decide_bool, div, diverge, drop_name, err, fail,
-    false, get, i32, ignore, list, mem, mod, mut, nil, no_bytes, no_names, none, nth,
-    ok, option, pick, push, put, ref, some, str, string, take_at, true, u32, u64, u8,
-    unsafe, vec, work
+    attempt, bool, bytes, cons, decide_bool, div, drop_name, err, false, get, i32,
+    ignore, list, mem, mod, mut, nil, no_bytes, no_names, none, nth, ok, option, pick,
+    push, put, ref, some, str, string, take_at, true, u32, u64, u8, unsafe, vec,
   ),
   run.(execute, holds_slash, invoke, names_of, program, program_at, serves),
   shell.(
     breaking, by_letter, by_name, complain, fault, find, forget, give, give_up,
     going_on, has, interactive, is_fixed, lacks_path, monitors, names_in_order, number,
-    returning, run, separators, set_flag, shell, staying, stop, value_of
+    returning, separators, set_flag, shell, staying, stop, value_of,
   ),
   syntax.source,
   syntax.source.(is_reserved, of_file),
   sys.os,
   sys.os.(
     await, can_seek, choose, close, file, go, is_directory, is_terminal, load, look,
-    may, message, read_line, read_some, release, room, store, write_text
+    may, message, read_line, read_some, release, room, store, write_text,
   ),
   texts.(
     add, add_char, among, begins, between, builder, bytes_of, char_at, code_at, content,
     cut, digit_value, escaped, extent, fresh, full, in_name, is_digit, is_name, octet,
-    pair, pieces, seek, stands, swapped, text_of, trimmed, view, within
+    pair, pieces, seek, stands, swapped, text_of, trimmed, view, within,
   ),
 )
 let env.package.expand
@@ -36,13 +40,20 @@ let env.package.run
 let env.package.shell
 let env.package.texts
 
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
+
+let {pub} act : effect := (work, io)
+
+let {pub} runs : effect := (act, fail stop)
+
 // Runs the builtin with its words, of which the first one is its name.
-let {pub} call : u32 -> ref (vec string) -> mut shell -> () / run :=
-  | number words s ->
+let {pub} call : u32 -> ref (vec string) -> mut shell -> () / runs :=
+  | index words s ->
     let before := s.status
     s.rest.standard := false
     s.status := 0
-    match number with
+    match index with
       // :
       | 1  -> ()
       // true
@@ -95,9 +106,9 @@ let {pub} call : u32 -> ref (vec string) -> mut shell -> () / run :=
       | 38 -> fc before words s
       // history
       | 39 -> history words s
-      | _  -> special_one number before words s
+      | _  -> special_one index before words s
 
-let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
+let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / runs :=
   | number before words s -> match number with
     // export
     | 8  -> mark words s
@@ -156,7 +167,7 @@ let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
       s.status := before
       dot words s
 
-let exec : ref (vec string) -> mut shell -> () / run :=
+let exec : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     let from := first_operand words
     match from < vec.len words with
@@ -175,7 +186,7 @@ let exec : ref (vec string) -> mut shell -> () / run :=
           | err why -> give_up why.status s
 
 // How many loops a break or a continue leaves, and 0 outside of all of them.
-let depth : ref (vec string) -> mut shell -> u32 / run :=
+let depth : ref (vec string) -> mut shell -> u32 / runs :=
   | words s ->
     let n := count_of (first_operand words) 1 words s
     match n with
@@ -186,7 +197,7 @@ let depth : ref (vec string) -> mut shell -> u32 / run :=
       | _                  -> s.loops
 
 // Runs the commands of a file here.
-let dot : ref (vec string) -> mut shell -> () / run :=
+let dot : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     let at := first_operand words
     match at < vec.len words with
@@ -205,7 +216,7 @@ let dot : ref (vec string) -> mut shell -> () / run :=
             | some fd -> run_file (of_file fd) s
 
 // Runs the commands of a file in the shell itself, and closes it.
-let {pub} run_file : source.source -> mut shell -> () / run :=
+let {pub} run_file : source.source -> mut shell -> () / runs :=
   | from s ->
     let from := mut from
     let line := s.line
@@ -227,7 +238,7 @@ let {pub} run_file : source.source -> mut shell -> () / run :=
 // What builtins share
 
 // -b, which yash has for built-ins alone, makes no difference here.
-let run_plain : ref (vec string) -> mut shell -> () / run :=
+let run_plain : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match options "bpvV" "" words s with
     | none -> ()
     | some (found, _, from) ->
@@ -242,7 +253,7 @@ let run_plain : ref (vec string) -> mut shell -> () / run :=
           | _ -> invoke false false rest s
 
 // Whether the names stand for commands. The shell looks them up again each time.
-let hash : ref (vec string) -> mut shell -> () / run :=
+let hash : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     s.rest.places := rows.fresh ()
     match options "r" "" words s with
@@ -255,10 +266,10 @@ let hash : ref (vec string) -> mut shell -> () / run :=
         )
       ) s
 
-let types : ref (vec string) -> mut shell -> () / run :=
+let types : ref (vec string) -> mut shell -> () / runs :=
   | words s -> each_word (first_operand words) words (describe true) s
 
-let describe : bool -> str -> mut shell -> () / run :=
+let describe : bool -> str -> mut shell -> () / runs :=
   | long name s -> match (meaning long name s, long) with
     | (some text, _) -> say text s
     | (none, true)   -> fault 1 "${name}: no such command" s
@@ -280,7 +291,7 @@ let meaning : bool -> str -> ref shell -> option string / act :=
     match (get name s.aliases, is_reserved name, kind, get name s.functions) with
       | (some text, _, _, _) -> match long with
         | true  -> some "${name}: an alias for ${text}\n"
-        | false -> some "alias ${name}=${quote (view text)}\n"
+        | false -> some "alias ${name}=${requote (view text)}\n"
       | (_, true, _, _)    -> told long name "a reserved word"    name
       | (_, _, special, _) -> told long name "a special built-in" name
       | (_, _, _, some _)  -> told long name "a function"         name
@@ -299,7 +310,7 @@ let told : bool -> str -> str -> str -> option string / act :=
     | false -> some "${short}\n"
 
 // export and readonly.
-let mark : ref (vec string) -> mut shell -> () / run :=
+let mark : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match options "p" "" words s with
     | none -> ()
     | some (_, _, at) ->
@@ -312,7 +323,7 @@ let mark : ref (vec string) -> mut shell -> () / run :=
           names_of (¬fixed) fixed names s
           each_word 0 names (| word s -> show "${name} " word s) s
 
-let mark_one : bool -> str -> mut shell -> () / run :=
+let mark_one : bool -> str -> mut shell -> () / runs :=
   | fixed word s ->
     let (key, value) := match pair word with
       | some (name, value) -> (name, some value)
@@ -328,23 +339,23 @@ let mark_one : bool -> str -> mut shell -> () / run :=
 // Variables without a value only show what they are.
 let show : string -> str -> mut shell -> () / act :=
   | start name s -> match (find name s, view start) with
-    | (some value, _) -> say "${start}${name}=${quote (view value)}\n" s
+    | (some value, _) -> say "${start}${name}=${requote (view value)}\n" s
     | (_, "")         -> ()
     | _               -> say "${start}${name}\n" s
 
-let unset : ref (vec string) -> mut shell -> () / run :=
+let unset : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match options "fv" "" words s with
     | none -> ()
     | some (found, _, at) ->
       each_word at words (| name s -> unset_one (holds "f" found) name s) s
 
-let unset_one : bool -> str -> mut shell -> () / run :=
+let unset_one : bool -> str -> mut shell -> () / runs :=
   | functions name s -> match (functions, is_fixed name s) with
     | (true, _) -> ignore (drop_name name s.functions)
     | (_, true) -> fault 1 "unset: ${name}: the variable is read-only" s
     | _         -> forget name s
 
-let set : ref (vec string) -> mut shell -> () / run :=
+let set : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match vec.len words with
     | 1 ->
       let names := mut (no_names ())
@@ -361,7 +372,7 @@ let set : ref (vec string) -> mut shell -> () / run :=
 // Takes the options of set, or of the shell itself at its start. The answer is where the
 // operands begin, and whether a "--" says so.
 let {pub} flags :
-  bool -> u32 -> ref (vec string) -> mut shell -> option (u32, bool) / run :=
+  bool -> u32 -> ref (vec string) -> mut shell -> option (u32, bool) / runs :=
   | starting i words s when i < vec.len words ->
     let word := nth i words
     let c    := code_at word 0
@@ -378,7 +389,7 @@ let {pub} flags :
 // The letters of one word. An o takes its name from the next word.
 let each_flag :
   bool -> bool -> str -> u32 -> u32 -> ref (vec string) -> mut shell ->
-    option u32 / run :=
+    option u32 / runs :=
   | starting on word k i words s when k < extent word ->
     let letter := between word k (k + 1)
     let c      := code_at word k
@@ -420,7 +431,7 @@ let turn : u32 -> bool -> mut shell -> () / act :=
       | true  -> control on s
       | false -> ()
 
-let alias : ref (vec string) -> mut shell -> () / run :=
+let alias : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     let names := mut (rest_of (first_operand words) words)
     match vec.len names with
@@ -428,18 +439,18 @@ let alias : ref (vec string) -> mut shell -> () / run :=
       | _ -> ()
     each_word 0 names alias_one s
 
-let alias_one : str -> mut shell -> () / run :=
+let alias_one : str -> mut shell -> () / runs :=
   | word s -> match pair word with
     | some (name, value) when full name -> put (view name) value s.aliases
     | _ ->
       let known := match get word s.aliases with
-        | some text -> "${word}=${quote (view text)}\n"
+        | some text -> "${word}=${requote (view text)}\n"
         | none      -> ""
       match view known with
         | "" -> fault 1 "alias: ${word}: no such alias" s
         | _  -> say known s
 
-let unalias : ref (vec string) -> mut shell -> () / run :=
+let unalias : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match options "a" "" words s with
     | none -> ()
     | some (found, _, at) -> match holds "a" found with
@@ -463,7 +474,7 @@ let physical : ref string -> bool / diverge :=
       | 76 -> next (i + 1, false)
       | _  -> next (i + 1, so_far)
 
-let pwd : ref (vec string) -> mut shell -> () / run :=
+let pwd : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match options "LP" "" words s with
     | none -> ()
     | some (found, _, _) ->
@@ -486,7 +497,7 @@ let {pub} logical : ref shell -> option string / act :=
         some path
       | _ -> os.here ()
 
-let cd : ref (vec string) -> mut shell -> () / run :=
+let cd : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match options "LPe" "" words s with
     | none -> ()
     | some (found, _, at) ->
@@ -526,7 +537,7 @@ let on_path : str -> ref shell -> (string, bool) / act :=
               | some f when is_directory f -> (here, full place)
               | _                          -> next rest
 
-let enter : bool -> str -> bool -> mut shell -> () / run :=
+let enter : bool -> str -> bool -> mut shell -> () / runs :=
   | real path shows s ->
     let old := match find "PWD" s with
       | some old -> old
@@ -582,7 +593,7 @@ let clean : string -> list string -> option string / act :=
 
 // The bits of new files that umask takes away
 
-let umask : ref (vec string) -> mut shell -> () / run :=
+let umask : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match options "S" "" words s with
     | none -> ()
     | some (found, _, at) ->
@@ -642,7 +653,7 @@ let symbols : str -> u32 -> option u32 / diverge :=
                 | 43 -> (rights | change)
                 | 45 -> rights & (change ^ 511)
                 | _  -> (rights & (who ^ 511) | change),
-              after
+              after,
             )
           | _                          -> (rights, i)
       match code_at data i with
@@ -678,7 +689,7 @@ let phrases :
   str :=
   "core file, 512 bytes    data segment, KiB       file size, 512 bytes    open files              stack size, KiB         processor time, seconds address space, KiB      "
 
-let ulimit : ref (vec string) -> mut shell -> () / run :=
+let ulimit : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match options "HSacdfnstv" "" words s with
     | none -> ()
     | some (found, _, at) ->
@@ -698,7 +709,7 @@ let ulimit : ref (vec string) -> mut shell -> () / run :=
         | _         -> limit 2 found (nth at words) s
 
 // Shows one limit, or sets it if there is a new one.
-let limit : u32 -> ref string -> str -> mut shell -> () / run :=
+let limit : u32 -> ref string -> str -> mut shell -> () / runs :=
   | i found wanted s ->
     let number := i32 ((code_at (choose "4217309" "4218305") i) & 15)
     let unit   := match i with
@@ -807,7 +818,8 @@ let {pub} say : string -> mut shell -> () / act :=
 
 // Does something for each of the words from a place on.
 let {pub} each_word :
-  u32 -> ref (vec string) -> (str -> mut shell -> () / run) -> mut shell -> () / run :=
+  u32 -> ref (vec string) -> (str -> mut shell -> () / runs) -> mut shell ->
+    () / runs :=
   | i words act s when i < vec.len words ->
     act (nth i words) s
     each_word (i + 1) words act s
@@ -818,7 +830,7 @@ let {pub} each_word :
 // that are allowed, with a 0 if a word such as -5 is an operand, and the second one the letter
 // that takes an operand.
 let {pub} options :
-  str -> str -> ref (vec string) -> mut shell -> option (string, string, u32) / run :=
+  str -> str -> ref (vec string) -> mut shell -> option (string, string, u32) / runs :=
   | allowed taking words s ->
     let empty   : string := ""
     let nothing : string := ""
@@ -871,7 +883,7 @@ let {pub} rest_of : u32 -> ref (vec string) -> vec string / work :=
     mem.replace into (no_names ())
 
 // The number that stands at the place, or the usual one.
-let count_of : u32 -> u32 -> ref (vec string) -> mut shell -> u32 / run :=
+let count_of : u32 -> u32 -> ref (vec string) -> mut shell -> u32 / runs :=
   | at usual words s -> match at < vec.len words with
     | true  -> match shell.number (nth at words) with
       | some n -> n
@@ -881,7 +893,7 @@ let count_of : u32 -> u32 -> ref (vec string) -> mut shell -> u32 / run :=
     | false -> usual
 
 // The text in quotes if the shell would else read it in another way.
-let {pub} quote : str -> string / work :=
+let {pub} requote : str -> string / work :=
   | text -> match text with
     | ""   -> "''"
     | text ->
@@ -912,7 +924,7 @@ let {pub} join : str -> ref (vec string) -> string / work :=
 
 // The builtins that write and read: echo, printf, test and [, read and getopts.
 
-let {pub} echo : ref (vec string) -> mut shell -> () / run :=
+let {pub} echo : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match nth 1 words with
     | "-n" -> say (join " " (rest_of 2 words)) s
     | _    -> say "${join " " (rest_of 1 words)}\n" s
@@ -927,7 +939,7 @@ let printing := (
   passes := false,
 )
 
-let {pub} printf : ref (vec string) -> mut shell -> () / run :=
+let {pub} printf : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     let at := first_operand words
     match at < vec.len words with
@@ -1011,7 +1023,7 @@ let operand : ref (vec string) -> mut printing -> string / work :=
   | _ _ -> ""
 
 let convert :
-  str -> u32 -> ref (vec string) -> mut printing -> mut shell -> u32 / run :=
+  str -> u32 -> ref (vec string) -> mut printing -> mut shell -> u32 / runs :=
   | format i words p s ->
     let shape := mut (shape ())
     let i     := loop i with
@@ -1085,7 +1097,7 @@ let convert :
 // A number in the format or the operand that a * takes.
 let size_at :
   str -> u32 -> ref (vec string) -> mut printing -> mut shell ->
-    (bool, u32, u32) / run :=
+    (bool, u32, u32) / runs :=
   | format i words p s -> match code_at format i with
     | 42 ->
       let (minus, n) := whole_or_char true words p s
@@ -1097,7 +1109,7 @@ let size_at :
 // The number of an operand, without its sign, and whether that is a minus. One that is too
 // large becomes the largest one.
 let whole_or_char :
-  bool -> ref (vec string) -> mut printing -> mut shell -> (bool, u64) / run :=
+  bool -> ref (vec string) -> mut printing -> mut shell -> (bool, u64) / runs :=
   | signed words p s ->
     let text := operand words p
     let (c, size) := char_at (view text) 0
@@ -1196,7 +1208,7 @@ let put_number : u32 -> bool -> u64 -> ref shape -> mut printing -> () / work :=
 
 // Conditions: test and [
 
-let {pub} test : ref (vec string) -> mut shell -> () / run :=
+let {pub} test : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     let end := match nth 0 words with
       | "[" -> match nth (vec.len words - 1) words with
@@ -1269,7 +1281,7 @@ let one : mut u32 -> u32 -> ref (vec string) -> bool / act :=
     let (size, found) := match sign b with
       | by when is_binary by = true ∧ ¬(by = 0x2d61) ∧ ¬(by = 0x2d6f) ∧ i + 2 < to -> (
         u32 3,
-        binary by a c
+        binary by a c,
       )
       | _ -> match a with
         | "!" ->
@@ -1394,7 +1406,7 @@ let newer : str -> str -> option bool / act :=
 
 // Lines of the input
 
-let {pub} read : ref (vec string) -> mut shell -> () / run :=
+let {pub} read : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     let (found, given, at) := match options "r" "d" words s with
       | some found -> found
@@ -1439,7 +1451,7 @@ let {pub} read : ref (vec string) -> mut shell -> () / run :=
           | _                -> ()
 
 // Takes bytes up to the delimiter, and none behind it. false says that the input ended.
-let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / run :=
+let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / runs :=
   | raw until data s ->
     let many := (raw ∨ decide_bool (until = 10)) ∧ can_seek 0
     loop () with
@@ -1541,7 +1553,7 @@ let value_in : u32 -> u32 -> bool -> str -> string / work :=
 
 // The options of a script, one for each call
 
-let {pub} getopts : ref (vec string) -> mut shell -> () / run :=
+let {pub} getopts : ref (vec string) -> mut shell -> () / runs :=
   | words s when nth 1 words = "--" -> getopts (rest_of 1 words) s
   | words s when 2 < vec.len words  ->
     let text  := value_of "OPTIND" s
@@ -1560,7 +1572,7 @@ let {pub} getopts : ref (vec string) -> mut shell -> () / run :=
       | text -> one_option text index given words s
   | _ s -> fault 2 "getopts: too few operands" s
 
-let over : u32 -> ref (vec string) -> mut shell -> () / run :=
+let over : u32 -> ref (vec string) -> mut shell -> () / runs :=
   | index words s ->
     answer "?" none index 0 words s
     (
@@ -1568,7 +1580,7 @@ let over : u32 -> ref (vec string) -> mut shell -> () / run :=
     )
 
 let answer :
-  str -> option string -> u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
+  str -> option string -> u32 -> u32 -> ref (vec string) -> mut shell -> () / runs :=
   | found value index at words s ->
     give (nth 2 words) "${found}" s
     match value with
@@ -1580,7 +1592,7 @@ let answer :
     )
 
 let one_option :
-  str -> u32 -> ref (vec string) -> ref (vec string) -> mut shell -> () / run :=
+  str -> u32 -> ref (vec string) -> ref (vec string) -> mut shell -> () / runs :=
   | text index given words s ->
     let at := match s.rest.option_at with
       | 0 -> u32 1
