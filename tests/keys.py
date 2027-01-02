@@ -3,7 +3,7 @@
 
     tests/keys.py [シェル]
 
-シェルを擬似端末で動かし、打ったあとの行を履歴のファイルで見る。POSIX は行の編集の動きを
+シェルを擬似端末で動かし、打ったあとの行を履歴のファイルで見る。Tab で補う動きも、ここで調べる。POSIX は行の編集の動きを
 決めていないので、yash のテストにはない。走っている途中の Ctrl-C も、そこにはない。
 """
 
@@ -61,6 +61,67 @@ CASES = [
      [": " + "0123456789" * 20 + "X" + "0123456789" * 20]),
 ]
 
+# Tab で補うときに、いるディレクトリにあるもの。/ で終わる名前はディレクトリ。
+FILES = [
+    "alpha.txt", "alpine.c", "uniq.txt", "foo bar", "foo baz", "it's", "$dol", "-dash", "~home",
+    "日本語.txt", "new\nline", "esc\x1b[31m", ".hidden", "plain", "run me", "sub dir/one file",
+    "src/main.lyr", "tools/harptool1", "tools/harptool2", "tools/harpnotes", "many/",
+]
+PROGRAMS = ["run me", "tools/harptool1", "tools/harptool2"]
+STRANGE = [b"bad\xffbyte"]
+
+# 名前、打つキー(行ごと)、履歴に残るはずの行。PATH には、標準のものに tools が加わる。
+TAB = "\t"
+COMPLETIONS = [
+    ("ファイル名", [": uni" + TAB + "x"], [": uniq.txt x"]),
+    ("共通の所まで", [": al" + TAB + "ine.c"], [": alpine.c"]),
+    ("一覧のあと、順に入る", [": al" + TAB * 4], [": alpine.c"]),
+    ("一覧のあと、最後の次は最初", [": al" + TAB * 5], [": alpha.txt"]),
+    ("ディレクトリ", [": src" + TAB + TAB + "x"], [": src/main.lyr x"]),
+    ("自分で付けた / と空白は、いらなければ消える", [": src" + TAB, ": src" + TAB + ";:",
+     ": src" + TAB + "/x", ": uni" + TAB + " x", ": uni" + TAB + "|:"],
+     [": src", ": src;:", ": src/x", ": uniq.txt x", ": uniq.txt|:"]),
+    ("空白のある名前", [": foo" + TAB + "r"], [": foo\\ bar"]),
+    ("引用符の中", [': "foo' + TAB + 'r"', ": 'sub" + TAB + "on" + TAB + "x"],
+     [': "foo bar"', ": 'sub dir/one file' x"]),
+    ("記号のある名前", [": it" + TAB + "x", ": 'it" + TAB + "x", ": \\$" + TAB + "x", ": '$" + TAB + "x"],
+     [": it\\'s x", ": 'it'\\''s' x", ": \\$dol x", ": '$dol' x"]),
+    ("~ と - で始まる名前", [": ./~" + TAB + "x", ": \\~" + TAB + "x", ": -d" + TAB + "x"],
+     [": ./~home x", ": \\~home x", ": -dash x"]),
+    ("日本語の名前", [": 日" + TAB + "x"], [": 日本語.txt x"]),
+    ("端末を乱す文字のある名前", [": new" + TAB + "x", ": es" + TAB + "x", ': "es' + TAB + "x", ": ba" + TAB + "x"],
+     [": new$'\\n'line x", ": esc$'\\033'\\[31m x", ": \"esc\"$'\\033'\"[31m\" x", ": bad$'\\377'byte x"]),
+    ("補った名前の続きを補う", [": new$'\\n'li" + TAB + "x"], [": new$'\\n'line x"]),
+    ("隠しファイルは、. を打ったときだけ", [": ." + TAB + "x", ": ./.h" + TAB + "x"],
+     [": .hidden x", ": ./.hidden x"]),
+    ("~ と変数", [": ~/.harpish_h" + TAB + "x", ": $HOME/.harpish_h" + TAB + "x",
+     ': "${HOME}/.harpish_h' + TAB + "x", "d=src", ": $d/m" + TAB + "x", ": $d" + TAB + "x"],
+     [": ~/.harpish_history x", ": $HOME/.harpish_history x", ': "${HOME}/.harpish_history" x',
+      "d=src", ": $d/main.lyr x", ": $d/x"]),
+    ("カーソルが単語の途中や手前にある", [": uni y" + LEFT * 2 + TAB + "x", ": uni" + LEFT * 2 + TAB + "x"],
+     [": uniq.txt x y", ": uniq.txt x"]),
+    ("コマンド名", ["harpt" + TAB + "1", ":;hist" + TAB, ": | harpt" + TAB + "2", ": && { harpt" + TAB + "1;}",
+     "if harpt" + TAB + "1;then :;fi", "a=1 harpt" + TAB + "1", ">/dev/null harpt" + TAB + "1",
+     ': "$(harpt' + TAB + '1)"', ": `harpt" + TAB + "1`"],
+     ["harptool1", ":;history", ": | harptool2", ": && { harptool1;}", "if harptool1;then :;fi",
+      "a=1 harptool1", ">/dev/null harptool1", ': "$(harptool1)"', ": `harptool1`"]),
+    ("関数とエイリアス", ["myfunction() { :; }; alias myalias=:", "myf" + TAB, "mya" + TAB],
+     ["myfunction() { :; }; alias myalias=:", "myfunction", "myalias"]),
+    ("/ のあるコマンドは、走らせられるものだけ", ["./p" + TAB, "./r" + TAB, "tools/harp" + TAB + "1"],
+     ["./p", "./run\\ me", "tools/harptool1"]),
+    ("リダイレクトと代入", [": <uni" + TAB, "a=uni" + TAB, ": 2>/dev/null uni" + TAB],
+     [": <uniq.txt", "a=uniq.txt", ": 2>/dev/null uniq.txt"]),
+    ("続きの行", ["for i in 1", "do harpt" + TAB + "1", ": uni" + TAB, "don" + TAB],
+     ["for i in 1\n\tdo harptool1\n\t: uniq.txt\n\tdone"]),
+    ("続きの行に残る引用符", [': "', "uni" + TAB, '"'], [': "\n\tuni\n\t"']),
+    ("ヒアドキュメント", ["{ cat <<E", "don't uni" + TAB, "E", ": uni" + TAB, "}"],
+     ["{ cat <<E\n\tdon't uni\n\tE\n\t: uniq.txt\n\t}"]),
+    ("行の頭の Tab は、タブを入れる", [": '", TAB + "a'"], [": '\n\t\ta'"]),
+    ("コメントの中では補わない", [": # uni" + TAB], [": # uni"]),
+    ("Ctrl-R のあとに補う", [": zz", "\x12zz" + TAB + " uni" + TAB + "x"], [": zz", ": zz uniq.txt x"]),
+    ("貼り付けた文字はキーではない", ["\x1b[200~: a\tuni\t\r  : b\x1b[201~" + "c"], [": a\tuni\t\n\t  : bc"]),
+]
+
 # 1回の Ctrl-C で止まるはずのループ。前もって打つ行と、ループの中身。
 LOOPS = [
     ("$(…) の中の小数の printf", "", 'x=$(printf "%.1f" 1)'),
@@ -79,10 +140,12 @@ LOOPS = [
 
 
 class Terminal:
-    def __init__(self, shell, home, **more):
+    def __init__(self, shell, home, place=None, **more):
         self.seen = b""
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            if place:
+                os.chdir(place)
             around = {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm", "PS1": "$ "}
             os.execve(shell, [shell], {**around, **more})
 
@@ -129,8 +192,8 @@ def start(shell, home, before=BEFORE, **more):
     return path, Terminal(shell, home, **more)
 
 
-def edited(shell, home, lines):
-    path, terminal = start(shell, home)
+def edited(shell, home, lines, **more):
+    path, terminal = start(shell, home, **more)
     terminal.ready()
     for line in lines:
         data = line if isinstance(line, bytes) else line.encode()
@@ -243,6 +306,60 @@ def others(shell, home):
     terminal.status()
 
 
+def fill(place):
+    for name in [*FILES, *STRANGE]:
+        path = os.path.join(os.fsencode(place), os.fsencode(name))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not path.endswith(b"/"):
+            # Mac のファイルシステムは、文字にならないバイトを名前に入れさせない。
+            try:
+                open(path, "w").close()
+            except OSError:
+                STRANGE.clear()
+    for name in PROGRAMS:
+        os.chmod(os.path.join(place, name), 0o755)
+    for i in range(101):
+        open(os.path.join(place, "many", f"file{i}"), "w").close()
+    return {"place": place, "PATH": f"{place}/tools:{os.environ['PATH']}"}
+
+
+# Tab で出る一覧。
+def lists(shell, home, more):
+    _, terminal = start(shell, home, **more)
+    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("4H", 12, 40, 0, 0))
+    terminal.ready()
+
+    # 途中でも書き直すので、終わりのほかに、出るはずのものも待つ。
+    def typed(keys, end, part=b""):
+        terminal.type(keys)
+        terminal.read(lambda seen: seen.endswith(end) and part in seen)
+        return terminal.seen
+
+    seen = typed(": al\t", b"alp \x1b[8G")
+    yield "1回目の Tab は、共通の所まで補う", b"\x07" not in seen and b"alpha" not in seen, seen
+    seen = typed("\t", b"\x1b[1A\x1b[8G")
+    yield "2回目の Tab で一覧を出す", b"\x07" in seen and b"alp\r\nalpha.txt  alpine.c" in seen, seen
+    seen = typed("x", b"\x1b[9G")
+    yield "打っている間、一覧は残る", b"alpx\r\nalpha.txt  alpine.c" in seen, seen
+    seen = typed("\x15: zzz\t", b"zzz \x1b[8G")
+    yield "候補がないと、音だけ鳴らす", seen.count(b"\x07") == 1, seen
+    seen = typed("\x15: \t", b"\x1b[5G")
+    good = all(x in seen for x in [b"esc$'\\033'\\[31m", b"sub\\ dir/", b"run\\ me*", "日本語.txt".encode()])
+    yield "一覧の印と、端末を乱す文字", good and b"\x1b[31m" not in seen and b".hidden" not in seen, seen
+    typed("\x15: many/f\t", b"\x1b[14G")
+    seen = typed("\t", b"\x1b[14G", b"show")
+    yield "多いときは、先にきく", b"show all 101 names?" in seen and b"file100" not in seen, seen
+    seen = typed("n", b"\x1b[14G")
+    yield "n なら、出さない", b"file100" not in seen and b"show" not in seen, seen
+    typed("\t", b"\x1b[14G", b"show")
+    seen = typed("y", b"\x1b[14G", b"file99")
+    yield "窓より長い一覧は、行の上に出す", b"\r\n\r\x1b[J$ : many/file " in seen, seen
+    typed("\x15: $(: >ran)`: >ran`\t", b"\x1b[22G")
+    yield "打ったコマンドを走らせない", not os.path.exists(os.path.join(more["place"], "ran")), None
+    terminal.type("\x15\x04")
+    terminal.status()
+
+
 # Ctrl-C は、どの瞬間に押しても効くはずなので、ずらしながら何回も押す。
 def interrupts(shell, home):
     for name, before, body in LOOPS:
@@ -278,6 +395,16 @@ def main():
                 (x if isinstance(x, bytes) else x.encode()) + b"\n" for x in expected
             )
             results.append((name, found == wanted and status is not None, (found, status)))
+        with tempfile.TemporaryDirectory() as place:
+            more = fill(place)
+            for name, lines, expected in COMPLETIONS:
+                if not STRANGE:
+                    lines = [x for x in lines if not x.startswith(": ba")]
+                    expected = [x for x in expected if not x.startswith(": bad")]
+                found, status = edited(shell, home, lines, **more)
+                wanted = "".join(x + "\n" for x in expected).encode()
+                results.append((f"Tab: {name}", found == wanted and status is not None, (found, wanted)))
+            results += lists(shell, home, more)
         results += others(shell, home)
         results += interrupts(shell, home)
     for name, good, found in results:
