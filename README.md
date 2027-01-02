@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/icon.png" alt="harpish のアイコン。貝殻と一つになった竪琴" width="160">
+  <img src="assets/icon.png" alt="Harpish のアイコン。貝殻と一つになった竪琴" width="160">
 </p>
 
-# harpish
+<h1 align="center">Harpish</h1>
 
 [Lyren](https://github.com/lyren-lang/lyren) だけで書いた、POSIX に忠実なシェルです。Linux(x86-64)と macOS(Apple silicon)で動きます。
 
@@ -82,7 +82,7 @@ POSIX テストの結果の読み方は [tests/posix/README.md](tests/posix/READ
 
 ### 大きさの上限
 
-C の関数を呼ぶ Lyren のプログラムは、全体を1つの単位として組み立てるので、今の Lyren では大きさに上限があります。harpish はその約99%を使っています。越えると、`Separate compilation failed` や `limit steps` というエラーになります。コードを足すときは、次のことが効きます。
+C の関数を呼ぶ Lyren のプログラムは、全体を1つの単位として組み立てるので、今の Lyren では大きさに上限があります。Harpish はその約99%を使っています。越えると、`Separate compilation failed` や `limit steps` というエラーになります。コードを足すときは、次のことが効きます。
 
 - シェルの状態 `shell` の項目は、コードによく出るものほど前に置く。後ろの項目ほど、型の検査に手間がかかる。
 - ファイルを細かく分けない。import にも大きさがかかる。
