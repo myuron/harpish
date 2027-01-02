@@ -13,6 +13,7 @@ import pty
 import re
 import select
 import signal
+import socket
 import struct
 import sys
 import tempfile
@@ -176,6 +177,9 @@ LOOPS = [
     ("リダイレクト", "", ": >/dev/null"),
     ("開けないリダイレクト", "", "true 2>/dev/null </dev/null/none"),
     ("ディレクトリへのリダイレクト", "", "true 2>/dev/null >/"),
+    # 装置と同じ道を通って、開くのに失敗する。Ctrl-C が届いた印は、失敗しても残らなければならない。
+    ("ソケットへのリダイレクト", "", "true 2>/dev/null <~/socket"),
+    ("相手のいない FIFO へのリダイレクト", "mkfifo ~/fifo", ": <~/fifo"),
     # 開いている間に当たりやすいように、たくさん並べる。
     ("$(…) の中のリダイレクト", "", "x=$(/bin/cat" + " </dev/null" * 50 + ")"),
 ]
@@ -439,6 +443,8 @@ def ran(place):
 
 # Ctrl-C は、どの瞬間に押しても効くはずなので、ずらしながら何回も押す。
 def interrupts(shell, home):
+    with socket.socket(socket.AF_UNIX) as one:
+        one.bind(os.path.join(home, "socket"))
     for name, before, body in LOOPS:
         _, terminal = start(shell, home)
         terminal.ready()
