@@ -327,6 +327,19 @@ let main : () -> () / act :=
     typed
       "p() { fc -s q; }; q() { p; }\nq 2>/dev/null || echo none\nq 2>/dev/null || echo ends"
       "none\nnone\n" wrong
+    // history shows the last 16 commands, as fc -l does
+    typed
+      "i=0; while [ $i -lt 9 ]; do i=$((i + 1)); done\n: 2\n: 3\n: 4\n: 5\n: 6\n: 7\n: 8\n: 9\n: 10\n: 11\n: 12\n: 13\n: 14\n: 15\n: 16\n: 17\n: 18\n: 19\nhistory | sed -n '1p;$p'\nhistory 18\nhistory -2\nhistory 3 4\nhistory -nr 3 4"
+      "4\t: 4\n19\t: 19\n18\t: 18\n19\t: 19\n20\thistory | sed -n '1p;$p'\n20\thistory | sed -n '1p;$p'\n21\thistory 18\n3\t: 3\n4\t: 4\n\t: 4\n\t: 3\n"
+      wrong
+    // history only shows
+    typed
+      "echo a\nfor i in \"-s echo\" \"-e : 1\" -l nope; do history $i 2>/dev/null; echo $?; done"
+      "a\n2\n2\n2\n1\n" wrong
+    // history gives way to a function and an alias
+    typed
+      "history() { echo mine; }\nhistory\nunset -f history\nalias history=\"echo too\"\nhistory"
+      "mine\ntoo\n" wrong
     // keeps as many commands as HISTSIZE says
     typed
       "HISTSIZE=2\necho a\necho b\nfc -l\nHISTSIZE=0\nfc -l"
