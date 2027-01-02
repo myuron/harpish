@@ -1,4 +1,6 @@
-<img src="assets/icon.png" alt="harpish のアイコン。貝殻と一つになった竪琴" width="160">
+<p align="center">
+  <img src="assets/icon.png" alt="harpish のアイコン。貝殻と一つになった竪琴" width="160">
+</p>
 
 # harpish
 
