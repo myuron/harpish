@@ -271,31 +271,22 @@ let describe : bool -> str -> mut shell -> () / run :=
 
 let meaning : bool -> str -> ref shell -> option string / act :=
   | long name s ->
-    let alias := match get name s.aliases with
-      | some text -> some "${text}"
-      | none      -> none
-    let known := match get name s.functions with
-      | some _ -> true
-      | none   -> false
     let kind  := kind_of name
     let found := match holds_slash name with
       | false -> program_at name s
-      | true  -> match serves 1 name with
-        | false -> none
-        | true  -> match begins "/" name with
-          | true  -> some "${name}"
-          | false -> match os.here () with
-            | some here -> some "${here}/${name}"
-            | none      -> some "${name}"
-    match (alias, is_reserved name, kind) with
-      | (some text, _, _) -> match long with
+      | true  -> match (serves 1 name, begins "/" name, os.here ()) with
+        | (false, _, _)         -> none
+        | (_, false, some here) -> some "${here}/${name}"
+        | _                     -> some "${name}"
+    match (get name s.aliases, is_reserved name, kind, get name s.functions) with
+      | (some text, _, _, _) -> match long with
         | true  -> some "${name}: an alias for ${text}\n"
         | false -> some "alias ${name}=${quote (view text)}\n"
-      | (_, true, _)    -> told long name "a reserved word"    name
-      | (_, _, special) -> told long name "a special built-in" name
-      | _ when known    -> told long name "a function"         name
-      | (_, _, regular) -> told long name "a built-in"         name
-      | (_, _, kind)    -> match found with
+      | (_, true, _, _)    -> told long name "a reserved word"    name
+      | (_, _, special, _) -> told long name "a special built-in" name
+      | (_, _, _, some _)  -> told long name "a function"         name
+      | (_, _, regular, _) -> told long name "a built-in"         name
+      | (_, _, kind, _)    -> match found with
         | none -> none
         | some path -> match kind with
           | replacing ->

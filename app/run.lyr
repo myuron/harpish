@@ -1,6 +1,8 @@
 // How commands run: pipelines, redirections, programs, substitutions and whole scripts.
 let env.package.(
-  builtin.(copy_all, join, kind_at, kind_of, number_of, quote, replacing, unknown),
+  builtin.(
+    copy_all, each_word, join, kind_at, kind_of, number_of, quote, replacing, unknown
+  ),
   expand.(add_declaration, add_fields, all_fields, pattern_of, text_of, value_of),
   history.(note),
   job.(
@@ -499,13 +501,9 @@ let is_declaring : ref (vec string) -> bool / work :=
   | words -> match vec.len words with
     | 0 -> false
     | n ->
-      let plain := match nth 0 words with
-        | "command" -> true
-        | _         -> decide_bool (n = 1)
-      match nth (n - 1) words with
-        | "export"   -> plain
-        | "readonly" -> plain
-        | _          -> false
+      let plain := decide_bool (n = 1 ∨ nth 0 words = "command")
+      let last  := nth (n - 1) words
+      plain ∧ decide_bool (last = "export" ∨ last = "readonly")
 
 // Redirections without a command happen in a subshell, so nothing of them stays. The
 // assignments are made even if they fail.
@@ -806,16 +804,12 @@ let alone : bool -> ref tree.command -> mut (vec u8) -> mut shell -> u32 / run :
 let way_of : ref tree.command -> mut shell -> u32 / act :=
   | one s -> match one with
     | tree.simple (nil, cons (cons (literal name, nil), words), redirects, _) ->
-      let good := match (number_of (view name), get (view name) s.functions) with
-        | (0, none) -> opens_at_once redirects
+      let way := match (number_of (view name), get (view name) s.functions) with
+        | (0, none) -> pick (opens_at_once redirects) 2 0
         | (n, none) when 29 < n ∧ n < 37 -> match redirects with
-          | nil -> remembers (view name) s
-          | _   -> false
-        | _                              -> false
-      let way := match (good, number_of (view name)) with
-        | (false, _) -> 0
-        | (_, 0)     -> 2
-        | _          -> 1
+          | nil -> pick (remembers (view name) s) 1 0
+          | _   -> 0
+        | _                              -> 0
       loop words with
         | nil -> way
         | (cons (word, rest)) -> match holds_commands word with
@@ -892,11 +886,7 @@ let output_there :
 let trace : ref (vec string) -> mut shell -> () / run :=
   | words s when has traces s ->
     let quoted := mut (no_names ())
-    loop 0 with
-      | i when i < vec.len words ->
-        push (quote (nth i words)) quoted
-        next (i + 1)
-      | _                        -> ()
+    each_word 0 words (| word _ -> push (quote word) quoted) s
     trace_text (join " " quoted) s
   | _ _ -> ()
 
