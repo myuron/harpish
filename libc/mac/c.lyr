@@ -321,6 +321,13 @@ let {pub} sigwait : u64 -> u64 -> i32 / unsafe := foreign (
   failure    := "infallible",
 )
 
+let {pub} setlogmask : i32 -> i32 / unsafe := foreign (
+  symbol     := "setlogmask",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible",
+)
+
 let {pub} getpwnam : u64 -> u64 / unsafe := foreign (
   symbol     := "getpwnam",
   target     := "aarch64-macos",
