@@ -97,9 +97,10 @@ let {pub} can_seek : i32 -> bool / io :=
     decide_bool (0 ≤ at)
 
 // Puts the next line with the byte at its end into the vec and takes no byte behind it, since a
-// command may read on from there. false is the end of the file.
-let {pub} read_line : bool -> u8 -> i32 -> mut (vec u8) -> bool / act :=
-  | many end fd into -> match many with
+// command may read on from there. false is the end of the file. Where a line never ends, one of
+// the signals of the set ends this with the error 4. It has arrived then.
+let {pub} read_line : bool -> u8 -> u64 -> i32 -> mut (vec u8) -> result bool u32 / act :=
+  | many end set fd into -> match many with
     | true  -> loop false with
       | found ->
         let at    := room 4096
@@ -115,37 +116,56 @@ let {pub} read_line : bool -> u8 -> i32 -> mut (vec u8) -> bool / act :=
         gather at taken into
         release at
         match count with
-          | 0               -> found
-          | _ when feed = 0 -> next true
+          | 0               -> ok found
+          | _ when feed = 0 -> match set with
+            | 0 -> next true
+            | _ -> match arrived () & set with
+              | 0 -> next true
+              | _ -> err 4
           | _ ->
             let back := i64 (taken & 0xffff) - i64 (count & 0xffff)
             let _    := with unsafe
               lseek fd back 1
-            true
+            ok true
     | false -> loop false with
       | found -> match read_some fd 1 into with
         | ok 1  -> match 0 < vec.len into with
-          | true when into[vec.len into - 1] = end -> true
+          | true when into[vec.len into - 1] = end -> ok true
           | _                                      -> next true
         | err 4 -> next found
-        | _     -> found
+        | _     -> ok found
 
 // Writes all bytes, or gives the error that stopped it.
 let {pub} write : i32 -> bytes -> result () u32 / act :=
-  | fd data -> with unsafe
+  | fd data -> written false 0 fd data
+
+// The same. If breaks is true, INT, which is caught, ends a wait for room with the error 4. The
+// signal has arrived then. The set has the signals that are blocked, and INT or not.
+let written : bool -> u64 -> i32 -> bytes -> result () u32 / act :=
+  | breaks blocked fd data -> with unsafe
+    let set := blocked & 0xfffffffffffffffd
+    // A pipe that has room takes so much without a wait.
+    let most  := choose (u64 4096) 512
     let at    := copied data
     let given := loop (at, u64 (slice.len data)) with
       | (_, 0)     -> ok ()
-      | (at, left) ->
-        let count := with unsafe
-          c.write fd at left
-        match count < 0 with
-          | false -> next (at + size_of count, left - size_of count)
-          | true  ->
-            let cause := errno ()
-            match cause with
-              | 4 -> next (at, left)
-              | _ -> err cause
+      | (at, left) -> match breaks ∧ await_this true fd set with
+        | true  -> err 4
+        | false ->
+          let count := with unsafe
+            c.write fd at (pick (breaks ∧ most < left) most left)
+          match count < 0 with
+            | false -> match breaks ∧ most < left with
+              // While there is room, await_this does not see the signal.
+              | true  -> match arrived () & 2 with
+                | 0 -> next (at + size_of count, left - size_of count)
+                | _ -> err 4
+              | false -> next (at + size_of count, left - size_of count)
+            | true  ->
+              let cause := errno ()
+              match cause with
+                | 4 -> next (at, left)
+                | _ -> err cause
     release at
     given
 
@@ -155,9 +175,20 @@ let {pub} write_text : i32 -> str -> result () u32 / act :=
     bytes_of text data
     write fd (vec.view data)
 
+// Writes to a place that may have no room, until INT comes, which is caught. The set has the
+// signals that are blocked.
+let {pub} write_or_break : u64 -> i32 -> str -> result () u32 / act :=
+  | set fd text ->
+    let data := mut (no_bytes ())
+    bytes_of text data
+    written true set fd (vec.view data)
+
 // Writes to the error stream.
 let {pub} tell : string -> () / act :=
-  | text -> ignore (write_text 2 (string.view text))
+  | text -> match handler_of 2 with
+    | 0 -> ignore (write_text 2 (string.view text))
+    | 1 -> ignore (write_text 2 (string.view text))
+    | _ -> ignore (write_or_break (blocked ()) 2 (string.view text))
 
 // The home directory of a user.
 let {pub} home_of : str -> option string / act :=
@@ -656,15 +687,30 @@ let {pub} breakable : way -> str -> result i32 u32 / act :=
 // blocked. The answer is whether a signal came instead, which is among the arrived ones
 // then, if it has a command.
 let {pub} await : i32 -> u64 -> bool / act :=
-  | fd set when 0 ≤ fd ∧ fd < 1024 -> with unsafe
+  | fd set -> await_this false fd set
+
+// The same, or until the descriptor has room for something to write.
+let await_this : bool -> i32 -> u64 -> bool / act :=
+  | for_room fd set when 0 ≤ fd ∧ fd < 1024 -> with unsafe
     let at := blank ()
     store (at + u64 (fd >> 6) * 8) (u64 1 << u64 (fd & 63))
     store (at + 128) set
-    let given := c.pselect (fd + 1) at 0 0 0 (at + 128)
+    let given := c.pselect (fd + 1) (pick for_room 0 at) (pick for_room at 0) 0 0 (at + 128)
     let why   := errno ()
     release at
     given < 0 ∧ decide_bool (why = 4)
-  | _ _ -> false
+  | _ _ _ -> false
+
+// Whether the descriptor has room for something to write.
+let {pub} has_room : i32 -> bool / act :=
+  | fd when 0 ≤ fd ∧ fd < 1024 -> with unsafe
+    let at := blank ()
+    store (at + u64 (fd >> 6) * 8) (u64 1 << u64 (fd & 63))
+    // The zeros behind the set say not to wait.
+    let given := c.pselect (fd + 1) 0 at 0 (at + 128) 0
+    release at
+    0 < given
+  | _ -> true
 
 let {pub} child_signal : () -> u32 / io :=
   | () -> choose (u32 17) 20

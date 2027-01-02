@@ -391,7 +391,10 @@ let {pub} fire : u32 -> mut shell -> () / runs :=
     // An interactive shell leaves what it does.
     | none -> match signal with
       | 2 ->
-        tell "\n"
+        // The error stream may be what the command waited for.
+        match os.has_room 2 with
+          | true  -> tell "\n"
+          | false -> ()
         s.status := 386
         fail (stop (ends := false, status := 386))
       | _ -> ()

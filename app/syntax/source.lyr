@@ -200,7 +200,9 @@ let more : mut source -> bool / act :=
           | _  -> ignore (write_text 2 (view prompt))
         match s.breaks with
           | true  -> read_plain s.fd line
-          | false -> read_line s.seeks 10 s.fd line
+          | false -> match read_line s.seeks 10 0 s.fd line with
+            | ok got -> got
+            | err _  -> false
     s.cut := s.breaks ∧ 0 < (arrived ()) & 2
     match got ∧ ¬s.cut with
       | true  ->
