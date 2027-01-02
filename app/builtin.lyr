@@ -24,7 +24,7 @@ let env.package.(
   talk.(echo, getopts, printf, test),
   texts.(
     among, begins, between, bytes_of, char_at, code_at, cut, in_name, is_digit, is_name,
-    octet, pair, pieces, seek, stands, swapped, view, within
+    octet, pair, pieces, stands, swapped, view, within
   ),
 )
 let env.package.pattern
@@ -231,7 +231,7 @@ let run_plain : ref (vec string) -> mut shell -> () / run :=
       let long  := holds "V" found
       s.standard := holds "p" found
       match short ∨ long with
-        | true  -> each_word 0 rest (| name s -> describe long name s) s
+        | true  -> each_word 0 rest (describe long) s
         | false -> match vec.len rest with
           | 0 -> ()
           | _ -> invoke false false rest s
@@ -254,8 +254,7 @@ let hash : ref (vec string) -> mut shell -> () / run :=
       ) s
 
 let types : ref (vec string) -> mut shell -> () / run :=
-  | words s ->
-    each_word (first_operand words) words (| name s -> describe true name s) s
+  | words s -> each_word (first_operand words) words (describe true) s
 
 let describe : bool -> str -> mut shell -> () / run :=
   | long name s -> match (meaning long name s, long) with
@@ -312,7 +311,7 @@ let mark : ref (vec string) -> mut shell -> () / run :=
       let name  := nth 0 words
       let fixed := decide_bool (name = "readonly")
       match at < vec.len words with
-        | true  -> each_word at words (| word s -> mark_one fixed word s) s
+        | true  -> each_word at words (mark_one fixed) s
         | false ->
           let names := mut (no_names ())
           names_of (¬fixed) fixed names s
@@ -430,13 +429,11 @@ let turn : u32 -> bool -> mut shell -> () / act :=
 
 let alias : ref (vec string) -> mut shell -> () / run :=
   | words s ->
-    let at := first_operand words
-    match at < vec.len words with
-      | true  -> each_word at words (| word s -> alias_one word s) s
-      | false ->
-        let names := mut (no_names ())
-        copy_all 0 s.aliases.names names
-        each_word 0 names (| word s -> alias_one word s) s
+    let names := mut (rest_of (first_operand words) words)
+    match vec.len names with
+      | 0 -> copy_all 0 s.aliases.names names
+      | _ -> ()
+    each_word 0 names alias_one s
 
 let alias_one : str -> mut shell -> () / run :=
   | word s -> match pair word with
