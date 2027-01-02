@@ -30,7 +30,7 @@
           posix-tests = pkgs.callPackage ./nix/posix-tests.nix { src = yash; };
 
           # Lyren は、大きいプログラムを部品ごとに組み立ててつなぐ。C の関数を呼ぶ部品は
-          # 断るので、通すように直す。わけは README.md の「大きさの上限」にある。
+          # 断るので、通すように直す。わけは README.md の「Lyren を上げるとき」にある。
           #
           # Mac では、Lyren の作ったプログラムが、起動してすぐ SIGPIPE を無視する設定に
           # 変える。Linux で C の関数を呼ぶプログラムは、変えない。シェルは、起動したとき

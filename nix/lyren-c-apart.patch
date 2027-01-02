@@ -11,7 +11,7 @@ index 8b238bbd..b117ae1e 100644
        | 0    -> unsupported e missing_import at
        | body -> (
 diff --git a/lyren/coda/link/read.lyr b/lyren/coda/link/read.lyr
-index 74afca49..023311f9 100644
+index 74afca49..3be769e4 100644
 --- a/lyren/coda/link/read.lyr
 +++ b/lyren/coda/link/read.lyr
 @@ -363,7 +363,7 @@ let intern_import_scan :
@@ -23,21 +23,34 @@ index 74afca49..023311f9 100644
          | true  -> i
          | false ->
            intern_import_scan st inp gname okind s1 s2 rval toff tlen (i + 1) cnt
-@@ -397,6 +397,32 @@ let intern_import_scan :
+@@ -392,11 +392,49 @@ let intern_import_scan :
+               let _ := mark_str_used st s1;
+               mark_str_used st s2
+             )
++            | 4 -> (
++              let _ := mark_str_used st s1;
++              mark_str_used st s2
++            )
+             | _ -> 0;
+           cnt
          )
      )
  
 +// Each object has names of its own for the functions of C that it calls. So two rows are
 +// one function of C if the symbol is the same. The checker sees one module at a time, and
-+// two modules that disagree on the types of a symbol end here.
++// two modules that disagree on the types of a symbol end here. The runtime keeps its own
++// rows, as write of macOS, whose types can differ from those of the program.
 +let same_import :
 +  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 +  | st inp r gname okind s1 s2 toff tlen -> match true with
++    | _ when lnk_load4 st r = gname -> true
 +    | _ when opposite (lnk_load4 st (r + 4) = okind) -> false
-+    | _ when opposite (names_c okind)                -> lnk_load4 st r = gname
-+    | _ when opposite (lnk_load4 st (r + 8) = s1)    -> false
-+    | _ when opposite (lnk_load4 st (r + 12) = s2)   -> false
-+    | _ when same_tail st inp r toff tlen            -> true
++    | _ when opposite (names_c okind)                -> false
++    | _ when of_runtime st gname            -> false
++    | _ when of_runtime st (lnk_load4 st r) -> false
++    | _ when opposite (lnk_load4 st (r + 8) = s1)  -> false
++    | _ when opposite (lnk_load4 st (r + 12) = s2) -> false
++    | _ when same_tail st inp r toff tlen          -> true
 +    | _ -> lnk_fail "coda_link: two signatures for one function of C" = 0
 +
 +// A symbol of C, alone or with its framework.
@@ -46,6 +59,10 @@ index 74afca49..023311f9 100644
 +    | 0 -> true
 +    | 4 -> true
 +    | _ -> false
++
++// Names of the runtime start with rt_.
++let of_runtime : bytes -> u32 -> bool :=
++  | st gname -> gstr_starts3 st gname 114 116 95
 +
 +// Whether the types and all else behind the symbol agree.
 +let same_tail : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
