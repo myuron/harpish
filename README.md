@@ -135,7 +135,7 @@ C の関数を呼ぶ値を、ファイルのいちばん外側に `let` で置�
 Lyren は、C の関数を呼ぶプログラムを分けて組み立てることを断ります。Harpish は `nix/lyren-c-apart.patch` で2か所を直して使います。
 
 - `lyren/coda/c_imports.lyr`: 断っている1行を消す。
-- `lyren/coda/link/read.lyr`: いくつものファイルが呼ぶ同じ C の関数を、1つにまとめる。まとめないと、`unsupported size` で止まる。同じ関数の型がファイルで食い違えば、`two signatures for one function of C` で止まる。Mac の Lyren が自分で使う関数は、まとめない。
+- `lyren/coda/link/read.lyr`: いくつものファイルが呼ぶ同じ C の関数を、1つにまとめる。まとめないと、`unsupported size` で止まる。同じ関数の型が機械の上で食い違えば、`two signatures for one function of C` で止まる。Mac の Lyren が自分で使う関数は、まとめない。
 
 `flake.nix` のコミットを書き換えたら、次の順で確かめます。
 
