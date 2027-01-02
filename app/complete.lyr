@@ -394,10 +394,10 @@ let commands_in : str -> u32 -> ref known -> mut scan -> () / act :=
           let here := decide_bool (c = 60 ∧ octet text (s.at + 1) = 60)
           s.at := behind_operator text s.at
           match octet text s.at with
-            | 92 -> (
+            | 92 when octet text (s.at + 1) = 10 -> (
               s.murky := true;
             )
-            | _  -> ()
+            | _                                  -> ()
           match here with
             | false -> next (first, true)
             | true  ->
@@ -418,7 +418,8 @@ let commands_in : str -> u32 -> ref known -> mut scan -> () / act :=
           let from := s.at
           let more := word text close how known s
           // The ) behind a pattern looks like the end of $( ).
-          match how < 1 ∧ decide_bool (cut text from s.at = "case") with
+          let is_case := decide_bool (cut text from s.at = "case")
+          match how < 1 ∧ 0 < close ∧ is_case with
             | true  -> (
               s.murky := true;
             )
@@ -623,15 +624,18 @@ let word : str -> u32 -> u32 -> ref known -> mut scan -> bool / act :=
             step s
             next (quote, sure, assigned)
 
+let is_all_digits : str -> bool / diverge :=
+  | text -> loop 0 with
+    | i when is_digit (octet text i) -> next (i + 1)
+    | i -> decide_bool (i = extent text)
+
 // Whether a command may come behind a word that stood where one may.
 let goes_on : str -> u32 -> bool -> bool / diverge :=
   | raw c assigned ->
-    let digits := loop 0 with
-      | i when is_digit (octet raw i) -> next (i + 1)
-      | i -> i
+    let digits := is_all_digits raw
     match raw with
-      | _ when assigned -> true
-      | _ when among "<>" c ∧ decide_bool (digits = extent raw) -> true
+      | _ when assigned              -> true
+      | _ when among "<>" c ∧ digits -> true
       | "if"    -> true
       | "then"  -> true
       | "else"  -> true
@@ -675,7 +679,11 @@ let expansion :
             s.at := match seek 125 at text with
               | some i -> i + 1
               | none   -> extent text
-            s.murky := true
+            // ${1} and ${@} are as easy as a name.
+            let inner  := cut text (at + 2) (s.at - 1)
+            let simple := is_all_digits inner
+              ∨ (extent inner < 2 ∧ among "@*#?-$!" (octet inner 0))
+            s.murky := s.murky ∨ ¬simple
             // The cursor may be at the end of one that is still open.
             match octet text (s.at - 1) with
               | 125 -> ()
