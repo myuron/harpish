@@ -210,11 +210,11 @@ let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / act :
         )
       | false -> refresh s
     // No script asks for so many jobs that ended.
-    match (4096 < vec.len s.jobs, place_over 0 s) with
-      | (true, true) ->
+    match (4096 < vec.len s.jobs, state_at 0 s) with
+      | (true, over _) ->
         let _ := take_at 0 s.jobs
         ()
-      | _            -> ()
+      | _              -> ()
     let number := next_of false s
     let group  := match s.controls with
       | true  -> group
@@ -231,12 +231,6 @@ let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / act :
       )
     ) s.jobs
     number
-
-let place_over : u32 -> ref shell -> bool / work :=
-  | i s when i < vec.len s.jobs -> match state_of_all s.jobs[i].members with
-    | over _ -> true
-    | _      -> false
-  | _ _ -> false
 
 // One more than the greatest number, or the greatest age, of a job.
 let next_of : bool -> ref shell -> u32 / work :=
@@ -759,7 +753,7 @@ let {pub} kill : ref (vec string) -> mut shell -> () / run :=
     let word := nth 1 words
     match word with
       | "-l" -> match 2 < vec.len words with
-        | true  -> each_word 2 words (| word s -> name_signal word s) s
+        | true  -> each_word 2 words name_signal s
         | false -> loop 1 with
           | n -> match name_of n with
             | some name ->
@@ -785,12 +779,10 @@ let name_signal : str -> mut shell -> () / run :=
 
 let send_all : str -> u32 -> ref (vec string) -> mut shell -> () / run :=
   | name from words s ->
-    let signal := match name with
-      | "0"  -> some 0
-      | name -> signal_of name
-    let from := match words with
-      | words when from < vec.len words ∧ nth from words = "--" -> from + 1
-      | _                                                       -> from
+    let signal := signal_of name
+    let from   := match nth from words with
+      | "--" -> from + 1
+      | _    -> from
     match signal with
       | some signal when from < vec.len words ->
         each_word from words (| word s -> send (i32 (signal & 127)) word s) s
@@ -822,9 +814,11 @@ let to_number : bool -> i32 -> str -> result i32 u32 / act :=
     | none   -> err 3
     | some n ->
       let pid := i32 (n & 0x7fffffff)
-      match to_group with
-        | true  -> os.send signal (0 - pid)
-        | false -> os.send signal pid
+      os.send signal (
+        match to_group with
+          | true  -> 0 - pid
+          | false -> pid
+      )
 
 let {pub} trap_words : ref (vec string) -> mut shell -> () / run :=
   | words s ->

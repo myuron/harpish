@@ -16,12 +16,17 @@ POSIX が必須としないもののうち、行の編集(矢印キーや Ctrl-R
 対話で打ったコマンドは `~/.harpish_history` に残り、次に起動したときも使えます。
 
 ```sh
-fc -l              # 最近の16件を番号つきで出す
+history            # 最近の16件を番号つきで出す。fc -l と同じ
+history 20         # 20番から最後まで出す
+history -20        # 最後の20件を出す
+history 1          # 覚えているものを全部出す
 fc -s              # 直前のコマンドをもう一度走らせる
 fc -s old=new make # make で始まる最後のコマンドを、old を new に変えて走らせる
 fc 10 12           # 10番から12番をエディタ($FCEDIT、なければ ed)で直して走らせる
 alias r='fc -s'    # こうしておくと、r や r make でもう一度走らせられる
 ```
+
+`history` は POSIX にないコマンドで、zsh と同じく `fc -l` の別名です。`fc -l` の `-n`(番号なし)と `-r`(逆順)も使えます。同じ名前の関数かエイリアスを作ると、そちらが動きます。
 
 | 変数など | 働き | 標準 |
 | --- | --- | --- |
@@ -57,7 +62,7 @@ POSIX テストの結果の読み方は [tests/posix/README.md](tests/posix/READ
 | `app/expand.lyr`、`pattern.lyr` | 単語の展開と計算、パターン |
 | `app/job.lyr` | 子プロセス、ジョブ、シグナルと、そのコマンド |
 | `app/builtin.lyr`、`talk.lyr` | 組み込みコマンド。`talk.lyr` は `echo`、`printf`、`test`、`read`、`getopts` |
-| `app/history.lyr` | 履歴と `fc` |
+| `app/history.lyr` | 履歴と、`fc`、`history` |
 | `app/shell.lyr` | シェルの状態 |
 | `app/texts.lyr`、`rows.lyr` | 文字列と、並びや表 |
 | `app/sys/` | C ライブラリの呼び出し。Lyren とシステムの間にあるのは `c.lyr` だけ |

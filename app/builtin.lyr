@@ -1,7 +1,7 @@
 // The commands that the shell runs by itself, and the special ones among them.
 let env.package.(
   expand.(digits),
-  history.(fc, settle),
+  history.(fc, history, settle),
   job.(bg, control, fg, jobs, kill, times, trap_words, wait),
   rows.(
     act, attempt, bool, bytes, cons, decide_bool, div, diverge, drop_name, err, fail,
@@ -24,7 +24,7 @@ let env.package.(
   talk.(echo, getopts, printf, test),
   texts.(
     among, begins, between, bytes_of, char_at, code_at, cut, in_name, is_digit, is_name,
-    octet, pair, pieces, seek, stands, swapped, view, within
+    octet, pair, pieces, stands, swapped, view, within
   ),
 )
 let env.package.pattern
@@ -89,6 +89,8 @@ let {pub} call : u32 -> ref (vec string) -> mut shell -> () / run :=
       | 14 -> trap_words words s
       // fc
       | 38 -> fc before words s
+      // history
+      | 39 -> history words s
       | _  -> special_one number before words s
 
 let special_one : u32 -> u32 -> ref (vec string) -> mut shell -> () / run :=
@@ -231,7 +233,7 @@ let run_plain : ref (vec string) -> mut shell -> () / run :=
       let long  := holds "V" found
       s.standard := holds "p" found
       match short ∨ long with
-        | true  -> each_word 0 rest (| name s -> describe long name s) s
+        | true  -> each_word 0 rest (describe long) s
         | false -> match vec.len rest with
           | 0 -> ()
           | _ -> invoke false false rest s
@@ -254,8 +256,7 @@ let hash : ref (vec string) -> mut shell -> () / run :=
       ) s
 
 let types : ref (vec string) -> mut shell -> () / run :=
-  | words s ->
-    each_word (first_operand words) words (| name s -> describe true name s) s
+  | words s -> each_word (first_operand words) words (describe true) s
 
 let describe : bool -> str -> mut shell -> () / run :=
   | long name s -> match (meaning long name s, long) with
@@ -312,7 +313,7 @@ let mark : ref (vec string) -> mut shell -> () / run :=
       let name  := nth 0 words
       let fixed := decide_bool (name = "readonly")
       match at < vec.len words with
-        | true  -> each_word at words (| word s -> mark_one fixed word s) s
+        | true  -> each_word at words (mark_one fixed) s
         | false ->
           let names := mut (no_names ())
           names_of (¬fixed) fixed names s
@@ -430,13 +431,11 @@ let turn : u32 -> bool -> mut shell -> () / act :=
 
 let alias : ref (vec string) -> mut shell -> () / run :=
   | words s ->
-    let at := first_operand words
-    match at < vec.len words with
-      | true  -> each_word at words (| word s -> alias_one word s) s
-      | false ->
-        let names := mut (no_names ())
-        copy_all 0 s.aliases.names names
-        each_word 0 names (| word s -> alias_one word s) s
+    let names := mut (rest_of (first_operand words) words)
+    match vec.len names with
+      | 0 -> copy_all 0 s.aliases.names names
+      | _ -> ()
+    each_word 0 names alias_one s
 
 let alias_one : str -> mut shell -> () / run :=
   | word s -> match pair word with
@@ -807,10 +806,10 @@ let {pub} number_of : str -> u32 :=
 // A row of 10 letters for each sum: the name, blanks, and its number behind the letter 0.
 // The numbers go in the order : . break continue eval exec exit export readonly return set
 // shift times trap unset alias bg cd command fg getopts hash jobs kill read type umask
-// unalias wait [ echo false printf pwd test true ulimit fc.
+// unalias wait [ echo false printf pwd test true ulimit fc history.
 let names :
   str :=
-  "         0         0read     Ibg       A         0eval     5         0fg       D         0getopts  E         0         0exec     6         0return   :pwd      R         0         0set      ;         0test     S         0         0         0         0         0         0readonly 9         0exit     7         0export   8         0         0         0kill     H         0type     J         0         0         0         0         0         0shift    <         0         0         0         0         0         0         0times    =         0         0[        N         0alias    @         0         0         0         0         0         0         0         0         0         0         0         0command  C         0continue 4         0         0         0         0umask    K         0ulimit   U         0         0         0         0         0         0         0         0false    Pjobs     G         0         0hash     F.        2unset    ?unalias  L         0         0break    3fc       V         0         0         0         0         0cd       B         0         0printf   Qtrue     T         0         0echo     O         0         0         0         0:        1         0wait     Mtrap     >         0         0         0         0         0         0         0"
+  "         0         0read     Ibg       A         0eval     5         0fg       D         0getopts  E         0         0exec     6         0return   :pwd      R         0         0set      ;         0test     S         0         0         0         0         0         0readonly 9         0exit     7         0export   8         0         0         0kill     H         0type     J         0         0         0         0         0         0shift    <         0         0         0history  W         0         0         0times    =         0         0[        N         0alias    @         0         0         0         0         0         0         0         0         0         0         0         0command  C         0continue 4         0         0         0         0umask    K         0ulimit   U         0         0         0         0         0         0         0         0false    Pjobs     G         0         0hash     F.        2unset    ?unalias  L         0         0break    3fc       V         0         0         0         0         0cd       B         0         0printf   Qtrue     T         0         0echo     O         0         0         0         0:        1         0wait     Mtrap     >         0         0         0         0         0         0         0"
 
 // Writes to the output. An error there is one of the command.
 let {pub} say : string -> mut shell -> () / act :=

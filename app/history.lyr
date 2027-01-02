@@ -1,4 +1,4 @@
-// What somebody typed before: the list, the file that keeps it, and fc.
+// What somebody typed before: the list, the file that keeps it, fc and history.
 //
 // In the file each command begins on a line of its own, and its other lines begin with a tab.
 // Every shell only adds to the end, one command with one write, so that several shells can
@@ -182,6 +182,14 @@ let {pub} fc : u32 -> ref (vec string) -> mut shell -> () / run :=
     | none -> ()
     | some (found, editor, at) ->
       choose before (view editor) (view found) (rest_of at words) s
+
+// The same as fc -l, as in zsh. POSIX knows no such command.
+let {pub} history : ref (vec string) -> mut shell -> () / run :=
+  | words s -> match options "nr0" "" words s with
+    | none -> ()
+    | some (found, _, at) ->
+      let letters := "l${found}"
+      choose 0 "" (view letters) (rest_of at words) s
 
 let choose : u32 -> str -> str -> vec string -> mut shell -> () / run :=
   | before editor letters words s ->
