@@ -3,13 +3,17 @@
 // A script comes in lines, and no line is read before the one in front of it has run, since
 // it may change an alias or read the input itself. Aliases go into the text in place of
 // their names, and a splice remembers where such a text ends.
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
+)
 let env.package.(
   edit.(ask, read_plain),
   rows.(
-    act, alloc, attempt, book, bool, cons, decide_bool, effect, err, fail, false, get,
-    i32, ignore, inl, inr, list, mem, mut, nil, no_bytes, none, ok, oom, option, pick,
-    push, ref, slice, some, state, str, string, take_at, true, turned, u32, u64, vec,
-    work,
+    attempt, book, bool, cons, decide_bool, err, false, get, i32, ignore, inl, inr,
+    list, mem, mut, nil, no_bytes, none, ok, option, pick, push, ref, slice, some, str,
+    string, take_at, true, turned, u32, u64, vec,
   ),
   syntax.tree,
   syntax.tree.(
@@ -29,6 +33,11 @@ let env.package.(
 )
 let env.package.rows
 let env.package.texts
+
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
+
+let {pub} act : effect := (work, io)
 
 let {pub} source := (
   // Whether a command came out of it.

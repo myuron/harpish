@@ -1,15 +1,20 @@
 // Child processes, alone and as jobs, and signals. The builtins for them are here, too: jobs,
 // fg, bg, wait, kill, trap and times.
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
+)
 let env.deps.c
 let env.package.(
   builtin.(each_word, first_operand, holds, options, requote, say),
   rows.(
-    act, bool, decide_bool, div, err, fail, false, i32, ignore, mem, mod, mut, none,
-    nth, ok, option, pick, push, ref, result, some, state, str, string, take_at, true,
-    u32, u64, unsafe, vec, work,
+    bool, decide_bool, div, err, false, i32, ignore, mem, mod, mut, none, nth, ok,
+    option, pick, push, ref, result, some, str, string, take_at, true, u32, u64, unsafe,
+    vec,
   ),
   shell.(
-    complain, fault, halted, has, interactive, is_deaf, job, member, number, over, run,
+    complain, fault, halted, has, interactive, is_deaf, job, member, number, over,
     running, shell, state_of, staying, stop,
   ),
   sys.os,
@@ -23,6 +28,13 @@ let env.package.(
 )
 let env.package.run
 let env.package.shell
+
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
+
+let {pub} act : effect := (work, io)
+
+let {pub} runs : effect := (act, fail stop)
 
 // Starts a copy of the shell, in which the answer is 0. With job control it goes to the
 // group, or begins one for 0, and the terminal listens to it if it is in front.
@@ -362,7 +374,7 @@ let clean : u32 -> mut shell -> () / act :=
     | _                         -> ()
 
 // Runs the commands of the signals that came.
-let {pub} check : mut shell -> () / run :=
+let {pub} check : mut shell -> () / runs :=
   | s when s.signals.heard = 0 -> ()
   // One that comes again and again runs its commands once here, so that the shell goes on.
   | s -> loop s.signals.heard with
@@ -374,7 +386,7 @@ let {pub} check : mut shell -> () / run :=
         next (set ^ bit signal)
 
 // Runs the command of one signal. $? is the same before and after.
-let {pub} fire : u32 -> mut shell -> () / run :=
+let {pub} fire : u32 -> mut shell -> () / runs :=
   | signal s -> match command_of signal s with
     // An interactive shell leaves what it does.
     | none -> match signal with
@@ -561,7 +573,7 @@ let by_text : bool -> str -> ref shell -> u32 / work :=
 
 // The builtins: jobs, fg, bg, wait, kill, trap and times
 
-let {pub} jobs : ref (vec string) -> mut shell -> () / run :=
+let {pub} jobs : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match options "lp" "" words s with
     | none -> ()
     | some (found, _, at) ->
@@ -584,7 +596,7 @@ let {pub} jobs : ref (vec string) -> mut shell -> () / run :=
           | _                         -> ()
       clean 0 s
 
-let no_job : str -> mut shell -> () / run :=
+let no_job : str -> mut shell -> () / runs :=
   | word s -> fault 1 "${word}: no such job" s
 
 let show : bool -> bool -> u32 -> mut shell -> () / act :=
@@ -600,7 +612,7 @@ let last_pid : u32 -> ref shell -> i32 / work :=
   | _ _ -> 0
 
 // The job of fg or bg, or none after a message.
-let chosen : ref (vec string) -> u32 -> mut shell -> option u32 / run :=
+let chosen : ref (vec string) -> u32 -> mut shell -> option u32 / runs :=
   | words at s ->
     refresh s
     let word := match at < vec.len words with
@@ -615,7 +627,7 @@ let chosen : ref (vec string) -> u32 -> mut shell -> option u32 / run :=
         fault 1 "there is no job control" s
         none
 
-let {pub} fg : ref (vec string) -> mut shell -> () / run :=
+let {pub} fg : ref (vec string) -> mut shell -> () / runs :=
   | words s -> match chosen words (first_operand words) s with
     | none   -> ()
     | some i -> match take_at i s.jobs with
@@ -632,7 +644,7 @@ let {pub} fg : ref (vec string) -> mut shell -> () / run :=
 let go_on : i32 -> () / act :=
   | group -> ignore (os.send (choose (i32 18) 19) (0 - group))
 
-let {pub} bg : ref (vec string) -> mut shell -> () / run :=
+let {pub} bg : ref (vec string) -> mut shell -> () / runs :=
   | words s -> loop first_operand words with
     | at ->
       match chosen words at s with
@@ -661,7 +673,7 @@ let {pub} bg : ref (vec string) -> mut shell -> () / run :=
         | true  -> next (at + 1)
         | false -> ()
 
-let {pub} wait : ref (vec string) -> mut shell -> () / run :=
+let {pub} wait : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     let at := first_operand words
     block (s.signals.mask | s.signals.heard | bit (child_signal ()))
@@ -688,7 +700,7 @@ let wait_all : mut shell -> option u32 / act :=
       s.status := 0
       none
 
-let wait_named : u32 -> ref (vec string) -> mut shell -> option u32 / run :=
+let wait_named : u32 -> ref (vec string) -> mut shell -> option u32 / runs :=
   | at words s -> loop at with
     | at when at < vec.len words ->
       let word  := nth at words
@@ -743,7 +755,7 @@ let signal_of : str -> option u32 / act :=
       | some name -> by_name name
       | none      -> by_name word
 
-let {pub} kill : ref (vec string) -> mut shell -> () / run :=
+let {pub} kill : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     let word := nth 1 words
     match word with
@@ -761,7 +773,7 @@ let {pub} kill : ref (vec string) -> mut shell -> () / run :=
         | some name -> send_all name   2 words s
         | none      -> send_all "TERM" 1 words s
 
-let name_signal : str -> mut shell -> () / run :=
+let name_signal : str -> mut shell -> () / runs :=
   | word s ->
     let n := match number word with
       | some n when 384 < n -> n - 384
@@ -772,7 +784,7 @@ let name_signal : str -> mut shell -> () / run :=
       | some name when 0 < n -> say "${name}\n" s
       | _                    -> fault 1 "kill: ${word}: no such signal" s
 
-let send_all : str -> u32 -> ref (vec string) -> mut shell -> () / run :=
+let send_all : str -> u32 -> ref (vec string) -> mut shell -> () / runs :=
   | name from words s ->
     let signal := signal_of name
     let from   := match nth from words with
@@ -784,7 +796,7 @@ let send_all : str -> u32 -> ref (vec string) -> mut shell -> () / run :=
       | some _ -> fault 2 "kill: no process" s
       | none   -> fault 2 "kill: ${name}: no such signal" s
 
-let send : i32 -> str -> mut shell -> () / run :=
+let send : i32 -> str -> mut shell -> () / runs :=
   | signal word s ->
     let given := match begins "%" word with
       | true  -> match find word s with
@@ -811,7 +823,7 @@ let to_number : bool -> i32 -> str -> result i32 u32 / act :=
       let pid := i32 (n & 0x7fffffff)
       os.send signal (pick to_group (0 - pid) pid)
 
-let {pub} trap_words : ref (vec string) -> mut shell -> () / run :=
+let {pub} trap_words : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     // A bad signal does not end the shell.
     s.rest.special := false
@@ -838,7 +850,7 @@ let {pub} trap_words : ref (vec string) -> mut shell -> () / run :=
                 | text -> set_each true  text (at + 1) words s
 
 // Gives the signals the command, or none if the first input is false.
-let set_each : bool -> str -> u32 -> ref (vec string) -> mut shell -> () / run :=
+let set_each : bool -> str -> u32 -> ref (vec string) -> mut shell -> () / runs :=
   | given command at words s -> each_word at words (
     | word s -> (
       let command := match given with
@@ -852,7 +864,7 @@ let set_each : bool -> str -> u32 -> ref (vec string) -> mut shell -> () / run :
     )
   ) s
 
-let bad_signal : str -> mut shell -> () / run :=
+let bad_signal : str -> mut shell -> () / runs :=
   | word s -> fault 1 "trap: ${word}: no such signal" s
 
 let show_trap : bool -> u32 -> mut shell -> () / act :=

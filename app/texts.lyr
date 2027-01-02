@@ -1,10 +1,17 @@
 // Small pieces of texts, which the library would only give with much around them, and texts
 // that grow.
-let env.package.rows.(
-  alloc, bool, bytes, cons, decide_bool, diverge, err, false, list, mut, nil, no_bytes,
-  none, ok, option, push, ref, slice, some, str, string, sure, true, turned, u32, u8,
-  vec, work,
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
 )
+let env.package.rows.(
+  bool, bytes, cons, decide_bool, err, false, list, mut, nil, no_bytes, none, ok,
+  option, push, ref, slice, some, str, string, sure, true, turned, u32, u8, vec,
+)
+
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
 
 // Where the byte stands at or behind a place.
 let {pub} seek : u32 -> u32 -> str -> option u32 / diverge :=

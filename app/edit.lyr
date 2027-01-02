@@ -1,9 +1,14 @@
 // The line that somebody types on a terminal, and the keys that change it, as zsh has them in
 // its usual mode.
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
+)
 let env.package.(
   rows.(
-    act, bool, decide_bool, diverge, false, i32, mut, no_bytes, none, nth, ok, option,
-    pick, push, ref, some, str, string, true, u32, u64, u8, vec, work,
+    bool, decide_bool, false, i32, mut, no_bytes, none, nth, ok, option, pick, push,
+    ref, some, str, string, true, u32, u64, u8, vec,
   ),
   sys.os.(arrived, await, blocked, by_key, by_line, window, read_some, tell, waiting),
   texts.(
@@ -11,6 +16,11 @@ let env.package.(
     text_of, view, whole, within,
   ),
 )
+
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
+
+let {pub} act : effect := (work, io)
 
 let typing := (
   line : string := "",

@@ -11,7 +11,7 @@ let env.package.(
   run.(all, close_down, expanded, open, step),
   shell.(
     find, fresh, from_input, from_text, has, interactive, monitors, put, refuse,
-    restore, run, set_flag, shell, staying, stop, take_environment, value_of, variable,
+    restore, runs, set_flag, shell, staying, stop, take_environment, value_of, variable,
   ),
   syntax.source,
   syntax.source.(drop_text, source),
@@ -75,7 +75,7 @@ let usual : str -> str -> mut shell -> () / work :=
     | some _ -> ()
     | none   -> put name "${value}" s
 
-let start : ref (vec string) -> mut shell -> () / run :=
+let start : ref (vec string) -> mut shell -> () / runs :=
   | words s ->
     // Job control starts later, when it is clear whether somebody types.
     let pid := s.pid
@@ -151,7 +151,7 @@ let start : ref (vec string) -> mut shell -> () / run :=
             converse from s
 
 // Reads what somebody types. An error ends only the commands that had it.
-let converse : mut source -> mut shell -> () / run :=
+let converse : mut source -> mut shell -> () / runs :=
   | from s ->
     report s
     settle s
@@ -190,7 +190,7 @@ let rename : u32 -> ref (vec string) -> mut shell -> () / work :=
 
 // An interactive shell runs the file that $ENV names, unless it has the rights of another
 // user.
-let greet : bool -> mut shell -> () / run :=
+let greet : bool -> mut shell -> () / runs :=
   | types s -> match types with
     | false -> ()
     | true  -> match find "ENV" s with
@@ -205,7 +205,7 @@ let greet : bool -> mut shell -> () / run :=
             | some fd -> greet_from fd s
           | _                      -> ()
 
-let greet_from : i32 -> mut shell -> () / run :=
+let greet_from : i32 -> mut shell -> () / runs :=
   | fd s ->
     let from := mut (source.of_file fd)
     let over := with attempt stop
