@@ -1,31 +1,23 @@
 // What the shell asks of the system: files, processes and groups of them.
 //
 // A call that fails gives the number of the error, and message says what it means.
+let env.deps.(c, c.(fcntl, lseek, sigaction, sigprocmask))
 let env.package.(
   rows.(
-    act, bool, bytes, cons, decide_bool, err, false, i32, i64, list, mut, no_bytes,
-    none, ok, option, push, ref, result, slice, some, str, string, true, u32, u64, u8,
-    unsafe, vec
+    act, bool, bytes, cons, decide_bool, err, false, i32, i64, ignore, list, mut,
+    no_bytes, none, ok, option, pick, push, ref, result, slice, some, str, string, true,
+    u32, u64, u8, unsafe, vec
   ),
-  sys.c,
-  sys.c.(fcntl, lseek, sigaction, sigprocmask),
   texts.(bytes_of, pieces, place_in, text_of),
 )
 
 // Linux or macOS, which number some things in their own way.
-let {pub} choose : a -> a -> a / io :=
-  | linux mac -> with unsafe
-    match c.argv_place () < 0x100000000 with
-      | true  -> linux
-      | false -> mac
+let {pub} choose : a -> a -> a :=
+  | linux mac -> pick c.is_mac mac linux
 
 let errno : () -> u32 / act :=
   | () -> with unsafe
     load_u32 (c.errno_place ())
-
-let {pub} missing : u32 := 2
-
-let {pub} bad_descriptor : u32 := 9
 
 let {pub} message : u32 -> string / act :=
   | cause -> with unsafe
@@ -153,15 +145,17 @@ let {pub} write_text : i32 -> str -> result () u32 / act :=
     bytes_of text data
     write fd (vec.view data)
 
+// Writes to the error stream.
+let {pub} tell : string -> () / act :=
+  | text -> ignore (write_text 2 (string.view text))
+
 // The home directory of a user.
 let {pub} home_of : str -> option string / act :=
   | user ->
     let entry := with_path user (| at -> c.getpwnam at)
     match entry with
       | 0 -> none
-      | _ ->
-        let place := choose (u64 32) 48
-        some (string_at (load (entry + place)))
+      | _ -> some (string_at (load (entry + choose (u64 32) 48)))
 
 // What the system calls a signal, as in Terminated.
 let {pub} signal_text : u32 -> string / act :=
@@ -191,10 +185,9 @@ let {pub} look : bool -> str -> option file / act :=
   | follow path ->
     let at := room 256
     let (here, itself) := choose (-100, 0x100) (-2, 0x20)
-    let how := match follow with
-      | true  -> 0
-      | false -> itself
-    let found := match with_path path (| name -> c.fstatat here name at how) with
+    let found := match with_path path (
+      | name -> c.fstatat here name at (pick follow 0 itself)
+    ) with
       | 0 ->
         some (
           file (
@@ -212,9 +205,7 @@ let {pub} look : bool -> str -> option file / act :=
 
 // Takes the name of a file away.
 let {pub} remove : str -> () / act :=
-  | path ->
-    let _ := with_path path (| at -> c.unlink at)
-    ()
+  | path -> ignore (with_path path (| at -> c.unlink at))
 
 // Goes so many bytes in front of the end of a file, if there are more. The answer is whether
 // it did.
@@ -247,8 +238,7 @@ let {pub} names_in : str -> mut (vec string) -> () / act :=
               | ".." -> ()
               | _    -> push name into
             next (c.readdir directory)
-        let _ := c.closedir directory
-        ()
+        ignore (c.closedir directory)
 
 // Ways to open a file
 
@@ -279,8 +269,7 @@ let {pub} open : way -> str -> result i32 u32 / act :=
       | makes_own -> u64 384
       | adds_own  -> 384
       | _         -> 438
-    let fd := with_path path (| at -> c.open at flags mode 0 0 0 0 0 mode)
-    answer fd
+    answer (with_path path (| at -> c.open at flags mode 0 0 0 0 0 mode))
 
 // A copy of the descriptor from 100 on, which other programs do not get and scripts
 // hardly name, or from 10 on if there are not so many.
@@ -296,8 +285,7 @@ let {pub} copy_away : i32 -> result i32 u32 / act :=
 let {pub} keep_from_programs : i32 -> () / io :=
   | fd when fd < 3 -> ()
   | fd -> with unsafe
-    let _ := fcntl fd 2 1 0 0 0 0 0 1
-    ()
+    ignore (fcntl fd 2 1 0 0 0 0 0 1)
 
 // Whether programs do not get the descriptor, as it belongs to the shell.
 let is_hidden : i32 -> bool / io :=
@@ -321,11 +309,7 @@ let {pub} allows : bool -> i32 -> bool / io :=
     let flags := fcntl fd 3 0 0 0 0 0 0 0
     match flags < 0 ∨ is_hidden fd with
       | true  -> false
-      | false ->
-        let other := match reading with
-          | true  -> i32 1
-          | false -> 0
-        decide_bool (¬(flags & 3 = other))
+      | false -> decide_bool (¬(flags & 3 = pick reading (i32 1) 0))
 
 let {pub} copy_onto : i32 -> i32 -> result i32 u32 / act :=
   | from to -> with unsafe
@@ -333,8 +317,7 @@ let {pub} copy_onto : i32 -> i32 -> result i32 u32 / act :=
 
 let {pub} close : i32 -> () / io :=
   | fd -> with unsafe
-    let _ := c.close fd
-    ()
+    ignore (c.close fd)
 
 // A pipe: where to read and where to write.
 let {pub} pipe : () -> result (i32, i32) u32 / act :=
@@ -348,9 +331,50 @@ let {pub} pipe : () -> result (i32, i32) u32 / act :=
       | _ -> err (errno ())
 
 let {pub} is_terminal : i32 -> bool / io :=
-  | fd -> with unsafe
-    let given := c.isatty fd
-    decide_bool (given = 1)
+  | fd ->
+    let at    := blank ()
+    let given := control fd 0x5401 0x40487413 at
+    release at
+    decide_bool (given = 0)
+
+// Asks a terminal for something, or tells it. Linux and macOS number what it can be.
+let control : i32 -> u64 -> u64 -> u64 -> i32 / io :=
+  | fd linux mac at -> with unsafe
+    c.ioctl fd (choose linux mac) at 0 0 0 0 0 at
+
+// Lets the terminal give each key at once, and show none. Keys that send signals still do.
+// The modes to come back to go to the address, if it does not have them already.
+let {pub} by_key : i32 -> u64 -> bool -> () / act :=
+  | fd old has ->
+    let new := blank ()
+    match has with
+      | true  -> by_line fd old
+      | false -> ignore (control fd 0x5401 0x40487413 old)
+    let _     := control fd 0x5401 0x40487413 new
+    let modes := new + choose 12 24
+    let least := new + choose 20 48
+    // Without ICANON, ECHO and IEXTEN.
+    store_u32 modes (load_u32 modes & choose 0xffff7ff5 0xfffffaf7)
+    // A read waits for one byte, and for no time.
+    store_u32 least (load_u32 least & choose 0xffff 0xffff0000 | choose 0x1000000 1)
+    by_line fd new
+    release new
+
+// Gives a terminal the modes that lie at the address.
+let {pub} by_line : i32 -> u64 -> () / io :=
+  | fd modes -> ignore (control fd 0x5403 0x80487415 modes)
+
+// How many bytes of a terminal wait to be read.
+let {pub} waiting : i32 -> u64 / act :=
+  | fd -> asked (| at -> control fd 0x541b 0x4004667f at)
+
+// How many columns and rows a terminal has.
+let {pub} window : i32 -> (u32, u32) / act :=
+  | fd ->
+    let size := asked (| at -> control fd 0x5413 0x40087468 at)
+    let high := u32 (size & 0xffff)
+    let wide := u32 (size >> 16 & 0xffff)
+    (pick (0 < wide) wide 80, pick (1 < high) high 24)
 
 // Directories
 
@@ -433,9 +457,7 @@ let {pub} news := (
 let {pub} wait : bool -> i32 -> news / act :=
   | _ pid when pid < 0 -> nobody
   | blocking pid -> with unsafe
-    let flags := match blocking with
-      | true  -> i32 2
-      | false -> 3
+    let flags := pick blocking (i32 2) 3
     let at    := room 8
     let given := c.waitpid pid at flags
     let why   := errno ()
@@ -457,25 +479,23 @@ let {pub} itself : () -> i32 / io :=
   | () -> with unsafe
     c.getpid ()
 
-let {pub} parent : () -> i32 / io :=
-  | () -> with unsafe
-    c.getppid ()
-
 let {pub} group : () -> i32 / io :=
   | () -> with unsafe
     c.getpgrp ()
 
 let {pub} join : i32 -> i32 -> () / io :=
   | pid group -> with unsafe
-    let _ := c.setpgid pid group
-    ()
+    ignore (c.setpgid pid group)
 
 let {pub} to_front : i32 -> i32 -> () / act :=
-  | terminal group -> with unsafe
+  | terminal group ->
     // Out of the background the system would halt the shell for it.
     let before := blocked ()
     block (before | bit 22)
-    let _ := c.tcsetpgrp terminal group
+    let at := blank ()
+    store at (u64 (group & 0x7fffffff))
+    let _ := control terminal 0x5410 0x80047476 at
+    release at
     block before
 
 let {pub} send : i32 -> i32 -> result i32 u32 / act :=
@@ -545,7 +565,7 @@ let asked : (u64 -> i32 / (io, unsafe)) -> u64 / act :=
     word
 
 // 256 bytes of zeros.
-let blank : () -> u64 / io :=
+let {pub} blank : () -> u64 / io :=
   | () -> zeros 64
 
 let {pub} bit : u32 -> u64 :=
@@ -681,8 +701,7 @@ let {pub} store : u64 -> u64 -> () / io :=
 // A wide character of C has 4 bytes on both systems.
 let store_u32 : u64 -> u32 -> () / io :=
   | at word -> with unsafe
-    let _ := c.wmemset at word 1
-    ()
+    ignore (c.wmemset at word 1)
 
 // So many words of 4 bytes, all 0.
 let zeros : u64 -> u64 / io :=

@@ -1,5 +1,7 @@
-let env.std.build.(binary, package)
+let env.std.build.(binary, external, package)
+
+let c := external (package := "c", name := "c")
 
 let {pub} app := package (
-  targets := [binary (name := "harpish", source := "main.lyr")],
+  targets := [binary (name := "harpish", source := "main.lyr", deps := [c])],
 )

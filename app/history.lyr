@@ -6,20 +6,20 @@
 let env.package.(
   builtin.(options, quote, rest_of, run_file, say),
   rows.(
-    act, attempt, bool, cons, decide_bool, err, fail, false, i32, mem, mut, nil,
-    no_bytes, none, nth, ok, option, push, ref, some, str, string, true, u32, u64, vec,
-    work
+    act, attempt, bool, cons, decide_bool, err, fail, false, i32, ignore, mem, mut, nil,
+    no_bytes, none, nth, ok, option, pick, push, ref, some, str, string, true, u32, u64,
+    vec, work
   ),
   run.(expanded),
-  shell.(fault, number, past, run, shell, stop, tell, value_of),
+  shell.(fault, number, past, run, shell, stop, value_of),
   syntax.source.(of_file, piece, source),
   sys.os.(
     adds_own, close, is_regular, look, makes_own, message, near_end, open, read_all,
-    remove, write_text
+    remove, tell, write_text
   ),
   texts.(
-    among, begins, behind, behind_blanks, cut, octet, pair, pieces, seek, swapped,
-    text_of, view, within
+    among, begins, behind, behind_blanks, cut, extent, full, octet, pair, pieces, seek,
+    swapped, text_of, view, whole, within
   ),
 )
 let env.package.run
@@ -52,8 +52,7 @@ let trim : mut shell -> () / work :=
     match most < all with
       | false -> ()
       | true  ->
-        let kept := rest_of (all - most) s.past.lines
-        s.past.lines := kept
+        s.past.lines := rest_of (all - most) s.past.lines
         (
           s.past.first := s.past.first + (all - most);
         )
@@ -88,22 +87,17 @@ let {pub} load : mut shell -> () / act :=
       // What comes next begins a line, whoever wrote the last one.
       match vec.len data with
         | n when 0 < n ∧ n ≤ vec.len data ∧ ¬(data[n - 1] = 10) ->
-          let _ := write_text fd "\n"
-          ()
+          ignore (write_text fd "\n")
         | _                                                     -> ()
       close fd
       // A command whose start is not there does not count.
-      let start := match cuts with
-        | true  -> "\t"
-        | false -> ""
-      let text := "${start}${text_of (vec.view data)}\n"
-      let empty : string := ""
-      loop (pieces 10 (view text), empty, ¬cuts) with
+      let text := "${pick cuts "\t" ""}${text_of (vec.view data)}\n"
+      loop (pieces 10 (view text), "", ¬cuts) with
         | (nil, _, _) -> trim s
         | (cons (line, rest), command, whole) -> match behind "\t" (view line) with
           | some more -> next (rest, "${command}\n${more}", whole)
           | none ->
-            match whole ∧ 0 < str.len (view command) with
+            match whole ∧ full command with
               | true  -> push command s.past.lines
               | false -> ()
             next (rest, line, true)
@@ -124,7 +118,7 @@ let {pub} note : bool -> mut source -> mut shell -> () / act :=
     let all := texts.text from.typed
     vec.truncate 0 from.typed.octets
     let all  := view all
-    let size := str.len all
+    let size := extent all
     let line := cut all (behind_blanks all) (
       match octet all (size - 1) with
         | 10 -> size - 1
@@ -144,7 +138,7 @@ let {pub} numbered : str -> ref shell -> string / work :=
     let empty : string := ""
     loop (0, empty) with
       | (from, done) -> match seek 33 from prompt with
-        | none    -> "${done}${cut prompt from (str.len prompt)}"
+        | none    -> "${done}${cut prompt from (extent prompt)}"
         | some at ->
           let done := "${done}${cut prompt from at}"
           match octet prompt (at + 1) with
@@ -158,10 +152,7 @@ let {pub} numbered : str -> ref shell -> string / work :=
 let place_of : str -> u32 -> ref past -> option (u32, bool) / work :=
   | word size p ->
     let sign := octet word 0
-    let from : u32 := match among "+-" sign with
-      | true  -> 1
-      | false -> 0
-    match number (cut word from (str.len word)) with
+    match number (cut word (pick (among "+-" sign) 1 0) (extent word)) with
       | none   -> loop size with
         | 0 -> none
         | n -> match begins word (nth (n - 1) p.lines) with
@@ -197,12 +188,8 @@ let choose : u32 -> str -> str -> vec string -> mut shell -> () / run :=
     let direct := among letters 115 ∨ decide_bool (editor = "-")
     let all    := vec.len s.past.lines
     // A list among edited commands shows the ones in front of it.
-    let own := match lists ∧ s.past.repeats with
-      | true  -> 0
-      | false -> s.past.own
-    let size := match own < all with
-      | true  -> all - own
-      | false -> 0
+    let own   := pick (lists ∧ s.past.repeats) 0 s.past.own
+    let size  := pick (own < all) (all - own) 0
     let part  := pair (nth 0 words)
     let words := match ref part with
       | some _ when direct ∧ ¬lists -> rest_of 1 words
@@ -219,9 +206,7 @@ let choose : u32 -> str -> str -> vec string -> mut shell -> () / run :=
     match (place_of first size s.past, place_of last size s.past) with
       | _ when lists ∧ size < 1 -> ()
       | (some (a, there), some (b, _)) when 0 < size ∧ (there ∨ lists ∨ 1 < given) ->
-        let (from, to) := match a < b ∧ among letters 114 with
-          | true  -> (b, a)
-          | false -> (a, b)
+        let (from, to) := pick (a < b ∧ among letters 114) (b, a) (a, b)
         let empty : string := ""
         let text := loop (from, empty) with
           | (i, done) ->
@@ -244,17 +229,17 @@ let choose : u32 -> str -> str -> vec string -> mut shell -> () / run :=
 // Runs commands again, with another text in place of the first part that is like the old one.
 let again : u32 -> option (string, string) -> str -> mut shell -> () / run :=
   | before part text s ->
-    let text := cut text 0 (str.len text - 1)
+    let text := cut text 0 (extent text - 1)
     let made := match part with
       | none -> some "${text}"
       | some (old, new) -> loop 0 with
-        | at when at < str.len text ->
-          match begins (view old) (cut text at (str.len text)) with
+        | at when at < extent text ->
+          match begins (view old) (cut text at (extent text)) with
             | true  ->
               some
-                "${cut text 0 at}${new}${cut text (at + str.len (view old)) (str.len text)}"
+                "${cut text 0 at}${new}${cut text (at + extent (view old)) (extent text)}"
             | false -> next (at + 1)
-        | _                         -> none
+        | _                        -> none
     match made with
       | none -> fault 1 "fc: the command has no such part" s
       | some line -> repeat (

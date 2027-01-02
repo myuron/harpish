@@ -1,24 +1,25 @@
 // Child processes, alone and as jobs, and signals. The builtins for them are here, too: jobs,
 // fg, bg, wait, kill, trap and times.
+let env.deps.c
 let env.package.(
   builtin.(each_word, first_operand, holds, options, quote, say),
   rows.(
-    act, bool, decide_bool, div, err, fail, false, i32, mem, mod, mut, none, nth, ok,
-    option, push, ref, result, some, state, str, string, take_at, true, u32, u64,
-    unsafe, vec, work
+    act, bool, decide_bool, div, err, fail, false, i32, ignore, mem, mod, mut, none,
+    nth, ok, option, pick, push, ref, result, some, state, str, string, take_at, true,
+    u32, u64, unsafe, vec, work
   ),
   shell.(
     complain, fault, halted, has, interactive, is_deaf, job, member, number, over, run,
-    running, shell, state_of, staying, stop, tell
+    running, shell, state_of, staying, stop
   ),
-  sys.c, sys.os,
+  sys.os,
   sys.os.(
     arrived, bit, block, both, by_name, caught, child_signal, choose, close, copy_away,
     copy_onto, ended, fork, handler_of, ignored, itself, join, load, message, name_of,
     nobody, nothing, open, reads, release, respond, response, room, signal_text, take,
-    usual
+    tell, usual
   ),
-  texts.(begins, behind, view, within),
+  texts.(begins, behind, full, view, within),
 )
 let env.package.run
 let env.package.shell
@@ -55,12 +56,12 @@ let enter_group : bool -> i32 -> i32 -> ref shell -> () / act :=
 
 // Gives the terminal to a group, if there is one, or with 0 back to the one of the shell.
 let to_front : i32 -> ref shell -> () / act :=
-  | group s -> match s.controls ∧ 0 ≤ s.terminal with
+  | group s -> match s.controls ∧ 0 ≤ s.rest.terminal with
     | true  ->
       let group := match group with
         | 0 -> os.group ()
         | n -> n
-      os.to_front s.terminal group
+      os.to_front s.rest.terminal group
     | false -> ()
 
 // Starts or ends job control, for which the shell leads the group in front of its terminal.
@@ -74,14 +75,14 @@ let {pub} control : bool -> mut shell -> () / act :=
       match has interactive s with
         | true  -> calm true (stoppers ()) s
         | false -> ()
-      match s.terminal < 0 with
+      match s.rest.terminal < 0 with
         | false -> ()
         | true  -> match open both "/dev/tty" with
           | err _ -> ()
           | ok fd ->
             match copy_away fd with
               | ok copy -> (
-                s.terminal := copy;
+                s.rest.terminal := copy;
               )
               | err _   -> ()
             close fd
@@ -89,20 +90,20 @@ let {pub} control : bool -> mut shell -> () / act :=
 let enter_subshell : mut shell -> () / act :=
   | s ->
     drop_traps s
-    calm false s.calm s
+    calm false s.signals.calm s
     // Nobody takes back what was redirected around the subshell.
     loop vec.pop s.saved with
       | some old ->
         close old.copy
         next (vec.pop s.saved)
       | none     -> ()
-    s.subshell := true
-    s.catches := false
-    s.parks := false
+    s.rest.subshell := true
+    s.inside.catches := false
+    s.inside.parks := false
     s.controls := false
-    s.lent_jobs := true
+    s.rest.lent_jobs := true
     (
-      s.last := false;
+      s.rest.last := false;
     )
 
 // A background command without job control does not get what is typed.
@@ -119,7 +120,7 @@ let {pub} go_behind : mut shell -> () / act :=
 // One process that runs.
 let {pub} alone : i32 -> vec member / work :=
   | pid ->
-    let members : vec member := mut (vec.empty ())
+    let members := mut (vec.empty ())
     push (member (pid := pid, state := running)) members
     mem.replace members (vec.empty ())
 
@@ -142,8 +143,9 @@ let {pub} wait_front : vec member -> str -> mut shell -> u32 / act :=
     to_front 0 s
     match state_of_all members with
       | halted signal ->
-        let n := add_job false group (mem.replace members (vec.empty ())) text s
-        show_job (place_of n 0 s) s
+        show_job (
+          place_of (add_job false group (mem.replace members (vec.empty ())) text s) 0 s
+        ) s
         384 + signal
       | _ ->
         let status := status_of pipe_fails members
@@ -186,12 +188,10 @@ let state_of_all : ref (vec member) -> state_of / work :=
 
 // Says why a command ended if somebody types and a signal did it.
 let tell_end : u32 -> ref shell -> () / act :=
-  | status s when 384 < status ∧ (has interactive s ∧ ¬s.subshell ∨ s.controls) ->
+  | status s when 384 < status ∧ (has interactive s ∧ ¬s.rest.subshell ∨ s.controls) ->
     match (status, command_of 2 s) with
       // With job control the signal did not reach the shell, which also stops for it.
-      | (386, none) ->
-        let _ := os.send 2 (itself ())
-        ()
+      | (386, none) -> ignore (os.send 2 (itself ()))
       | (_, _) when ¬(has interactive s) -> ()
       | (386, _) -> tell "\n"
       | (n, _)   -> tell "${signal_text (n - 384)}\n"
@@ -202,23 +202,19 @@ let tell_end : u32 -> ref shell -> () / act :=
 // Puts the processes among the jobs, in the background or halted. The answer is the number of the job.
 let {pub} add_job : bool -> i32 -> vec member -> str -> mut shell -> u32 / act :=
   | behind group members text s ->
-    match s.lent_jobs with
+    match s.rest.lent_jobs with
       | true  ->
         vec.truncate 0 s.jobs
         (
-          s.lent_jobs := false;
+          s.rest.lent_jobs := false;
         )
       | false -> refresh s
     // No script asks for so many jobs that ended.
     match (4096 < vec.len s.jobs, state_at 0 s) with
-      | (true, over _) ->
-        let _ := take_at 0 s.jobs
-        ()
+      | (true, over _) -> ignore (take_at 0 s.jobs)
       | _              -> ()
     let number := next_of false s
-    let group  := match s.controls with
-      | true  -> group
-      | false -> 0
+    let group  := pick s.controls group 0
     push (
       job (
         group   := group,
@@ -246,7 +242,7 @@ let next_of : bool -> ref shell -> u32 / work :=
 
 // Looks at all children without waiting.
 let refresh : mut shell -> () / act :=
-  | s when s.lent_jobs -> ()
+  | s when s.rest.lent_jobs -> ()
   | s -> loop 0 with
     | i when i < vec.len s.jobs ->
       refresh_members s.jobs[i].members
@@ -367,10 +363,10 @@ let clean : u32 -> mut shell -> () / act :=
 
 // Runs the commands of the signals that came.
 let {pub} check : mut shell -> () / run :=
-  | s when s.heard = 0 -> ()
+  | s when s.signals.heard = 0 -> ()
   // One that comes again and again runs its commands once here, so that the shell goes on.
-  | s -> loop s.heard with
-    | wanted -> match (arrived ()) & wanted & (s.busy ^ 0xffffffffffffffff) with
+  | s -> loop s.signals.heard with
+    | wanted -> match (arrived ()) & wanted & (s.signals.busy ^ 0xffffffffffffffff) with
       | 0   -> ()
       | set ->
         let signal := take set
@@ -387,16 +383,16 @@ let {pub} fire : u32 -> mut shell -> () / run :=
         s.status := 386
         fail (stop (ends := false, status := 386))
       | _ -> ()
-    | some text when 0 < str.len (view text) ->
+    | some text when full text ->
       let status := s.status
-      let outer  := s.in_trap
+      let outer  := s.signals.in_trap
       let leave  := mem.replace s.leave staying
-      let busy   := s.busy
-      s.in_trap := some status
-      s.busy := busy | bit signal
+      let busy   := s.signals.busy
+      s.signals.in_trap := some status
+      s.signals.busy := busy | bit signal
       run.text (view text) s
-      s.in_trap := outer
-      s.busy := busy
+      s.signals.in_trap := outer
+      s.signals.busy := busy
       match ref s.leave with
         | staying ->
           s.leave := leave
@@ -407,7 +403,7 @@ let {pub} fire : u32 -> mut shell -> () / run :=
     | some _ -> ()
 
 let {pub} command_of : u32 -> ref shell -> option string / work :=
-  | n s when n < vec.len s.traps -> match ref s.traps[n] with
+  | n s when n < vec.len s.signals.traps -> match ref s.signals.traps[n] with
     | some text -> some "${text}"
     | none      -> none
   | _ _ -> none
@@ -417,21 +413,21 @@ let {pub} set : u32 -> option string -> mut shell -> () / act :=
   | signal command s ->
     own s
     loop () with
-      | () when vec.len s.traps ≤ signal ->
-        push none s.traps
+      | () when vec.len s.signals.traps ≤ signal ->
+        push none s.signals.traps
         next ()
       | () -> ()
     let bit := bit signal
-    s.deaf := s.deaf & (bit ^ 0xffffffffffffffff)
+    s.signals.deaf := s.signals.deaf & (bit ^ 0xffffffffffffffff)
     // A new command does not wait for the end of the old one.
-    s.busy := s.busy & (bit ^ 0xffffffffffffffff)
+    s.signals.busy := s.signals.busy & (bit ^ 0xffffffffffffffff)
     let how := match ref command with
-      | some text when 0 < str.len (view text) -> caught
+      | some text when full text -> caught
       | some _ -> ignored
       | none   -> usual_of signal s
-    match signal < vec.len s.traps with
+    match signal < vec.len s.signals.traps with
       | true  -> (
-        s.traps[signal] := command;
+        s.signals.traps[signal] := command;
       )
       | false -> ()
     match signal with
@@ -441,36 +437,37 @@ let {pub} set : u32 -> option string -> mut shell -> () / act :=
 let answer : response -> u32 -> mut shell -> () / act :=
   | how signal s ->
     let bit := bit signal
-    s.heard := match how with
-      | caught -> (s.heard | bit)
-      | _      -> s.heard & (bit ^ 0xffffffffffffffff)
+    s.signals.heard := match how with
+      | caught -> (s.signals.heard | bit)
+      | _      -> s.signals.heard & (bit ^ 0xffffffffffffffff)
     respond signal how
-    block (s.mask | s.heard)
+    block (s.signals.mask | s.signals.heard)
 
 // What a signal without a trap does. An interactive shell does not die of some.
 let usual_of : u32 -> ref shell -> response / act :=
-  | signal s -> match decide_bool (¬((s.deaf | s.calm) & bit signal = 0)) with
-    | true when signal = 2 ∧ s.deaf & 2 = 0 -> caught
-    | true  -> ignored
-    | false -> usual
+  | signal s ->
+    match decide_bool (¬((s.signals.deaf | s.signals.calm) & bit signal = 0)) with
+      | true when signal = 2 ∧ s.signals.deaf & 2 = 0 -> caught
+      | true  -> ignored
+      | false -> usual
 
 // The first trap of a subshell makes it forget those of the shell around it.
 let own : mut shell -> () / work :=
-  | s when s.stale ->
-    s.stale := false
+  | s when s.signals.stale ->
+    s.signals.stale := false
     loop 0 with
-      | i when i < vec.len s.traps ->
-        let is_command := match ref s.traps[i] with
-          | some text -> 0 < str.len (view text)
+      | i when i < vec.len s.signals.traps ->
+        let is_command := match ref s.signals.traps[i] with
+          | some text -> full text
           | none      -> false
         match is_command with
           | true  -> (
-            s.traps[i] := none;
+            s.signals.traps[i] := none;
           )
           | false -> ()
         next (i + 1)
-      | _                          -> ()
-  | _              -> ()
+      | _                                  -> ()
+  | _                      -> ()
 
 // In a subshell signals with a command do again what they usually do.
 let {pub} drop_traps : mut shell -> () / act :=
@@ -478,15 +475,15 @@ let {pub} drop_traps : mut shell -> () / act :=
     loop 1 with
       | 65 -> ()
       | n  ->
-        match s.heard & bit n with
+        match s.signals.heard & bit n with
           | 0 -> ()
           | _ -> respond n usual
         next (n + 1)
-    s.heard := 0
-    s.stale := true
-    s.in_trap := none
-    s.busy := 0
-    block s.mask
+    s.signals.heard := 0
+    s.signals.stale := true
+    s.signals.in_trap := none
+    s.signals.busy := 0
+    block s.signals.mask
 
 // An interactive shell lives on when a terminal sends its signals, and programs that it
 // starts do not. This goes for the signals of the set from now on, or no longer.
@@ -498,9 +495,9 @@ let {pub} calm : bool -> u64 -> mut shell -> () / act :=
       match set & bit with
         | 0 -> ()
         | _ ->
-          s.calm := match on with
-            | true  -> (s.calm | bit)
-            | false -> s.calm & (bit ^ 0xffffffffffffffff)
+          s.signals.calm := match on with
+            | true  -> (s.signals.calm | bit)
+            | false -> s.signals.calm & (bit ^ 0xffffffffffffffff)
           match command_of signal s with
             | some _ -> ()
             | none   -> answer (usual_of signal s) signal s
@@ -526,7 +523,7 @@ let {pub} find_deaf : mut shell -> () / act :=
       match handler_of n with
         | 0 -> ()
         | 1 -> (
-          s.deaf := s.deaf | bit n;
+          s.signals.deaf := s.signals.deaf | bit n;
         )
         | _ -> respond n usual
       next (n + 1)
@@ -633,9 +630,7 @@ let {pub} fg : ref (vec string) -> mut shell -> () / run :=
 
 // Lets a group run again.
 let go_on : i32 -> () / act :=
-  | group ->
-    let _ := os.send (choose (i32 18) 19) (0 - group)
-    ()
+  | group -> ignore (os.send (choose (i32 18) 19) (0 - group))
 
 let {pub} bg : ref (vec string) -> mut shell -> () / run :=
   | words s -> loop first_operand words with
@@ -658,7 +653,7 @@ let {pub} bg : ref (vec string) -> mut shell -> () / run :=
                 | _        -> ()
               next (k + 1)
             | _                          -> ()
-          s.background := last_pid i s
+          s.rest.background := last_pid i s
           say line s
           go_on group
         | some _ -> ()
@@ -668,13 +663,12 @@ let {pub} bg : ref (vec string) -> mut shell -> () / run :=
 
 let {pub} wait : ref (vec string) -> mut shell -> () / run :=
   | words s ->
-    let at    := first_operand words
-    let child := bit (child_signal ())
-    block (s.mask | s.heard | child)
+    let at := first_operand words
+    block (s.signals.mask | s.signals.heard | bit (child_signal ()))
     let signal := match at < vec.len words with
       | true  -> wait_named at words s
       | false -> wait_all s
-    block (s.mask | s.heard)
+    block (s.signals.mask | s.signals.heard)
     match signal with
       | none   -> ()
       | some n ->
@@ -684,11 +678,11 @@ let {pub} wait : ref (vec string) -> mut shell -> () / run :=
 // The answer is the signal that ended the wait, if one did.
 let wait_all : mut shell -> option u32 / act :=
   | s -> loop 0 with
-    | i when i < vec.len s.jobs ∧ ¬s.lent_jobs -> match until_over i s with
+    | i when i < vec.len s.jobs ∧ ¬s.rest.lent_jobs -> match until_over i s with
       | none   -> next (i + 1)
       | some n -> some n
     | _ ->
-      match s.lent_jobs with
+      match s.rest.lent_jobs with
         | true  -> ()
         | false -> vec.truncate 0 s.jobs
       s.status := 0
@@ -708,16 +702,17 @@ let wait_named : u32 -> ref (vec string) -> mut shell -> option u32 / run :=
             | _                         -> none
           | none   -> none
       match place with
-        | some i when i < vec.len s.jobs ∧ ¬s.lent_jobs -> match until_over i s with
-          | some n -> some n
-          | none   ->
-            let pipe_fails := has shell.pipe_fails s
-            match take_at i s.jobs with
-              | some one -> (
-                s.status := status_of pipe_fails one.members;
-              )
-              | none     -> ()
-            next (at + 1)
+        | some i when i < vec.len s.jobs ∧ ¬s.rest.lent_jobs ->
+          match until_over i s with
+            | some n -> some n
+            | none   ->
+              let pipe_fails := has shell.pipe_fails s
+              match take_at i s.jobs with
+                | some one -> (
+                  s.status := status_of pipe_fails one.members;
+                )
+                | none     -> ()
+              next (at + 1)
         | _ ->
           s.status := 127
           next (at + 1)
@@ -730,8 +725,8 @@ let until_over : u32 -> mut shell -> option u32 / act :=
       | over _ -> none
       | _ ->
         let child  := child_signal ()
-        let signal := take (s.heard | bit child)
-        match decide_bool (signal = child ∧ s.heard & bit child = 0) with
+        let signal := take (s.signals.heard | bit child)
+        match decide_bool (signal = child ∧ s.signals.heard & bit child = 0) with
           | true  -> until_over i s
           | false -> some signal
 
@@ -814,16 +809,12 @@ let to_number : bool -> i32 -> str -> result i32 u32 / act :=
     | none   -> err 3
     | some n ->
       let pid := i32 (n & 0x7fffffff)
-      os.send signal (
-        match to_group with
-          | true  -> 0 - pid
-          | false -> pid
-      )
+      os.send signal (pick to_group (0 - pid) pid)
 
 let {pub} trap_words : ref (vec string) -> mut shell -> () / run :=
   | words s ->
     // A bad signal does not end the shell.
-    s.special := false
+    s.rest.special := false
     match options "p" "" words s with
       | none -> ()
       | some (found, _, at) ->
@@ -893,7 +884,4 @@ let {pub} times : mut shell -> () / act :=
 let minutes : u64 -> string / work :=
   | ticks ->
     let part := mod ticks 100
-    let zero := match part < 10 with
-      | true  -> "0"
-      | false -> ""
-    "${div ticks 6000}m${mod (div ticks 100) 60}.${zero}${part}s"
+    "${div ticks 6000}m${mod (div ticks 100) 60}.${pick (part < 10) "0" ""}${part}s"

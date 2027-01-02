@@ -1,0 +1,371 @@
+// The functions of the C library that the shell calls. This file is all there is between
+// Lyren and the system: no C of our own is linked.
+//
+// An address of C is a u64 here. What it leads to is read and written in
+// app/sys/os.lyr. Each system has such a file, with the same names.
+//
+// open, fcntl and ioctl take a variable number of inputs. On Linux the third one goes in the third
+// register. On macOS it goes on the stack, where the ninth input is the first one to go, so
+// callers give it in both places.
+//
+// Each binding is written out, since a record that they share costs more of the limited room
+// that a program with such bindings has.
+
+let env.core.(
+  bool.(bool, true),
+  num.(i32, i64, u32, u64),
+  ptr.(unsafe),
+)
+
+// Which of the two systems this is.
+let {pub} is_mac : bool := true
+
+let {pub} malloc : u64 -> u64 / unsafe := foreign (
+  symbol     := "malloc",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} free : u64 -> () / unsafe := foreign (
+  symbol     := "free",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} wmemset : u64 -> u32 -> u64 -> u64 / unsafe := foreign (
+  symbol     := "wmemset",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} memcmp : u64 -> u64 -> u64 -> u32 / unsafe := foreign (
+  symbol     := "memcmp",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} memchr : u64 -> i32 -> u64 -> u64 / unsafe := foreign (
+  symbol     := "memchr",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} errno_place : () -> u64 / unsafe := foreign (
+  symbol     := "__error",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} strerror : i32 -> u64 / unsafe := foreign (
+  symbol     := "strerror",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} strsignal : i32 -> u64 / unsafe := foreign (
+  symbol     := "strsignal",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} dlsym : u64 -> u64 -> u64 / unsafe := foreign (
+  symbol     := "dlsym",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} fork : () -> i32 / unsafe := foreign (
+  symbol     := "fork",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} exit_now : i32 -> () / unsafe := foreign (
+  symbol     := "_exit",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} execve : u64 -> u64 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "execve",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} posix_spawn : u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u32 / unsafe :=
+  foreign (
+    symbol     := "posix_spawn",
+    target     := "aarch64-macos",
+    convention := "aapcs64",
+    failure    := "infallible"
+  )
+
+let {pub} waitpid : i32 -> u64 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "waitpid",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} pipe : u64 -> i32 / unsafe := foreign (
+  symbol     := "pipe",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} dup2 : i32 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "dup2",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} close : i32 -> i32 / unsafe := foreign (
+  symbol     := "close",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} read : i32 -> u64 -> u64 -> i64 / unsafe := foreign (
+  symbol     := "read",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} write : i32 -> u64 -> u64 -> i64 / unsafe := foreign (
+  symbol     := "write",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} lseek : i32 -> i64 -> i32 -> i64 / unsafe := foreign (
+  symbol     := "lseek",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} open :
+  u64 -> i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe :=
+  foreign (
+    symbol     := "open",
+    target     := "aarch64-macos",
+    convention := "aapcs64",
+    failure    := "infallible"
+  )
+
+let {pub} fcntl :
+  i32 -> i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe :=
+  foreign (
+    symbol     := "fcntl",
+    target     := "aarch64-macos",
+    convention := "aapcs64",
+    failure    := "infallible"
+  )
+
+let {pub} ioctl :
+  i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe :=
+  foreign (
+    symbol     := "ioctl",
+    target     := "aarch64-macos",
+    convention := "aapcs64",
+    failure    := "infallible"
+  )
+
+let {pub} fstatat : i32 -> u64 -> u64 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "fstatat",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} faccessat : i32 -> u64 -> i32 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "faccessat",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} opendir : u64 -> u64 / unsafe := foreign (
+  symbol     := "opendir",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} readdir : u64 -> u64 / unsafe := foreign (
+  symbol     := "readdir",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} closedir : u64 -> i32 / unsafe := foreign (
+  symbol     := "closedir",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} chdir : u64 -> i32 / unsafe := foreign (
+  symbol     := "chdir",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} unlink : u64 -> i32 / unsafe := foreign (
+  symbol     := "unlink",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} getcwd : u64 -> u64 -> u64 / unsafe := foreign (
+  symbol     := "getcwd",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} umask : u32 -> u32 / unsafe := foreign (
+  symbol     := "umask",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} getpid : () -> i32 / unsafe := foreign (
+  symbol     := "getpid",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} getppid : () -> i32 / unsafe := foreign (
+  symbol     := "getppid",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} getpgrp : () -> i32 / unsafe := foreign (
+  symbol     := "getpgrp",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} setpgid : i32 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "setpgid",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} kill : i32 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "kill",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} sigaction : i32 -> u64 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "sigaction",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} sigprocmask : i32 -> u64 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "sigprocmask",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} sigpending : u64 -> i32 / unsafe := foreign (
+  symbol     := "sigpending",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} pselect : i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "pselect",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} sigwait : u64 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "sigwait",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} getpwnam : u64 -> u64 / unsafe := foreign (
+  symbol     := "getpwnam",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} times : u64 -> i64 / unsafe := foreign (
+  symbol     := "times",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+// Linux has to be told not to save the memory of a process that a signal ends. macOS does not
+// save it unless it is told to.
+let {pub} no_dump : i32 -> i32 -> i32 / unsafe :=
+  | _ _ -> 0
+
+let {pub} getrlimit : i32 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "getrlimit",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+let {pub} setrlimit : i32 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "setrlimit",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+// Whether the process has rights that the one that started it lacks.
+let {pub} is_raised : u64 -> i32 / unsafe := foreign (
+  symbol     := "issetugid",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)
+
+// Where the address of argv lies.
+let {pub} argv_place : () -> u64 / unsafe := foreign (
+  symbol     := "_NSGetArgv",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible"
+)

@@ -1,0 +1,354 @@
+// The line that somebody types on a terminal, and the keys that change it, as zsh has them in
+// its usual mode.
+let env.package.(
+  rows.(
+    act, bool, decide_bool, diverge, false, i32, mut, no_bytes, none, nth, ok, option,
+    pick, push, ref, some, str, string, true, u32, u64, u8, vec, work
+  ),
+  sys.os.(arrived, await, blocked, by_key, by_line, window, read_some, tell, waiting),
+  texts.(
+    among, char_at, code_at, cut, extent, octet, start_of, starts_name, swapped,
+    text_of, view, whole, within
+  ),
+)
+
+let typing := (
+  line : string := "",
+  // The byte at which the cursor stands.
+  at := 0,
+  // Which command of the history stands here, or their number if it is none, and then the
+  // line that waits for a way back from them.
+  from : u32,
+  own  : string := "",
+  // What Ctrl-Y puts in again.
+  taken : string := "",
+  // What Ctrl-R looks for, and what stood here before.
+  wanted : option string := none,
+  home := 0,
+  // What the terminal shows, and where in that the cursor is.
+  shown : string := "",
+  spot := 0,
+)
+
+// A key is 256 and the byte that it types, or a letter for what it does. a, e, b, f, w and x
+// go to the start, the end, and by a character or a word. As capitals they take what lies
+// between, and D takes the character under the cursor and U the line. p and n go through the
+// history, r looks for something in it, and g ends that. y puts in again what was taken, l
+// clears the screen, and m ends the line. 0 and ~ do nothing, and 255 is the end of the
+// input or a signal that takes the line back.
+//
+// What the keys with Ctrl do, from @ on.
+let controls := "~ab~DefgB~mElmn~p~r~~U~W~y~~~~~~"
+
+// Lets somebody type a line behind the prompt.
+// The modes that the terminal has now lie at the address afterwards. If a signal ended the
+// last command, which may have left others, the terminal gets those that lie there.
+let {pub} ask : i32 -> u64 -> bool -> str -> ref (vec string) -> option string / act :=
+  | fd modes mends prompt past ->
+    by_key fd modes mends
+    let s := mut (typing (from := vec.len past,))
+    // If a program left the cursor in a line, this goes on to the next one.
+    let (columns, _) := window 2
+    let few  := "                                                                "
+    let many := swapped 32 few few
+    tell "\u{1b}[7m%\u{1b}[m${cut (view many) 0 (columns - 1)}\r"
+    let got := loop () with
+      | () ->
+        // What comes at once is drawn at once.
+        match waiting fd with
+          | 0 -> draw prompt s
+          | _ -> ()
+        match (key fd, view s.line) with
+          | (255, _)    -> none
+          | (68, "")    -> none
+          | (109, line) -> some "${line}"
+          | (c, _) ->
+            change c past s
+            next ()
+    s.wanted := none
+    s.at := extent (view s.line)
+    draw prompt s
+    match (arrived ()) & 2 with
+      | 0 -> tell "\n"
+      | _ -> ()
+    by_line fd modes
+    got
+
+// Reads a line without changes, up to its end or a Ctrl-D.
+let {pub} read_plain : i32 -> mut (vec u8) -> bool / act :=
+  | fd line ->
+    loop byte fd with
+      | 255 -> ()
+      | c   ->
+        push (u8 (c & 255)) line
+        match c with
+          | 266 -> ()
+          | _   -> next (byte fd)
+    0 < vec.len line
+
+// Waits for a byte. A Ctrl-C ends that, and another signal does not.
+let byte : i32 -> u32 / act :=
+  | fd ->
+    let came := await fd (blocked () & 0xfffffffffffffffd)
+    let data := mut (no_bytes ())
+    match ((arrived ()) & 2, came) with
+      | (0, true) -> byte fd
+      | (0, _)    -> match read_some fd 1 data with
+        | ok 1 when 0 < vec.len data -> 256 + u32 data[0]
+        | _                          -> 255
+      | _         -> 255
+
+// The next key. Behind an ESC stands what the terminal sends for other keys.
+let key : i32 -> u32 / act :=
+  | fd -> match byte fd with
+    | 283 -> match byte fd with
+      | 347 -> sequence fd
+      | 335 -> sequence fd
+      // With Alt.
+      | 354 -> 119
+      | 356 -> 84
+      | 358 -> 120
+      | 383 -> 87
+      | _   -> 0
+    | 265 -> 265
+    | 383 -> 66
+    | c when 256 ≤ c ∧ c < 287 -> octet controls (c - 256)
+    | c -> c
+
+// What the terminal sends for a key without a character, from behind the ESC [ on: a number,
+// as 3 for Delete and 1;5 for Ctrl, and a letter.
+let sequence : i32 -> u32 / act :=
+  | fd -> loop 0 with
+    | n -> match byte fd with
+      | c when 304 ≤ c ∧ c < 314 -> next (n * 10 + (c - 304) & 0xffff)
+      | c when 315 ≤ c ∧ c < 320 -> next n
+      | 323 when 12 < n          -> 120
+      | 324 when 12 < n          -> 119
+      | 382            -> octet "~a~Fe~~ae" n
+      // The arrows, End and Home.
+      | c when 321 ≤ c -> octet "pnfb~e~a" (c - 321)
+      | 255            -> 255
+      | _              -> 0
+
+// Does what the key says. Keys have another meaning while Ctrl-R looks for something.
+let change : u32 -> ref (vec string) -> mut typing -> () / act :=
+  | c past s ->
+    let data := mut (no_bytes ())
+    push (u8 (c & 255)) data
+    let typed := text_of (vec.view data)
+    let most  := vec.len past
+    match ref s.wanted with
+      | some wanted -> match c with
+        | 114 -> find "${wanted}" s.from past s
+        | 66  ->
+          find
+            "${cut (view wanted) 0 (target 98 (view wanted) (extent (view wanted)))}"
+            most past s
+        | _ when 255 < c -> find (whole "${wanted}${typed}") (s.from + 1) past s
+        | _ ->
+          s.wanted := none
+          match c with
+            | 103 -> recall s.home past s
+            | _   -> change c past s
+      | none -> match c with
+        | _ when 255 < c         -> put s.at s.at (view typed) s
+        | 112 when 0 < s.from    -> recall (s.from - 1) past s
+        | 110 when s.from < most -> recall (s.from + 1) past s
+        | 114 ->
+          s.home := s.from
+          find "" 0 past s
+        | 108 ->
+          tell "\u{1b}[H\u{1b}[2J"
+          (
+            s.spot := 0;
+          )
+        | 121 ->
+          let again := "${s.taken}"
+          put s.at s.at (view again) s
+        | 85  ->
+          s.at := 0
+          change 69 past s
+        | c when c < 64 -> ()
+        | c ->
+          let way := c | 32
+          let to  := target way (view s.line) s.at
+          match c < 97 with
+            | false -> (
+              s.at := to;
+            )
+            | true  ->
+              let (from, to) := pick (to < s.at) (to, s.at) (s.at, to)
+              match among "bdf" way with
+                | true  -> ()
+                | false -> (
+                  s.taken := "${cut (view s.line) from to}";
+                )
+              put from to "" s
+
+// Puts a text in place of a part of the line, and the cursor behind it.
+let put : u32 -> u32 -> str -> mut typing -> () / work :=
+  | from to new s ->
+    let old := view s.line
+    // The bytes of a character come one by one.
+    let front := whole "${cut old 0 from}${new}"
+    let at    := extent (view front)
+    s.line := "${front}${cut old to (extent old)}"
+    (
+      s.at := at;
+    )
+
+// Shows a command of the history, or the own line behind the last one.
+let recall : u32 -> ref (vec string) -> mut typing -> () / work :=
+  | n past s ->
+    match s.from < vec.len past with
+      | true  -> ()
+      | false -> (
+        s.own := "${s.line}";
+      )
+    let line := match n < vec.len past with
+      | true  -> "${nth n past}"
+      | false -> "${s.own}"
+    s.from := n
+    put 0 (extent (view s.line)) (view line) s
+
+// Takes the last command with the text in front of a place, if there is one.
+let find : string -> u32 -> ref (vec string) -> mut typing -> () / work :=
+  | wanted before past s ->
+    loop before with
+      | 0 -> ()
+      | n -> match within (view wanted) (nth (n - 1) past) with
+        | true  -> recall (n - 1) past s
+        | false -> next (n - 1)
+    (
+      s.wanted := some wanted;
+    )
+
+// Where a key leads to from a place of the line.
+let target : u32 -> str -> u32 -> u32 / diverge :=
+  | c line at -> match c with
+    | 97             -> 0
+    | 101            -> extent line
+    | 98 when 0 < at -> start_of line (at - 1)
+    | 119            -> behind_word 98  false line at
+    | 120            -> behind_word 102 true  line at
+    | 116            -> behind_word 102 false line at
+    | _ when at < extent line ∧ (c = 102 ∨ c = 100) ->
+      let (_, size) := char_at line at
+      at + size
+    | _                                             -> at
+
+// Goes on by a character at a time until it has passed a word, or what lies between words
+// behind the rest of this one.
+let behind_word : u32 -> bool -> str -> u32 -> u32 / diverge :=
+  | c first line at -> loop (at, false) with
+    | (at, found) ->
+      let to   := target c line at
+      let over := code_at line (pick (to < at) to at)
+      let fits := decide_bool (¬((32 < over ∧ ¬(among "\"'`|,:\\+@" over)) = first))
+      match fits with
+        | false when found -> at
+        | _ when to = at   -> at
+        | _                -> next (to, fits)
+
+// Draws the line anew from its first row on, and puts the cursor at its place. Of a line with
+// more rows than the window only a part is there.
+let draw : str -> mut typing -> () / act :=
+  | prompt s ->
+    let line := view s.line
+    let (wide, high) := window 2
+    let before := "${prompt}${seen (cut line 0 s.at)}"
+    let all    := "${before}${seen (cut line s.at (extent line))}"
+    let all    := match ref s.wanted with
+      | some wanted ->
+        "${all}\n${pick (within (view wanted) line) "" "failing "}bck-i-search: ${wanted}_"
+      | none -> all
+    let at := extent (view before)
+    let (_, was, _) := place wide (view s.shown) s.spot 0xffff
+    let (_, row, column) := place wide (view all) at 0xffff
+    let (_, rows, _) := place wide (view all) 0xffffffff 0xffff
+    // The row behind the cursor is there, too, if the text has one.
+    let near := pick (row < rows) (row + 1) row
+    let over := match near < high with
+      | true  -> 0
+      | false -> near + 1 - high
+    let (from, _, _) := place wide (view all) 0xffffffff over
+    let (to, last, _) := place wide (view all) 0xffffffff (over + high)
+    // A last row that is full must not move on to the next one.
+    let (to, last, space) := match last < over + high with
+      | true  -> (to, last, " ")
+      | false -> (
+        pick (decide_bool (octet (view all) (to - 1) = 10)) (to - 1) to,
+        last - 1,
+        ""
+      )
+    tell
+      "${up was}\r\u{1b}[J${cut (view all) from to}${space}${up (last - row)}\u{1b}[${column + 1}G"
+    s.shown := "${cut (view all) from (extent (view all))}"
+    (
+      s.spot := at - from;
+    )
+
+// Shows the characters that would move the cursor.
+let seen : str -> string / work :=
+  | text -> swapped 27 "^[" (view (swapped 13 "^M" (view (swapped 8 "^H" text))))
+
+// What moves the cursor up by so many rows.
+let up : u32 -> string / work :=
+  | n -> match n with
+    | 0 -> ""
+    | _ -> "\u{1b}[${n}A"
+
+// The row and the column of a place in a text, or the start of a row that is no more to be
+// seen, and where in the text that is. A character that does not fit into the row goes to the
+// next one.
+let place : u32 -> str -> u32 -> u32 -> (u32, u32, u32) / diverge :=
+  | wide text stop most -> loop (0, 0, 0) with
+    | (i, row, column) when row < most ->
+      let (c, size) := char_at text i
+      match c with
+        | 10 when i < stop -> next (i + 1, row + 1, 0)
+        | 9 when i < stop  ->
+          next (
+            i + 1,
+            row,
+            pick ((column | 7) + 1 < wide) ((column | 7) + 1) (wide - 1)
+          )
+        // A color or a title in the prompt.
+        | 27 when i < stop ->
+          let kind := octet text (i + 1)
+          let (from, least) := match kind with
+            | 91 -> (i + 2, 64)
+            | _  -> (i + 1, 48)
+          let behind := loop from with
+            | k -> match octet text k with
+              | 0 -> k
+              | 7 -> k + 1
+              | 92 when octet text (k - 1) = 27 -> k + 1
+              | c when least ≤ c ∧ kind < 93    -> k + 1
+              | _                               -> next (k + 1)
+          next (behind, row, column)
+        | c ->
+          let cells := 1 + within_spans broad c - within_spans bare c
+          match wide < column + cells with
+            | true when 0 < column    -> next (i, row + 1, 0)
+            | _ when i < stop ∧ 0 < c -> next (i + size, row, column + cells)
+            | _                       -> (i, row, column)
+    | found -> found
+
+// The characters of Unicode 15.1 that take two columns and none, in parts: the first one of
+// a part, and the one behind it. Marks above U+FFFF are not among them.
+let broad :=
+  "\u{1100}\u{1160}\u{231a}\u{231c}\u{2329}\u{232b}\u{23e9}\u{23ed}\u{23f0}\u{23f1}\u{23f3}\u{23f4}\u{25fd}\u{25ff}\u{2614}\u{2616}\u{2648}\u{2654}\u{267f}\u{2680}\u{2693}\u{2694}\u{26a1}\u{26a2}\u{26aa}\u{26ac}\u{26bd}\u{26bf}\u{26c4}\u{26c6}\u{26ce}\u{26cf}\u{26d4}\u{26d5}\u{26ea}\u{26eb}\u{26f2}\u{26f4}\u{26f5}\u{26f6}\u{26fa}\u{26fb}\u{26fd}\u{26fe}\u{2705}\u{2706}\u{270a}\u{270c}\u{2728}\u{2729}\u{274c}\u{274d}\u{274e}\u{274f}\u{2753}\u{2756}\u{2757}\u{2758}\u{2795}\u{2798}\u{27b0}\u{27b1}\u{27bf}\u{27c0}\u{2b1b}\u{2b1d}\u{2b50}\u{2b51}\u{2b55}\u{2b56}\u{2e80}\u{302a}\u{302e}\u{303f}\u{3041}\u{3097}\u{309b}\u{3248}\u{3250}\u{4dc0}\u{4e00}\u{a4c7}\u{a960}\u{a97d}\u{ac00}\u{d7a4}\u{f900}\u{fada}\u{fe10}\u{fe1a}\u{fe30}\u{fe6c}\u{ff01}\u{ff61}\u{ffe0}\u{ffe7}\u{16fe0}\u{1b2fc}\u{1f004}\u{1f005}\u{1f0cf}\u{1f0d0}\u{1f18e}\u{1f18f}\u{1f191}\u{1f19b}\u{1f200}\u{1f321}\u{1f32d}\u{1f336}\u{1f337}\u{1f37d}\u{1f37e}\u{1f394}\u{1f3a0}\u{1f3cb}\u{1f3cf}\u{1f3d4}\u{1f3e0}\u{1f3f1}\u{1f3f4}\u{1f3f5}\u{1f3f8}\u{1f43f}\u{1f440}\u{1f441}\u{1f442}\u{1f4fd}\u{1f4ff}\u{1f53e}\u{1f54b}\u{1f54f}\u{1f550}\u{1f568}\u{1f57a}\u{1f57b}\u{1f595}\u{1f597}\u{1f5a4}\u{1f5a5}\u{1f5fb}\u{1f650}\u{1f680}\u{1f6c6}\u{1f6cc}\u{1f6cd}\u{1f6d0}\u{1f6d3}\u{1f6d5}\u{1f6e0}\u{1f6eb}\u{1f6ed}\u{1f6f4}\u{1f6fd}\u{1f7e0}\u{1f7f1}\u{1f90c}\u{1f93b}\u{1f93c}\u{1f946}\u{1f947}\u{1fa00}\u{1fa70}\u{1faf9}\u{20000}\u{2fffe}\u{30000}\u{3fffe}"
+
+let bare :=
+  "\u{1} \u{300}\u{370}\u{483}\u{48a}\u{591}\u{5be}\u{5bf}\u{5c0}\u{5c1}\u{5c3}\u{5c4}\u{5c6}\u{5c7}\u{5c8}\u{610}\u{61b}\u{64b}\u{660}\u{670}\u{671}\u{6d6}\u{6dd}\u{6df}\u{6e5}\u{6e7}\u{6e9}\u{6ea}\u{6ee}\u{711}\u{712}\u{730}\u{74b}\u{7a6}\u{7b1}\u{7eb}\u{7f4}\u{7fd}\u{7fe}\u{816}\u{81a}\u{81b}\u{824}\u{825}\u{828}\u{829}\u{82e}\u{859}\u{85c}\u{898}\u{8a0}\u{8ca}\u{8e2}\u{8e3}\u{903}\u{93a}\u{93b}\u{93c}\u{93d}\u{941}\u{949}\u{94d}\u{94e}\u{951}\u{958}\u{962}\u{964}\u{981}\u{982}\u{9bc}\u{9bd}\u{9c1}\u{9c5}\u{9cd}\u{9ce}\u{9e2}\u{9e4}\u{9fe}\u{a03}\u{a3c}\u{a3d}\u{a41}\u{a52}\u{a70}\u{a72}\u{a75}\u{a76}\u{a81}\u{a83}\u{abc}\u{abd}\u{ac1}\u{ac9}\u{acd}\u{ace}\u{ae2}\u{ae4}\u{afa}\u{b02}\u{b3c}\u{b3d}\u{b3f}\u{b40}\u{b41}\u{b45}\u{b4d}\u{b57}\u{b62}\u{b64}\u{b82}\u{b83}\u{bc0}\u{bc1}\u{bcd}\u{bce}\u{c00}\u{c01}\u{c04}\u{c05}\u{c3c}\u{c3d}\u{c3e}\u{c41}\u{c46}\u{c57}\u{c62}\u{c64}\u{c81}\u{c82}\u{cbc}\u{cbd}\u{cbf}\u{cc0}\u{cc6}\u{cc7}\u{ccc}\u{cce}\u{ce2}\u{ce4}\u{d00}\u{d02}\u{d3b}\u{d3d}\u{d41}\u{d45}\u{d4d}\u{d4e}\u{d62}\u{d64}\u{d81}\u{d82}\u{dca}\u{dcb}\u{dd2}\u{dd7}\u{e31}\u{e32}\u{e34}\u{e3b}\u{e47}\u{e4f}\u{eb1}\u{eb2}\u{eb4}\u{ebd}\u{ec8}\u{ecf}\u{f18}\u{f1a}\u{f35}\u{f36}\u{f37}\u{f38}\u{f39}\u{f3a}\u{f71}\u{f7f}\u{f80}\u{f85}\u{f86}\u{f88}\u{f8d}\u{fbd}\u{fc6}\u{fc7}\u{102d}\u{1031}\u{1032}\u{1038}\u{1039}\u{103b}\u{103d}\u{103f}\u{1058}\u{105a}\u{105e}\u{1061}\u{1071}\u{1075}\u{1082}\u{1083}\u{1085}\u{1087}\u{108d}\u{108e}\u{109d}\u{109e}\u{1160}\u{1200}\u{135d}\u{1360}\u{1712}\u{1715}\u{1732}\u{1734}\u{1752}\u{1754}\u{1772}\u{1774}\u{17b4}\u{17b6}\u{17b7}\u{17be}\u{17c6}\u{17c7}\u{17c9}\u{17d4}\u{17dd}\u{17de}\u{180b}\u{180e}\u{180f}\u{1810}\u{1885}\u{1887}\u{18a9}\u{18aa}\u{1920}\u{1923}\u{1927}\u{1929}\u{1932}\u{1933}\u{1939}\u{193c}\u{1a17}\u{1a19}\u{1a1b}\u{1a1c}\u{1a56}\u{1a57}\u{1a58}\u{1a61}\u{1a62}\u{1a63}\u{1a65}\u{1a6d}\u{1a73}\u{1a80}\u{1ab0}\u{1b04}\u{1b34}\u{1b35}\u{1b36}\u{1b3b}\u{1b3c}\u{1b3d}\u{1b42}\u{1b43}\u{1b6b}\u{1b74}\u{1b80}\u{1b82}\u{1ba2}\u{1ba6}\u{1ba8}\u{1baa}\u{1bab}\u{1bae}\u{1be6}\u{1be7}\u{1be8}\u{1bea}\u{1bed}\u{1bee}\u{1bef}\u{1bf2}\u{1c2c}\u{1c34}\u{1c36}\u{1c38}\u{1cd0}\u{1cd3}\u{1cd4}\u{1ce1}\u{1ce2}\u{1ce9}\u{1ced}\u{1cee}\u{1cf4}\u{1cf5}\u{1cf8}\u{1cfa}\u{1dc0}\u{1e00}\u{200b}\u{2010}\u{202a}\u{202f}\u{2060}\u{2070}\u{20d0}\u{20f1}\u{2cef}\u{2cf2}\u{2d7f}\u{2d80}\u{2de0}\u{2e00}\u{302a}\u{302e}\u{3099}\u{309b}\u{a66f}\u{a673}\u{a674}\u{a67e}\u{a69e}\u{a6a0}\u{a6f0}\u{a6f2}\u{a802}\u{a803}\u{a806}\u{a807}\u{a80b}\u{a80c}\u{a825}\u{a827}\u{a82c}\u{a82d}\u{a8c4}\u{a8c6}\u{a8e0}\u{a8f2}\u{a8ff}\u{a900}\u{a926}\u{a92e}\u{a947}\u{a952}\u{a980}\u{a983}\u{a9b3}\u{a9b4}\u{a9b6}\u{a9ba}\u{a9bc}\u{a9be}\u{a9e5}\u{a9e6}\u{aa29}\u{aa2f}\u{aa31}\u{aa33}\u{aa35}\u{aa37}\u{aa43}\u{aa44}\u{aa4c}\u{aa4d}\u{aa7c}\u{aa7d}\u{aab0}\u{aab1}\u{aab2}\u{aab5}\u{aab7}\u{aab9}\u{aabe}\u{aac0}\u{aac1}\u{aac2}\u{aaec}\u{aaee}\u{aaf6}\u{aaf7}\u{abe5}\u{abe6}\u{abe8}\u{abe9}\u{abed}\u{abee}\u{fb1e}\u{fb1f}\u{fe00}\u{fe10}\u{fe20}\u{fe30}\u{feff}\u{ff00}\u{e0000}\u{e1000}"
+
+// 1 if the character lies in one of the parts, and else 0.
+let within_spans : str -> u32 -> u32 / diverge :=
+  | parts c -> loop (0, 0) with
+    | (i, inside) when i < extent parts ->
+      let (edge, size) := char_at parts i
+      match edge ≤ c with
+        | true  -> next (i + size, 1 - inside)
+        | false -> inside
+    | (_, inside) -> inside

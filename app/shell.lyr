@@ -1,17 +1,18 @@
 // What a shell knows: its variables, parameters, options and the commands that it read.
+let env.deps.c
 let env.package.(
   rows.(
     act, book, bool, decide_bool, diverge, drop_name, effect, err, fail, false, get,
-    i32, mut, none, ok, option, push, ref, shared, some, state, str, string, true, u32,
-    u64, u8, unsafe, vec, work
+    i32, ignore, mut, none, ok, option, push, ref, shared, some, state, str, string,
+    true, u32, u64, u8, unsafe, vec, work
   ),
   syntax.tree,
   syntax.tree.(command, empty_store),
-  sys.c, sys.os,
-  sys.os.(bit, load, message, string_at, symbol, write_text),
+  sys.os,
+  sys.os.(bit, load, message, string_at, symbol, tell),
   texts.(
-    between, code_at, is_digit, is_name, pair, pieces, place_in, seek, trimmed, view,
-    whole
+    between, code_at, extent, is_digit, is_name, pair, pieces, place_in, seek, trimmed,
+    view, whole
   ),
 )
 let env.package.rows
@@ -27,23 +28,20 @@ let {pub} run : effect := (act, fail stop)
 
 // What the code names often comes first: the checker walks over all fields in front of one.
 let {pub} shell := (
-  status     : u32           := 0,
-  line       : u32           := 1,
-  leave      : leaving       := staying,
-  jobs       : vec job       := vec.empty (),
-  store      : tree.store    := empty_store (),
+  status := 0,
+  line   := 1,
+  leave  := staying,
+  jobs : vec job := vec.empty (),
+  store := empty_store (),
   variables  : book variable := rows.fresh (),
   parameters : vec string    := vec.empty (),
-  past       : past          := past (),
+  past    := past (),
+  signals := signals (),
+  inside  := inside (),
+  rest    := rest (),
   // Whether commands get process groups of their own. Only the shell itself, and no
   // subshell, does that because of set -m.
-  controls : bool := false,
-  // The signals with a command, which are blocked outside of wait.
-  heard : u64 := 0,
-  // The signals whose commands run now.
-  busy : u64 := 0,
-  // The signals that an interactive shell ignores as long as they have no trap.
-  calm : u64 := 0,
+  controls := false,
   // How many loops, and how many functions and dot scripts, are around the command.
   loops : u32 := 0,
   calls : u32 := 0,
@@ -51,6 +49,56 @@ let {pub} shell := (
   tested    : u32               := 0,
   aliases   : book string       := rows.fresh (),
   functions : book (rc command) := rows.fresh (),
+  // The copies of descriptors that redirections took away.
+  saved : vec saved := vec.empty (),
+  pid   : i32,
+  // $0, and the word in front of messages.
+  name : string,
+)
+
+let {pub} rest := (
+  // The terminal of a shell with job control.
+  terminal : i32 := -1,
+  // $!, or 0.
+  background : i32 := 0,
+  flags := 0,
+  // Whether commands come from the standard directories, as command -p wants.
+  standard  := false,
+  subshell  := false,
+  lent_jobs := false,
+  // Whether an error of the builtin that runs ends the shell.
+  special := false,
+  // Where getopts goes on in a parameter with several options.
+  option_at := 0,
+  // Nothing comes behind the command, so a program may take the place of the shell.
+  last := false,
+  // Where programs were found, as long as PATH stays the same.
+  places : book string := rows.fresh (),
+  // Whether IFS has nothing but blanks.
+  blanks := true,
+)
+
+let {pub} inside := (
+  // A command of a subshell may run without a process of its own. Then the shell keeps what
+  // it writes, and the variables that it changes.
+  catches := false,
+  caught : vec u8   := vec.empty (),
+  hidden : vec kept := vec.empty (),
+  // Whether programs start without an end that the shell waits for. Then parked becomes the
+  // number of the process.
+  parks := false,
+  parked : i32 := 0,
+  // The status of the last command substitution, for a command without a name.
+  inner : option u32 := none,
+)
+
+let {pub} signals := (
+  // The signals with a command, which are blocked outside of wait.
+  heard : u64 := 0,
+  // The signals whose commands run now.
+  busy : u64 := 0,
+  // The signals that an interactive shell ignores as long as they have no trap.
+  calm : u64 := 0,
   // The commands of trap. An empty one ignores the signal.
   traps : vec (option string) := vec.empty (),
   // The signals that were blocked when the shell started.
@@ -59,56 +107,21 @@ let {pub} shell := (
   deaf : u64 := 0,
   // Whether a trap runs, and the status in front of it.
   in_trap : option u32 := none,
-  // Whether commands come from the standard directories, as command -p wants.
-  standard : bool := false,
-  subshell : bool := false,
   // In a subshell traps and jobs are those of the shell around it until it has its own.
-  stale     : bool := false,
-  lent_jobs : bool := false,
-  // The status of the last command substitution, for a command without a name.
-  inner : option u32 := none,
-  // The copies of descriptors that redirections took away.
-  saved : vec saved := vec.empty (),
-  // A command of a subshell may run without a process of its own. Then the shell keeps what
-  // it writes, and the variables that it changes.
-  catches : bool     := false,
-  caught  : vec u8   := vec.empty (),
-  hidden  : vec kept := vec.empty (),
-  // Whether programs start without an end that the shell waits for. Then parked becomes the
-  // number of the process.
-  parks  : bool := false,
-  parked : i32  := 0,
-  // Whether an error of the builtin that runs ends the shell.
-  special : bool := false,
-  flags   : u32  := 0,
-  pid     : i32,
-  // Where getopts goes on in a parameter with several options.
-  option_at : u32 := 0,
-  // Nothing comes behind the command, so a program may take the place of the shell.
-  last : bool := false,
-  // Where programs were found, as long as PATH stays the same.
-  places : book string := rows.fresh (),
-  // Whether IFS has nothing but blanks.
-  blanks : bool := true,
-  // $0, and the word in front of messages.
-  name : string,
-  // The terminal of a shell with job control.
-  terminal : i32 := -1,
-  // $!, or 0.
-  background : i32 := 0,
+  stale := false,
 )
 
 // The history, see env.package.history.
 let {pub} past := (
   // The commands, from the oldest one on, and the number of that one.
   lines : vec string := vec.empty (),
-  first : u32        := 1,
+  first := 1,
   // How many of them belong to the command that runs, and its text if it may be an fc, which
   // the history gets later or not at all.
   own  : u32    := 0,
   held : string := "",
   // Whether fc runs a command again.
-  repeats : bool := false,
+  repeats := false,
 )
 
 let {pub} leaving := (
@@ -119,9 +132,9 @@ let {pub} leaving := (
 )
 
 let {pub} variable := (
-  value    : option string,
-  exported : bool := false,
-  fixed    : bool := false,
+  value : option string,
+  exported := false,
+  fixed    := false,
 )
 
 // A variable that another value hides for a while.
@@ -163,38 +176,38 @@ let {pub} state_of := (
 
 // Options
 
-let all_exported : u32 := 1
+let all_exported      := 1
 
-let {pub} exits : u32 := 2
+let {pub} exits       := 2
 
-let {pub} no_glob : u32 := 4
+let {pub} no_glob     := 4
 
-let {pub} monitors : u32 := 16
+let {pub} monitors    := 16
 
-let {pub} reads_only : u32 := 32
+let {pub} reads_only  := 32
 
-let {pub} no_unset : u32 := 64
+let {pub} no_unset    := 64
 
-let {pub} shows_input : u32 := 128
+let {pub} shows_input := 128
 
-let {pub} traces : u32 := 256
+let {pub} traces      := 256
 
-let {pub} no_clobber : u32 := 512
+let {pub} no_clobber  := 512
 
-let {pub} no_log : u32 := 4096
+let {pub} no_log      := 4096
 
-let vi : u32 := 8192
+let vi                := 8192
 
-let {pub} pipe_fails : u32 := 16384
+let {pub} pipe_fails  := 16384
 
-let {pub} interactive : u32 := 32768
+let {pub} interactive := 32768
 
-let {pub} from_input : u32 := 65536
+let {pub} from_input  := 65536
 
-let {pub} from_text : u32 := 131072
+let {pub} from_text   := 131072
 
 // The letters of the options in the order of their bits, with a - for those without one.
-let letters_in_order : str := "aefhmnuvxCb----isc"
+let letters_in_order := "aefhmnuvxCb----isc"
 
 // The names in the same order.
 let {pub} names_in_order :
@@ -209,29 +222,26 @@ let {pub} by_letter : u32 -> option u32 / diverge :=
       | _                    -> none
 
 let {pub} by_name : str -> option u32 / work :=
-  | name -> place_in name 0 (pieces 32 names_in_order) |> bit_at
-
-let bit_at : option u32 -> option u32 :=
-  | letter -> match letter with
+  | name -> match place_in name 0 (pieces 32 names_in_order) with
     | some at when at < 32 -> some (u32 1 << at)
     | _                    -> none
 
 let {pub} has : u32 -> ref shell -> bool :=
-  | flag s -> decide_bool (¬(s.flags & flag = 0))
+  | flag s -> decide_bool (¬(s.rest.flags & flag = 0))
 
 let {pub} set_flag : u32 -> bool -> mut shell -> () / state :=
   | flag on s -> match on with
     | true  -> (
-      s.flags := s.flags | flag;
+      s.rest.flags := s.rest.flags | flag;
     )
     | false -> (
-      s.flags := s.flags & (flag ^ 0xffffffff);
+      s.rest.flags := s.rest.flags & (flag ^ 0xffffffff);
     )
 
 // The letters of the options that are on, as $- gives them.
 let {pub} letters_of : ref shell -> string / work :=
   | s -> loop (0, "") with
-    | (i, found) when i < str.len letters_in_order ->
+    | (i, found) when i < extent letters_in_order ->
       match by_letter (code_at letters_in_order i) with
         | some flag when has flag s ->
           next (i + 1, "${found}${between letters_in_order i (i + 1)}")
@@ -241,11 +251,6 @@ let {pub} letters_of : ref shell -> string / work :=
 // Messages
 
 // Writes a message with the name of the shell in front.
-let {pub} tell : string -> () / act :=
-  | text ->
-    let _ := write_text 2 (view text)
-    ()
-
 let {pub} complain : string -> ref shell -> () / act :=
   | text s -> tell "${s.name}: ${text}\n"
 
@@ -258,14 +263,14 @@ let {pub} refuse : string -> mut shell -> a / run :=
 let {pub} give_up : u32 -> mut shell -> a / run :=
   | status s ->
     s.status := status
-    let ends := ¬(has interactive s) ∨ s.subshell
+    let ends := ¬(has interactive s) ∨ s.rest.subshell
     fail (stop (ends := ends, status := status))
 
 // An error of a builtin, which ends a shell that nobody types into if the builtin is special.
 let {pub} fault : u32 -> string -> mut shell -> () / run :=
   | status text s ->
     complain text s
-    match s.special with
+    match s.rest.special with
       | true  -> give_up status s
       | false -> (
         s.status := status;
@@ -273,7 +278,7 @@ let {pub} fault : u32 -> string -> mut shell -> () / run :=
 
 // Whether the signal was ignored when the shell started.
 let {pub} is_deaf : u32 -> ref shell -> bool :=
-  | signal s -> decide_bool (¬(s.deaf & bit signal = 0))
+  | signal s -> decide_bool (¬(s.signals.deaf & bit signal = 0))
 
 // Where to read and where to write.
 let {pub} new_pipe : mut shell -> (i32, i32) / run :=
@@ -334,10 +339,10 @@ let {pub} put : str -> string -> mut shell -> () / work :=
 // The same for the place that the name has among the variables, if it has one.
 let put_at : option u32 -> str -> string -> mut shell -> () / work :=
   | at name value s ->
-    match s.catches with
+    match s.inside.catches with
       | true  ->
         let old := copy_of name s
-        push (kept (name := "${name}", old := old)) s.hidden
+        push (kept (name := "${name}", old := old)) s.inside.hidden
       | false -> ()
     let value  := some (whole value)
     let shared := has all_exported s
@@ -351,16 +356,16 @@ let put_at : option u32 -> str -> string -> mut shell -> () / work :=
           | false -> ()
       | _ -> rows.put name (variable (value := value, exported := shared)) s.variables
     match name with
-      | "OPTIND" when ¬s.catches -> (
-        s.option_at := 0;
+      | "OPTIND" when ¬s.inside.catches -> (
+        s.rest.option_at := 0;
       )
-      | _                        -> changed name s
+      | _                               -> changed name s
 
 // Keeps what the shell knows of some variables in step with them.
 let changed : str -> mut shell -> () / work :=
   | name s -> match name with
     | "PATH" -> (
-      s.places := rows.fresh ();
+      s.rest.places := rows.fresh ();
     )
     | "IFS"  ->
       let blanks := match peek "IFS" s with
@@ -369,7 +374,7 @@ let changed : str -> mut shell -> () / work :=
           decide_bool (rest = "")
         | none -> true
       (
-        s.blanks := blanks;
+        s.rest.blanks := blanks;
       )
     | _      -> ()
 
@@ -401,9 +406,7 @@ let {pub} restore : str -> option variable -> mut shell -> () / work :=
   | name old s ->
     match old with
       | some v -> rows.put name v s.variables
-      | none   ->
-        let _ := drop_name name s.variables
-        ()
+      | none   -> ignore (drop_name name s.variables)
     changed name s
 
 let {pub} forget : str -> mut shell -> () / work :=
@@ -422,7 +425,7 @@ let {pub} number : str -> option u32 / work :=
   | text -> match text with
     | ""   -> none
     | text -> loop (0, 0) with
-      | (i, n) when i < str.len text ->
+      | (i, n) when i < extent text ->
         let c := code_at text i
         match is_digit c with
           | true when n < 214748364 -> next (i + 1, n * 10 + (c - 48))

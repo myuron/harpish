@@ -11,9 +11,35 @@ nix develop -c lyr build
 .work/dev/app/harpish -c 'echo "$((6 * 7))"'
 ```
 
-POSIX が必須としないもののうち、行の編集(矢印キーや Ctrl-R)はありません。`printf` の `%f` などの小数は、`PATH` にある `printf` に任せます。スクリプトが FIFO を開いて相手を待つ間は、`trap` したシグナルのコマンドは、開き終わるまで走りません。
+`printf` の `%f` などの小数は、`PATH` にある `printf` に任せます。スクリプトが FIFO を開いて相手を待つ間は、`trap` したシグナルのコマンドは、開き終わるまで走りません。
 
 リンクには、Linux では `/usr/bin/cc`、macOS では Xcode の Command Line Tools を使います。
+
+## 行の編集
+
+端末で打つ行は、矢印キーなどで直せます。キーの働きは、標準の zsh とほぼ同じです。
+
+| キー | 働き |
+| --- | --- |
+| ←、→(Ctrl-B、Ctrl-F) | 1文字動く |
+| Home、End(Ctrl-A、Ctrl-E) | 行の先頭、終わりへ動く |
+| Ctrl-←、Ctrl-→(Alt-B、Alt-F) | 1単語動く |
+| ↑、↓(Ctrl-P、Ctrl-N) | 履歴の前のコマンド、次のコマンドを出す。打ちかけの行は、↓で戻ってくる |
+| Ctrl-R | 打った文字を含むコマンドを、履歴の新しい方から探す。もう一度押すと、さらに前を探す。Enter で走らせ、矢印キーなどで直しに移り、Ctrl-G でやめる |
+| Backspace、Delete | 前の1文字、カーソルの所の1文字を消す |
+| Ctrl-W(Alt-Backspace)、Alt-D | 前の1単語、次の1単語を消す |
+| Ctrl-U、Ctrl-K | 行の全部、カーソルから終わりまでを消す |
+| Ctrl-Y | 最後に消した単語や行を、カーソルの所に入れる |
+| Ctrl-L | 画面を消す |
+| Ctrl-C | 打ちかけの行を捨てる |
+| Ctrl-D | 空の行なら、シェルを終える。文字があれば、カーソルの所の1文字を消す |
+
+- 補完(Tab)、元に戻す(undo)、vi の操作(`set -o vi`)はない。Tab は、そのままタブが入る。
+- 複数行を貼り付けると、1行ずつ走る。
+- 前のコマンドの出力が改行で終わっていないときは、zsh と同じく、終わりに反転した `%` を出して次の行に移る。
+- 呼び出したコマンドを直している途中で ↑、↓、Ctrl-R を使うと、直した分は消える。複数行のコマンドの中でも、↑ と ↓ は履歴を動く。
+- 窓に入りきらない長い行は、カーソルのまわりだけを出す。窓の大きさを変えたときは、次にキーを打つと書き直す。
+- `TERM` が `dumb` で始まるとき、標準入力か標準エラー出力が端末でないときは、行の編集を使わない。
 
 ## 履歴
 
@@ -52,6 +78,7 @@ alias r='fc -s'    # こうしておくと、r や r make でもう一度走ら�
 ```sh
 nix develop -c lyr task check         # 中の部品のテスト
 nix develop -c tests/posix/run.py     # yash の POSIX テスト
+nix develop -c tests/keys.py          # 行の編集。擬似端末でキーを打って調べる
 ```
 
 POSIX テストの結果の読み方は [tests/posix/README.md](tests/posix/README.md) にあります。
@@ -65,11 +92,13 @@ POSIX テストの結果の読み方は [tests/posix/README.md](tests/posix/READ
 | `app/run.lyr` | 木の実行、リダイレクト、コマンド置換、スクリプト |
 | `app/expand.lyr`、`pattern.lyr` | 単語の展開と計算、パターン |
 | `app/job.lyr` | 子プロセス、ジョブ、シグナルと、そのコマンド |
-| `app/builtin.lyr`、`talk.lyr` | 組み込みコマンド。`talk.lyr` は `echo`、`printf`、`test`、`read`、`getopts` |
+| `app/builtin.lyr` | 組み込みコマンド |
+| `app/edit.lyr` | 行の編集 |
 | `app/history.lyr` | 履歴と、`fc`、`history` |
 | `app/shell.lyr` | シェルの状態 |
 | `app/texts.lyr`、`rows.lyr` | 文字列と、並びや表 |
-| `app/sys/` | C ライブラリの呼び出し。Lyren とシステムの間にあるのは `c.lyr` だけ |
+| `app/sys/os.lyr` | システムに頼むこと。ファイル、プロセス、端末 |
+| `libc/linux/`、`libc/mac/` | C ライブラリの関数。Lyren とシステムの間にあるのはこれだけで、組み立てる機械に合う方を使う |
 
 ### 速くするための工夫
 
@@ -87,5 +116,6 @@ C の関数を呼ぶ Lyren のプログラムは、全体を1つの単位とし�
 - シェルの状態 `shell` の項目は、コードによく出るものほど前に置く。後ろの項目ほど、型の検査に手間がかかる。
 - ファイルを細かく分けない。import にも大きさがかかる。
 - 添字をたどる補助関数は、`loop` で書く。
-- 複数の節を持つ関数と、文字列で分ける `match` を減らす。
+- 複数の節を持つ関数と、文字列で分ける `match` を減らす。文字列の長さは `extent`、`bool` で2つの値を分けるのは `pick`、答えを捨てるのは `ignore` で書く。
+- なくてもよい型の注釈を書かない。
 - `work` などの効果に、`fail` の種類を増やさない。

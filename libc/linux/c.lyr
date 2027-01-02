@@ -1,0 +1,372 @@
+// The functions of the C library that the shell calls. This file is all there is between
+// Lyren and the system: no C of our own is linked.
+//
+// An address of C is a u64 here. What it leads to is read and written in
+// app/sys/os.lyr. Each system has such a file, with the same names.
+//
+// open, fcntl and ioctl take a variable number of inputs. On Linux the third one goes in the third
+// register. On macOS it goes on the stack, where the ninth input is the first one to go, so
+// callers give it in both places.
+//
+// Each binding is written out, since a record that they share costs more of the limited room
+// that a program with such bindings has.
+
+let env.core.(
+  bool.(bool, false),
+  num.(i32, i64, u32, u64),
+  ptr.(unsafe),
+)
+
+// Which of the two systems this is.
+let {pub} is_mac : bool := false
+
+let {pub} malloc : u64 -> u64 / unsafe := foreign (
+  symbol     := "malloc",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} free : u64 -> () / unsafe := foreign (
+  symbol     := "free",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} wmemset : u64 -> u32 -> u64 -> u64 / unsafe := foreign (
+  symbol     := "wmemset",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} memcmp : u64 -> u64 -> u64 -> u32 / unsafe := foreign (
+  symbol     := "memcmp",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} memchr : u64 -> i32 -> u64 -> u64 / unsafe := foreign (
+  symbol     := "memchr",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} errno_place : () -> u64 / unsafe := foreign (
+  symbol     := "__errno_location",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} strerror : i32 -> u64 / unsafe := foreign (
+  symbol     := "strerror",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} strsignal : i32 -> u64 / unsafe := foreign (
+  symbol     := "strsignal",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} dlsym : u64 -> u64 -> u64 / unsafe := foreign (
+  symbol     := "dlsym",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} fork : () -> i32 / unsafe := foreign (
+  symbol     := "fork",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} exit_now : i32 -> () / unsafe := foreign (
+  symbol     := "_exit",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} execve : u64 -> u64 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "execve",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} posix_spawn : u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u32 / unsafe :=
+  foreign (
+    symbol     := "posix_spawn",
+    target     := "x86_64-linux-none",
+    convention := "sysv64",
+    failure    := "infallible"
+  )
+
+let {pub} waitpid : i32 -> u64 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "waitpid",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} pipe : u64 -> i32 / unsafe := foreign (
+  symbol     := "pipe",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} dup2 : i32 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "dup2",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} close : i32 -> i32 / unsafe := foreign (
+  symbol     := "close",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} read : i32 -> u64 -> u64 -> i64 / unsafe := foreign (
+  symbol     := "read",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} write : i32 -> u64 -> u64 -> i64 / unsafe := foreign (
+  symbol     := "write",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} lseek : i32 -> i64 -> i32 -> i64 / unsafe := foreign (
+  symbol     := "lseek",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} open :
+  u64 -> i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe :=
+  foreign (
+    symbol     := "open",
+    target     := "x86_64-linux-none",
+    convention := "sysv64",
+    failure    := "infallible"
+  )
+
+let {pub} fcntl :
+  i32 -> i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe :=
+  foreign (
+    symbol     := "fcntl",
+    target     := "x86_64-linux-none",
+    convention := "sysv64",
+    failure    := "infallible"
+  )
+
+let {pub} ioctl :
+  i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe :=
+  foreign (
+    symbol     := "ioctl",
+    target     := "x86_64-linux-none",
+    convention := "sysv64",
+    failure    := "infallible"
+  )
+
+let {pub} fstatat : i32 -> u64 -> u64 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "fstatat",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} faccessat : i32 -> u64 -> i32 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "faccessat",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} opendir : u64 -> u64 / unsafe := foreign (
+  symbol     := "opendir",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} readdir : u64 -> u64 / unsafe := foreign (
+  symbol     := "readdir",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} closedir : u64 -> i32 / unsafe := foreign (
+  symbol     := "closedir",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} chdir : u64 -> i32 / unsafe := foreign (
+  symbol     := "chdir",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} unlink : u64 -> i32 / unsafe := foreign (
+  symbol     := "unlink",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} getcwd : u64 -> u64 -> u64 / unsafe := foreign (
+  symbol     := "getcwd",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} umask : u32 -> u32 / unsafe := foreign (
+  symbol     := "umask",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} getpid : () -> i32 / unsafe := foreign (
+  symbol     := "getpid",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} getppid : () -> i32 / unsafe := foreign (
+  symbol     := "getppid",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} getpgrp : () -> i32 / unsafe := foreign (
+  symbol     := "getpgrp",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} setpgid : i32 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "setpgid",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} kill : i32 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "kill",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} sigaction : i32 -> u64 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "sigaction",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} sigprocmask : i32 -> u64 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "sigprocmask",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} sigpending : u64 -> i32 / unsafe := foreign (
+  symbol     := "sigpending",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} pselect : i32 -> u64 -> u64 -> u64 -> u64 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "pselect",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} sigwait : u64 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "sigwait",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} getpwnam : u64 -> u64 / unsafe := foreign (
+  symbol     := "getpwnam",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} times : u64 -> i64 / unsafe := foreign (
+  symbol     := "times",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+// Keeps Linux from saving the memory of a process that a signal ends, for the inputs 4 and
+// 0. A limit for the size of such files does not, where a program takes them.
+let {pub} no_dump : i32 -> i32 -> i32 / unsafe := foreign (
+  symbol     := "prctl",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} getrlimit : i32 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "getrlimit",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+let {pub} setrlimit : i32 -> u64 -> i32 / unsafe := foreign (
+  symbol     := "setrlimit",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+// Whether the process has rights that the one that started it lacks, for the input 23, which
+// asks for that among other things.
+let {pub} is_raised : u64 -> i32 / unsafe := foreign (
+  symbol     := "getauxval",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible"
+)
+
+// Only macOS has a function that gives the place of argv.
+let {pub} argv_place : () -> u64 / unsafe :=
+  | () -> 0

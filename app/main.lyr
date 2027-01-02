@@ -1,4 +1,5 @@
 // harpish, a strictly conforming POSIX shell.
+let env.deps.c
 let env.package.(
   builtin.(copy_all, flags, logical),
   history.(numbered, settle),
@@ -10,14 +11,13 @@ let env.package.(
   run.(all, close_down, expanded, open, step),
   shell.(
     find, fresh, from_input, from_text, has, interactive, monitors, put, refuse,
-    restore, run, set_flag, shell, staying, stop, take_environment, tell, variable
+    restore, run, set_flag, shell, staying, stop, take_environment, value_of, variable
   ),
   syntax.source,
   syntax.source.(drop_text, source),
-  sys.c,
   sys.os.(
-    blocked, caught, child_signal, choose, close, is_terminal, load, look, parent,
-    respond, string_at, symbol
+    blank, blocked, caught, child_signal, close, is_terminal, load, look, respond,
+    string_at, symbol
   ),
   texts.(begins, seek, view),
 )
@@ -38,7 +38,7 @@ let main : () -> () / act :=
       | 0 -> "harpish"
       | _ -> "${nth 0 words}"
     let s := mut (fresh name)
-    s.mask := blocked ()
+    s.signals.mask := blocked ()
     respond (child_signal ()) caught
     take_environment s
     set_up s
@@ -49,7 +49,7 @@ let main : () -> () / act :=
 // The place of the first argument, which is the name of the program. On Linux the number
 // of them lies at the end of the stack, and the list behind it.
 let argument_list : () -> u64 / act :=
-  | () -> match choose false true with
+  | () -> match c.is_mac with
     | true  ->
       let place := with unsafe
         c.argv_place ()
@@ -63,7 +63,9 @@ let set_up : mut shell -> () / act :=
     usual "PS1" "$ " s
     usual "PS2" "> " s
     usual "PS4" "+ " s
-    put "PPID" "${parent ()}" s
+    let parent := with unsafe
+      c.getppid ()
+    put "PPID" "${parent}" s
     match logical s with
       | some path -> put "PWD" path s
       | none      -> ()
@@ -136,6 +138,9 @@ let start : ref (vec string) -> mut shell -> () / run :=
         let from := mut (source.of_file 0)
         from.breaks := types
         from.keeps := types
+        from.modes := match begins "dumb" (view (value_of "TERM" s)) with
+          | true  -> 0
+          | false -> blank ()
         match types with
           | false -> all from s
           | true  ->
@@ -150,7 +155,8 @@ let converse : mut source -> mut shell -> () / run :=
     s.past.own := 0
     s.past.repeats := false
     let prompt := run.prompt "PS1" "$ " s
-    tell (numbered (view prompt) s)
+    from.mends := 384 < s.status ∧ 0 < from.modes ∧ 0 < load from.modes
+    from.first := numbered (view prompt) s
     from.prompt := run.prompt "PS2" "> " s
     let over := with attempt stop
       step from s
@@ -163,11 +169,11 @@ let converse : mut source -> mut shell -> () / run :=
       | err _ ->
         drop_text from
         s.tested := 0
-        s.in_trap := none
-        s.busy := 0
+        s.signals.in_trap := none
+        s.signals.busy := 0
         s.loops := 0
         s.calls := 0
-        s.standard := false
+        s.rest.standard := false
         s.leave := staying
         converse from s
 
