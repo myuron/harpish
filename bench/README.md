@@ -1,6 +1,6 @@
 # 速さの比べ方
 
-`run.py` は、同じ仕事を harpish とほかのシェルにさせて、かかった時間の中央値(ミリ秒)を表にします。標準では bash、zsh、fish と比べます。
+`run.py` は、同じ仕事を Harpish とほかのシェルにさせて、かかった時間の中央値(ミリ秒)を表にします。標準では bash、zsh、fish と比べます。
 
 ```sh
 nix develop -c lyr build
@@ -13,7 +13,7 @@ nix shell nixpkgs#bash nixpkgs#zsh nixpkgs#fish nixpkgs#python3 -c bench/run.py
 | `--starts` | 「起動」を走らせる回数 | 200 |
 | `--only` | 名前にこの語を含む項目だけを測る | 全部 |
 | `--shells` | 比べる相手。`PATH` から探す | `bash,zsh,fish` |
-| `--harpish` | 測る harpish | `.work/dev/app/harpish` |
+| `--harpish` | 測る Harpish | `.work/dev/app/harpish` |
 
 シェルは順番に1回ずつ走らせるので、途中で機械が遅くなっても、1つのシェルだけが損をすることはありません。設定ファイルは読ませず、どのシェルにも同じ小さな環境を渡します。答えがそろわないときは、その項目の行を出さずに止まります。fish は POSIX の文法を読まないので、同じ仕事を fish の書き方で書いています。
 
@@ -21,7 +21,7 @@ nix shell nixpkgs#bash nixpkgs#zsh nixpkgs#fish nixpkgs#python3 -c bench/run.py
 
 2027-01-01 に、Linux(x86-64、Xeon 2.1 GHz、4コア)で測りました。単位はミリ秒で、小さいほど速いことを表します。相手は bash 5.3.20、zsh 5.9.3、fish 4.10.0 です。macOS では測っていません。
 
-| 項目 | harpish | 変更前の harpish | bash | zsh | fish |
+| 項目 | Harpish | 変更前の Harpish | bash | zsh | fish |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 起動 | 1.4 | 1.6 | 1.7 | 1.7 | 3.7 |
 | 外部コマンド 500回 | 965.4 | 1107.7 | 1128.0 | 1130.1 | 1092.6 |
