@@ -124,10 +124,14 @@ let start : ref (vec string) -> mut shell -> () / run :=
         rename at words s
         match open (nth at words) s with
           | none    ->
-            let status := match look true (nth at words) with
-              | some _ -> 128
-              | none   -> 127
-            fail (stop (ends := true, status := status))
+            fail (
+              stop (
+                ends   := true,
+                status := match look true (nth at words) with
+                  | some _ -> 128
+                  | none   -> 127
+              )
+            )
           | some fd ->
             let from := mut (source.of_file fd)
             all from s

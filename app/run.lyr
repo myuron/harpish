@@ -164,9 +164,8 @@ let pipeline : ref (list tree.command) -> str -> mut shell -> () / run :=
     | commands ->
       let members := mut (vec.empty ())
       piped commands (-1) members s
-      let status := wait_front (mem.replace members (vec.empty ())) text s
       (
-        s.status := status;
+        s.status := wait_front (mem.replace members (vec.empty ())) text s;
       )
 
 let piped :
@@ -177,6 +176,7 @@ let piped :
       let is_last := match rest with
         | nil -> true
         | _   -> false
+      // To close -1 does nothing.
       let (from, to) : (i32, i32) := match is_last with
         | true  -> (-1, -1)
         | false -> new_pipe s
@@ -198,7 +198,7 @@ let piped :
           let pid := child true (pid_of members 0) (
             | s -> (
               connect input 0;
-              close_one from;
+              close from;
               connect to 1;
               match done with
                 | some status -> (
@@ -213,8 +213,8 @@ let piped :
           ) s
           member (pid := pid, state := running)
       push member members
-      close_one input
-      close_one to
+      close input
+      close to
       piped rest from members s
 
 // Starts a program between two pipes, which gets no other ends of them.
@@ -247,10 +247,6 @@ let connect : i32 -> i32 -> () / act :=
   | from to ->
     let _ := copy_onto from to
     close from
-
-let close_one : i32 -> () / io :=
-  | fd when fd < 0 -> ()
-  | fd             -> close fd
 
 // Ends a copy of the shell.
 let {pub} close_down : result () stop -> mut shell -> () / act :=
@@ -382,9 +378,8 @@ let compound : ref tree.body -> mut shell -> () / run :=
 
 let wait_for : i32 -> str -> mut shell -> () / act :=
   | pid text s ->
-    let status := wait_front (job.alone pid) text s
     (
-      s.status := status;
+      s.status := wait_front (job.alone pid) text s;
     )
 
 // Whether the commands of a condition succeed, or none if they leave it.
@@ -641,11 +636,8 @@ let {pub} program : bool -> mut (vec string) -> mut shell -> () / run :=
     | false when s.inside.catches ∧ ¬s.inside.parks ->
       let data := mut (no_bytes ())
       mem.swap data s.inside.caught
-      let status := output_there none (| s -> execute words s) data s
+      s.status := output_there none (| s -> execute words s) data s
       mem.swap data s.inside.caught
-      (
-        s.status := status;
-      )
     | false ->
       let pid := match spawn words s with
         | pid when pid < 0 -> child true 0 (| s -> execute words s) s
