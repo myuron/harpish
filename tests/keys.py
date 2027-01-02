@@ -68,8 +68,9 @@ FILES = [
     "日本語.txt", "new\nline", "esc\x1b[31m", ".hidden", "plain", "run me", "sub dir/one file",
     "src/main.lyr", "tools/harptool1", "tools/harptool2", "tools/harpnotes", "many/",
     "wild[a]", "wilda", "tick`>ran`$", "fits/" + "1" * 30, "fits/" + "1" * 29 + "2",
+    "do$(: >ran)", "cost\\$(: >ran)", "~root", "x:~/inner", "a:b/inner", "tools/eqprog=al",
 ]
-PROGRAMS = ["run me", "tools/harptool1", "tools/harptool2"]
+PROGRAMS = ["run me", "tools/harptool1", "tools/harptool2", "tools/eqprog=al"]
 STRANGE = [b"bad\xffbyte"]
 
 # 名前、打つキー(行ごと)、履歴に残るはずの行。PATH には、標準のものに tools が加わる。
@@ -88,7 +89,7 @@ COMPLETIONS = [
      [': "foo bar"', ": 'sub dir/one file' x"]),
     ("記号のある名前", [": it" + TAB + "x", ": 'it" + TAB + "x", ": \\$" + TAB + "x", ": '$" + TAB + "x"],
      [": it\\'s x", ": 'it'\\''s' x", ": \\$dol x", ": '$dol' x"]),
-    ("~ と - で始まる名前", [": ./~" + TAB + "x", ": \\~" + TAB + "x", ": -d" + TAB + "x"],
+    ("~ と - で始まる名前", [": ./~h" + TAB + "x", ": \\~h" + TAB + "x", ": -d" + TAB + "x"],
      [": ./~home x", ": \\~home x", ": -dash x"]),
     ("日本語の名前", [": 日" + TAB + "x"], [": 日本語.txt x"]),
     ("端末を乱す文字のある名前", [": new" + TAB + "x", ": es" + TAB + "x", ': "es' + TAB + "x", ": ba" + TAB + "x"],
@@ -123,8 +124,24 @@ COMPLETIONS = [
     ("Ctrl-R のあとに補う", [": zz", "\x12zz" + TAB + " uni" + TAB + "x"], [": zz", ": zz uniq.txt x"]),
     ("パターンの文字を打ったあとは、補わない", [": wild[" + TAB + "x", ": ?ild" + TAB + "x", ": 'wild[" + TAB + "x"],
      [": wild[x", ": ?ildx", ": 'wild[a]' x"]),
-    ("` の中では、\\ を1つ多く付ける", [": `: ti" + TAB + "`", ": `: sub" + TAB + "`", ": `: 'ti" + TAB + "`"],
-     [": `: tick\\\\\\`\\>ran\\\\\\`\\\\$ `", ": `: sub\\ dir/`", ": `: 'tick\\`>ran\\`$' `"]),
+    ("` の中では、特別な文字のない名前だけを補う", [": `: uni" + TAB + "`", ": `: ti" + TAB + "ck`", ": `: 'sub" + TAB + "'`"],
+     [": `: uniq.txt `", ": `: tick`", ": `: 'sub'`"]),
+    ("` の中で、\\ や ` のあとは補わない", [": `: \\`: 'do" + TAB + "'\\``", ': "`: \\"a uni' + TAB + '\\"`"', ": `: 'a`uni" + TAB],
+     [": `: \\`: 'do'\\``", ': "`: \\"a uni\\"`"', ": `: 'a`uni"]),
+    ("` の中のコメントのあと", ["{ : `: # c`", ': "do' + TAB + "x", "}"],
+     ['{ : `: # c`\n\t: "do\\$(: >ran)" x\n\t}']),
+    ("打った $ や \\ と、補う名前を組み合わせない",
+     [': "do$' + TAB + '"', ": do$" + TAB, ': "cost\\' + TAB + 'x"', ': "cost' + TAB + "x"],
+     [': "do$"', ": do$", ': "cost\\x"', ': "cost\\\\\\$(: >ran)" x']),
+    ("~ が別の意味になる所", [": ~roo" + TAB + "x", "a=x:~/in" + TAB + "x", "a=x" + TAB + "in" + TAB],
+     [": ~roox", "a=x:~/inx", "a=x:\\~/inner"]),
+    ("= のあるプログラム", ["eqpr" + TAB, "'eqpr" + TAB], ["eqprog\\=al", "'eqprog=al'"]),
+    ("IFS で分かれる値", ["IFS=:; v=a:b", ": $v/" + TAB + "x", ': "$v/' + TAB + "x"],
+     ["IFS=:; v=a:b", ": $v/x", ': "$v/inner" x']),
+    ("字下げした終わりの印", ["cat <<E", "\x1b[200~\tE\x1b[201~", "uni" + TAB, "E"], ["cat <<E\n\t\tE\n\tuni\n\tE"]),
+    ("字下げできるヒアドキュメント", ["{ cat <<-E", "\x1b[200~\tE\x1b[201~", ": uni" + TAB, "}"],
+     ["{ cat <<-E\n\t\tE\n\t: uniq.txt\n\t}"]),
+    ("計算の << はヒアドキュメントではない", ["{ : $((1<<2))", ": uni" + TAB, "}"], ["{ : $((1<<2))\n\t: uniq.txt\n\t}"]),
     ("閉じていない $' の中では、補わない", [": $'uni" + TAB + "x'"], [": $'unix'"]),
     ("空白のある値は、引用符の中だけで補う", ["v='sub dir'", ": $v/" + TAB + "x", ': "$v/' + TAB + "x", "a=$v/" + TAB + "x"],
      ["v='sub dir'", ": $v/x", ': "$v/one file" x', "a=$v/one\\ file x"]),
@@ -401,6 +418,11 @@ def lists(shell, home, more):
     terminal.status()
 
 
+# 補った行を走らせても、ファイルの名前の中のコマンドは走らない。
+def ran(place):
+    yield "補った名前はコマンドにならない", not os.path.exists(os.path.join(place, "ran")), None
+
+
 # Ctrl-C は、どの瞬間に押しても効くはずなので、ずらしながら何回も押す。
 def interrupts(shell, home):
     for name, before, body in LOOPS:
@@ -445,6 +467,7 @@ def main():
                 found, status = edited(shell, home, lines, **more)
                 wanted = "".join(x + "\n" for x in expected).encode()
                 results.append((f"Tab: {name}", found == wanted and status is not None, (found, wanted)))
+            results += ran(place)
             results += lists(shell, home, more)
         results += others(shell, home)
         results += interrupts(shell, home)
