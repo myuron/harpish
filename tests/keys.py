@@ -180,6 +180,16 @@ LOOPS = [
     # 装置と同じ道を通って、開くのに失敗する。Ctrl-C が届いた印は、失敗しても残らなければならない。
     ("ソケットへのリダイレクト", "", "true 2>/dev/null <~/socket"),
     ("相手のいない FIFO へのリダイレクト", "mkfifo ~/fifo", ": <~/fifo"),
+    # いっぱいになった FIFO には書けない。シェルが両方の端を開いて、誰も読まない。
+    ("詰まった FIFO への echo", "mkfifo ~/a; exec 3<>~/a", "echo " + "a" * 500 + " >&3"),
+    ("詰まった FIFO への printf", "mkfifo ~/b; exec 3<>~/b", "printf %s " + "a" * 500 + " >&3"),
+    ("詰まった FIFO へのエラー", "mkfifo ~/c; exec 3<>~/c", "cd /" + "a" * 200 + " 2>&3"),
+    ("大きな文字列を詰まった FIFO へ", "mkfifo ~/d; exec 3<>~/d; x=$(seq 20000)", 'echo "$x" >&3'),
+    ("相手のいない FIFO の .", "mkfifo ~/e", ". ~/e"),
+    ("何も書かれない FIFO の .", "mkfifo ~/f; exec 3<>~/f", ". ~/f"),
+    ("終わらないファイルの .", "", ". /dev/zero"),
+    ("終わらない行の read", "", "read x </dev/zero"),
+    ("終わらない行の read -d", "", "read -d a x </dev/zero"),
     # 開いている間に当たりやすいように、たくさん並べる。
     ("$(…) の中のリダイレクト", "", "x=$(/bin/cat" + " </dev/null" * 50 + ")"),
 ]
