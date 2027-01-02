@@ -25,7 +25,7 @@ let env.package.(
   sys.os,
   sys.os.(
     await, can_seek, choose, close, file, go, is_directory, is_terminal, load, look,
-    may, message, read_line, read_some, release, room, store, write_text,
+    may, message, read_line, read_some, release, room, store, write_or_break, write_text,
   ),
   texts.(
     add, add_char, among, begins, between, builder, bytes_of, char_at, code_at, content,
@@ -212,8 +212,13 @@ let dot : ref (vec string) -> mut shell -> () / runs :=
         match path with
           | none -> fault 1 "${name}: no such file" s
           | some path -> match run.open (view path) s with
-            | none    -> fault 1 ".: not read" s
-            | some fd -> run_file (of_file fd) s
+            | none    ->
+              check s
+              fault 1 ".: not read" s
+            | some fd ->
+              let from := mut (of_file fd)
+              from.breaks := run.may_wait (view path) s
+              run_file from s
 
 // Runs the commands of a file in the shell itself, and closes it.
 let {pub} run_file : source.source -> mut shell -> () / runs :=
@@ -805,16 +810,24 @@ let names :
 // Writes to the output. An error there is one of the command.
 let {pub} say : string -> mut shell -> () / act :=
   | text s when s.inside.catches -> bytes_of (view text) s.inside.caught
-  | text s -> match write_text 1 (view text) with
-    | ok _    -> ()
-    | err why ->
-      // One message is enough.
-      match s.status with
-        | 0 -> complain "the output: ${message why}" s
-        | _ -> ()
-      (
+  | text s ->
+    let made := match s.signals.calm & s.signals.heard & 2 with
+      | 0 -> write_text 1 (view text)
+      | _ -> write_or_break (s.signals.mask | s.signals.heard) 1 (view text)
+    match made with
+      | ok _    -> ()
+      // A Ctrl-C, which the shell sees behind the command.
+      | err 4   -> (
         s.status := 1;
       )
+      | err why ->
+        // One message is enough.
+        match s.status with
+          | 0 -> complain "the output: ${message why}" s
+          | _ -> ()
+        (
+          s.status := 1;
+        )
 
 // Does something for each of the words from a place on.
 let {pub} each_word :
@@ -1454,11 +1467,12 @@ let {pub} read : ref (vec string) -> mut shell -> () / runs :=
 let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / runs :=
   | raw until data s ->
     let many := (raw ∨ decide_bool (until = 10)) ∧ can_seek 0
-    loop () with
-      | () ->
+    // Whether to look for signals although there is more to read, which hides them from await.
+    loop false with
+      | looks ->
         // The commands of signals run at once.
         let stays := loop (
-          0 < s.signals.heard ∧ await 0 (s.signals.mask | s.signals.busy)
+          0 < s.signals.heard ∧ (await 0 (s.signals.mask | s.signals.busy) ∨ looks)
         ) with
           | false -> true
           | true  ->
@@ -1468,12 +1482,15 @@ let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / runs :=
               | _       -> false
         let given := match stays with
           | false -> ok 0
-          | true when many -> match read_line true until 0 data with
-            | true  -> ok (u64 1)
-            | false -> ok 0
+          | true when many ->
+            let wanted := s.signals.heard & (s.signals.busy ^ 0xffffffffffffffff)
+            match read_line true until wanted 0 data with
+              | ok true  -> ok (u64 1)
+              | ok false -> ok 0
+              | err why  -> err why
           | true -> read_some 0 1 data
         match given with
-          | err 4 -> next ()
+          | err 4 -> next true
           | ok n when 0 < n ∧ 0 < vec.len data ->
             let last   := vec.len data - 1
             let c      := data[last]
@@ -1484,11 +1501,11 @@ let line : bool -> u8 -> mut (vec u8) -> mut shell -> bool / runs :=
               // A line goes on behind a backslash.
               | 10 when masked ->
                 vec.truncate (last - 1) data
-                next ()
+                next true
               | c when c = until ∧ masked = false ∧ (raw = true ∨ ¬(until = 92)) ->
                 vec.truncate last data
                 true
-              | _ -> next ()
+              | _ -> next (decide_bool (last & 255 = 255))
           | _ ->
             // Nothing is behind the last backslash.
             match ¬raw ∧ is_masked (vec.len data) data with

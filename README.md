@@ -13,7 +13,7 @@ nix develop -c lyr build
 
 `echo`、`printf`、`test`、`[`、`true`、`false`、`pwd` は、POSIX の決まりどおり、`PATH` に同じ名前のプログラムがあるときだけ動きます。`PATH` を `unset` したときは、bash や dash と同じく、いつも動きます。`PATH` を空にしたときや、プログラムのない場所だけにしたときは動かず、ここは bash や dash と違います。
 
-`printf` の `%f` などの小数は、`PATH` にある `printf` に任せます。`PATH` がないときは、`/usr/bin` など標準の場所から探します。スクリプトが FIFO を開いて相手を待つ間は、`trap` したシグナルのコマンドは、開き終わるまで走りません。
+`printf` の `%f` などの小数は、`PATH` にある `printf` に任せます。`PATH` がないときは、`/usr/bin` など標準の場所から探します。スクリプトが、FIFO を開いて相手を待つ間や、いっぱいのパイプに書けるのを待つ間は、`trap` したシグナルのコマンドは走りません。対話のシェルでは、どちらも Ctrl-C でやめられます。
 
 リンクには、Linux では `/usr/bin/cc`、macOS では Xcode の Command Line Tools を使います。
 

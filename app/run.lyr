@@ -1030,15 +1030,10 @@ let save : i32 -> bool -> mut shell -> () / runs :=
 let opened : i32 -> os.way -> str -> bool -> mut shell -> bool / runs :=
   | fd how path stays s ->
     save fd stays s
-    let given := match s.signals.calm & s.signals.heard & 2 with
-      | 0 -> os.open how path
-      | _ ->
-        check s
-        // No other open waits.
-        match look true path with
-          | some f when ¬(is_regular f) -> breakable how path
-          | _                           -> os.open how path
-    match given with
+    match s.signals.calm & s.signals.heard & 2 with
+      | 0 -> ()
+      | _ -> check s
+    match open_this how path s with
       | ok from -> moved from fd s
       | err 4   ->
         check s
@@ -1046,6 +1041,20 @@ let opened : i32 -> os.way -> str -> bool -> mut shell -> bool / runs :=
       | err why ->
         complain "${path}: ${message why}" s
         false
+
+// Opens a file. A Ctrl-C ends a wait for it in an interactive shell, with the error 4.
+let open_this : os.way -> str -> ref shell -> result i32 u32 / act :=
+  | how path s -> match may_wait path s with
+    | true  -> breakable how path
+    | false -> os.open how path
+
+// Whether an interactive shell, which a Ctrl-C should reach, may have to wait for the file.
+let {pub} may_wait : str -> ref shell -> bool / act :=
+  | path s -> match s.signals.calm & s.signals.heard & 2 with
+    | 0 -> false
+    | _ -> match look true path with
+      | some f -> ¬(is_regular f)
+      | none   -> false
 
 let moved : i32 -> i32 -> mut shell -> bool / act :=
   | from to s when from = to -> true
@@ -1156,14 +1165,14 @@ let {pub} step : mut source -> mut shell -> bool / runs :=
     match from.keeps with
       | true  -> note (cut ∨ (bodies < vec.len s.store.bodies ∧ has no_log s)) from s
       | false -> ()
-    // Nothing is left of what was typed.
+    // Nothing is left of what was typed. Another file ends.
     match cut with
       | true  ->
         drop_text from
         check s
       | false -> ()
     match next with
-      | _ when cut -> true
+      | _ when cut -> from.keeps
       | err why    -> refuse "line ${why.line}: ${why.reason}" s
       | ok none    -> false
       | ok (some list) ->
@@ -1304,7 +1313,8 @@ let instead : str -> ref (vec string) -> ref (vec string) -> mut shell -> () / a
 
 // Opens a script at a descriptor that no redirection names.
 let {pub} open : str -> mut shell -> option i32 / act :=
-  | path s -> match os.open reads path with
+  | path s -> match open_this reads path s with
+    | err 4   -> none
     | err why ->
       complain "${path}: ${message why}" s
       none
