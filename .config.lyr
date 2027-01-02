@@ -14,6 +14,7 @@ let steps   := [
   task (name := "lint", action := lint),
   built,
   task (name := "test_arithmetic", action := test "tests/arithmetic.lyr"),
+  task (name := "test_complete",   action := test "tests/complete.lyr"),
   task (name := "test_pattern",    action := test "tests/pattern.lyr"),
   task (name := "test_scripts", action := test "tests/scripts.lyr", after := [built]),
   task (name := "test_syntax",  action := test "tests/syntax.lyr"),

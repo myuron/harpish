@@ -1,0 +1,653 @@
+// What Tab puts behind the start of a name: the command or the file that may be meant.
+//
+// The text in front of the cursor is read only for that, by rules that are simpler than those
+// of the parser, since it is hardly ever a whole command. Nothing in it runs.
+let env.core.(
+  effect.(diverge, effect, fail, state),
+  failure.(oom),
+  mem.(alloc),
+)
+let env.package.(
+  rows.(
+    book, bool, cons, decide_bool, false, get, list, mem, mut, nil, no_names, none, nth,
+    option, pick, push, ref, some, str, string, sure, true, turned, u32, vec,
+  ),
+  shell.(variable),
+  sys.os.(arrived, file, home_of, is_directory, is_regular, look, may, names_with),
+  syntax.tree.(command),
+  texts.(
+    add_char, among, begins, between, builder, char_at, cut, digit_value, escaped,
+    extent, fresh, full, in_name, is_digit, is_name, name_end, octet, pieces, put, seek,
+    starts_name, view, whole,
+  ),
+)
+let env.package.rows
+let env.package.texts
+let env.std.(cmp, cmp.(ordering), vec.(dedup, retain, sort_unstable))
+
+// Written out again here to keep the module small where others use it, see rows.lyr.
+let {pub} work : effect := (alloc, diverge, fail oom, state)
+
+let {pub} act : effect := (work, io)
+
+// What the shell knows while somebody types. The shell lends it.
+let {pub} known := (
+  functions : book (rc command) := rows.fresh (),
+  variables : book variable     := rows.fresh (),
+)
+
+// What may stand at a place.
+let kind := (
+  | nothing
+  | program
+  | file_name
+)
+
+// The word at the cursor.
+let scan := (
+  // How far the text is read, and where the cursor is.
+  at   : u32 := 0,
+  stop : u32,
+  // Whether the word at the cursor was there, and what it may be.
+  over := false,
+  kind := nothing,
+  // The text that the word stands for, with the values of its variables. So much of it came
+  // from the last one of them.
+  text  : string := "",
+  fixed : u32    := 0,
+  // The quote that is open at the end of the word, or 0.
+  quote : u32 := 0,
+  // The ends of the here-documents that begin behind the next line feed.
+  ends : list string := nil,
+)
+
+// What Tab may put in.
+let {pub} offer := (
+  // The names, in order, and how many bytes of them are there already.
+  names : vec string,
+  typed : u32,
+  // The directory with the files, up to the slash, and whether they are files.
+  place : string,
+  files : bool,
+  // Where in the line the rest of a name goes, and the quote that is open there, or 0.
+  from  : u32,
+  quote : u32,
+  // Whether the name starts a word, so that some characters need a backslash.
+  starts : bool,
+)
+
+// The names that may be meant at a place of the line, if it is one for a command or a file.
+// The text in front of the line belongs to the same command.
+let {pub} offered :
+  str -> str -> u32 -> ref (vec string) -> ref known -> option offer / act :=
+  | before line at aliases known ->
+    let text := "${before}${line}"
+    let s    := mut (scan (stop := extent before + at,))
+    commands (view text) 0 known s
+    let word  := view s.text
+    let size  := extent word
+    let slash := behind_slash word
+    let names := mut (no_names ())
+    // Nothing but a slash can follow a variable or the home of a user.
+    let given := decide_bool (0 < s.fixed ∧ s.fixed = size)
+    let files := match s.kind with
+      | program when slash = 0 -> given
+      | _                      -> true
+    match s.kind with
+      | nothing -> ()
+      | _ when given -> match is_folder word with
+        | true  -> push (between word slash size) names
+        | false -> ()
+      | program when slash = 0 -> names_of_commands word aliases known names
+      | kind ->
+        let place := cut word 0     slash
+        let part  := cut word slash size
+        names_with part (pick (slash < 1) "." place) names
+        let all := begins "." part
+        let run := match kind with
+          | program -> true
+          | _       -> false
+        retain (
+          | name -> match octet (view name) 0 with
+            | 46 when ¬all -> false
+            | _ when run   -> runs_or_holds (view "${place}${name}")
+            | _            -> true
+        ) names
+    sort_unstable by_text names
+    dedup same names
+    // After an INT some names may be missing.
+    let called_off := 0 < (arrived ()) & 2
+    match vec.len names with
+      | 0                 -> none
+      | _ when called_off -> none
+      | _ ->
+        some (
+          offer (
+            names  := names,
+            typed  := size - slash,
+            place  := "${cut word 0 slash}",
+            files  := files,
+            from   := s.at - extent before,
+            quote  := s.quote,
+            starts := decide_bool (size = 0),
+          )
+        )
+
+let by_text : ref string -> ref string -> ordering :=
+  | x y -> cmp.texts (view x) (view y)
+
+let same : ref string -> ref string -> bool :=
+  | x y -> decide_bool (view x = view y)
+
+// Where the last part of a path begins.
+let behind_slash : str -> u32 / diverge :=
+  | path -> loop extent path with
+    | 0 -> 0
+    | n -> match octet path (n - 1) with
+      | 47 -> n
+      | _  -> next (n - 1)
+
+let {pub} is_folder : str -> bool / act :=
+  | path -> match look true path with
+    | some f when is_directory f -> true
+    | _                          -> false
+
+// The sign that ls -F puts behind the name of a file.
+let {pub} mark_of : str -> str / act :=
+  | path -> match look false path with
+    | none   -> ""
+    | some f -> match f.mode >> 12 with
+      | 4  -> "/"
+      | 10 -> "@"
+      | 1  -> "|"
+      | 12 -> "="
+      | 2  -> "%"
+      | 6  -> "#"
+      | _ when 0 < f.mode & 73 -> "*"
+      | _                      -> ""
+
+// Whether the path is a program or a directory.
+let runs_or_holds : str -> bool / act :=
+  | path -> match look true path with
+    | some f when is_directory f -> true
+    | some f when is_regular   f -> may 1 path
+    | _                          -> false
+
+// The reserved words and the builtins that are words. tests/complete.lyr compares the
+// builtins with those that run.
+let {pub} own_names :
+  str :=
+  "if then else elif fi for do done while until case esac in alias bg break cd command continue echo eval exec exit export false fc fg getopts hash history jobs kill printf pwd read readonly return set shift test times trap true type ulimit umask unalias unset wait"
+
+// Puts the commands with the start into the vec. Of the files in $PATH only those with the
+// start are looked at.
+let names_of_commands :
+  str -> ref (vec string) -> ref known -> mut (vec string) -> () / act :=
+  | start aliases known names ->
+    loop pieces 32 own_names with
+      | nil -> ()
+      | cons (name, rest) ->
+        push name names
+        next rest
+    copy_names aliases names
+    copy_names known.functions.names names
+    retain (| name -> begins start (view name)) names
+    match get "PATH" known.variables with
+      | some v -> match ref v.value with
+        | some paths -> loop pieces 58 (view paths) with
+          | nil -> ()
+          | cons (path, rest) ->
+            let found := mut (no_names ())
+            let place := pick (full path) (view path) "."
+            names_with start place found
+            retain (
+              | name -> match look true (view "${place}/${view name}") with
+                | some f when is_regular f -> may 1 (view "${place}/${view name}")
+                | _                        -> false
+            ) found
+            sure (vec.pour 0 found names)
+            next rest
+        | none -> ()
+      | none   -> ()
+
+let copy_names : ref (vec string) -> mut (vec string) -> () / work :=
+  | from into -> loop 0 with
+    | i when i < vec.len from ->
+      push "${nth i from}" into
+      next (i + 1)
+    | _                       -> ()
+
+// What a name lacks behind the bytes that are there, as it stands in the line.
+let {pub} rest_of : ref offer -> str -> string / work :=
+  | o name -> protected o.quote o.starts (cut name o.typed (extent name))
+
+// The name as a word of its own, which has nothing that could change the terminal.
+let {pub} shown : str -> string / work :=
+  | name -> protected 0 true name
+
+// What all names have in common.
+let {pub} common : ref (vec string) -> str / diverge :=
+  | names ->
+    let first := nth 0 names
+    loop (1, extent first) with
+      | (i, size) when i < vec.len names ->
+        let other := nth i names
+        let size  := loop 0 with
+          | n ->
+            let (c, more) := char_at first n
+            let (d, _) := char_at other n
+            match n < size ∧ n < extent other ∧ decide_bool (c = d) with
+              | true  -> next (n + more)
+              | false -> n
+        next (i + 1, size)
+      | (_, size) -> cut first 0 size
+
+// The characters with a meaning in a word, without the quotes around it.
+let marks := " \"$&'()*;<>?[\\`|"
+
+// The text so that it means itself behind the quote, or behind none if that is 0. A
+// character that would change the terminal stands as $'…'.
+let protected : u32 -> bool -> str -> string / work :=
+  | quote starts text ->
+    let into := mut (fresh ())
+    loop 0 with
+      | i when i < extent text ->
+        let (c, size) := char_at text i
+        match c < 32 ∨ (126 < c ∧ c < 160) ∨ 0x10ff7f < c with
+          | true  ->
+            quote_mark quote into
+            texts.add "$'" into
+            match 0x10ff7f < c with
+              | true  -> octal (c & 255) into
+              | false -> loop i with
+                | k when k < i + size ->
+                  octal (octet text k) into
+                  next (k + 1)
+                | _                   -> ()
+            put 39 into
+            quote_mark quote into
+          | false ->
+            let special := match quote with
+              | 0  -> among marks c ∨ (starts ∧ decide_bool (i = 0) ∧ among "#~" c)
+              | 34 -> among "\"$\\`" c
+              | _  -> false
+            match (special, quote, c) with
+              | (_, 39, 39)  -> texts.add "'\\''" into
+              | (true, _, _) ->
+                put 92 into
+                add_char c into
+              | _            -> add_char c into
+        next (i + size)
+      | _                      -> ()
+    texts.text into
+
+let quote_mark : u32 -> mut builder -> () / work :=
+  | c into -> match c with
+    | 0 -> ()
+    | c -> put c into
+
+// A byte between $' and '.
+let octal : u32 -> mut builder -> () / work :=
+  | c into ->
+    put 92 into
+    match c with
+      | 10 -> put 110 into
+      | 9  -> put 116 into
+      | c  ->
+        put (48 + (c >> 6)) into
+        put (48 + (c >> 3 & 7)) into
+        put (48 + (c & 7)) into
+
+// Reading the line
+
+// Whether the byte ends a word: a blank, a line feed, a letter of an operator, or the end.
+let ends_word : u32 -> bool :=
+  | c -> match c with
+    | 0 -> true
+    | c -> among " \t\n&();<>|" c
+
+// Goes past commands until the word at the cursor is over. They may stand in $( ) or
+// between `, whose last letter closes them.
+let commands : str -> u32 -> ref known -> mut scan -> () / act :=
+  | text close known s -> loop (true, false) with
+    // Whether a command may come, and whether the name of a file has to.
+    | (first, file) ->
+      let c    := octet text s.at
+      let ends := ends_word c ∨ decide_bool (c = close)
+      match c with
+        | _ when s.over ∨ extent text < s.at -> ()
+        // The cursor was between words, in a comment or in a here-document.
+        | _ when s.stop < s.at               -> finish nothing s
+        | _ when ends ∧ ¬(s.at < s.stop) ->
+          finish (pick file file_name (pick first program file_name)) s
+        | _ when c = close -> step s
+        | 92 when octet text (s.at + 1) = 10 ->
+          s.at := s.at + 2
+          next (first, file)
+        | 35 ->
+          let stop := line_end text s.at
+          match s.stop ≤ stop with
+            | true  -> finish nothing s
+            | false ->
+              s.at := stop
+              next (first, file)
+        | 10 ->
+          step s
+          documents text s
+          next (true, false)
+        | 40 ->
+          step s
+          commands text 41 known s
+          next (true, false)
+        | _ when among "<>" c  ->
+          let here := decide_bool (c = 60 ∧ octet text (s.at + 1) = 60)
+          s.at := behind_operator text s.at
+          match here with
+            | false -> next (first, true)
+            | true  ->
+              blanks text s
+              let _ := word text close 2 known s
+              s.ends := cons ("${s.text}", mem.replace s.ends nil)
+              next (first, false)
+        | _ when among " \t" c ->
+          step s
+          next (first, file)
+        | _ when ends ->
+          step s
+          next (true, false)
+        | _ ->
+          let how  := pick file 1 (pick first 0 1)
+          let more := word text close how known s
+          next (first ∧ (file ∨ more), false)
+
+// Says what the cursor is at, if it is at no word.
+let finish : kind -> mut scan -> () / work :=
+  | what s ->
+    s.text := ""
+    s.fixed := 0
+    s.quote := 0
+    s.kind := what
+    (
+      s.over := true;
+    )
+
+let step : mut scan -> () / state :=
+  | s -> (
+    s.at := s.at + 1;
+  )
+
+let blanks : str -> mut scan -> () / state, diverge :=
+  | text s -> match among " \t" (octet text s.at) with
+    | true  ->
+      step s
+      blanks text s
+    | false -> ()
+
+// Where the line ends that has the place.
+let line_end : str -> u32 -> u32 / diverge :=
+  | text at -> match seek 10 at text with
+    | some i -> i
+    | none   -> extent text
+
+// Where the letters of a redirection end.
+let behind_operator : str -> u32 -> u32 / diverge :=
+  | text at -> loop at with
+    | i -> match octet text i with
+      | 45 when octet text (i - 1) = 60 ∧ at + 1 < i -> i + 1
+      | c when among "<>|&" c -> next (i + 1)
+      | _                     -> i
+
+// Goes past the here-documents that begin here.
+let documents : str -> mut scan -> () / act :=
+  | text s -> loop turned (mem.replace s.ends nil) nil with
+    | nil -> ()
+    | cons (wanted, rest) ->
+      loop () with
+        | () ->
+          let from := s.at
+          let to   := line_end text from
+          let line := cut text from to
+          s.at := to + 1
+          match to < extent text ∧ ¬(ends_document line (view wanted)) with
+            | true  -> next ()
+            | false -> ()
+      next rest
+
+let ends_document : str -> str -> bool / diverge :=
+  | line wanted -> loop 0 with
+    | i when octet line i = 9 -> next (i + 1)
+    | i -> decide_bool (cut line i (extent line) = wanted)
+
+// Goes past a word, whose text is in s then. The way is 0 where a command may come, 1 for
+// another word and 2 for the end of a here-document. The answer is whether a command may
+// come behind it.
+let word : str -> u32 -> u32 -> ref known -> mut scan -> bool / act :=
+  | text close way known s ->
+    let from := s.at
+    let into := mut (fresh ())
+    s.fixed := 0
+    // The open quote, whether all of the text is known, and whether it is behind name=.
+    loop (0, true, false) with
+      | (quote, sure, assigned) ->
+        let at   := s.at
+        let c    := octet text at
+        let d    := octet text (at + 1)
+        let ends := match quote with
+          | 0 -> ends_word c ∨ decide_bool (c = close)
+          | _ -> decide_bool (c = quote ∨ c = 0)
+        // Whether the cursor is at this place or in front of it.
+        let past  := s.stop ≤ at
+        let names := match c with
+          | 61 when quote < 1 ∧ way < 1 ∧ ¬assigned -> is_name (cut text from at)
+          | _                                       -> false
+        let starts := quote < 1 ∧ texts.len into < 1
+        match c with
+          | _ when s.over ∨ extent text < at -> false
+          | _ when ends ∧ (past ∨ quote < 1) ->
+            s.text := whole (texts.text into)
+            s.quote := quote
+            match past with
+              | true  ->
+                s.over := true
+                s.kind := match way with
+                  | _ when ¬sure     -> nothing
+                  | 0 when ¬assigned -> program
+                  | 2                -> nothing
+                  | _                -> file_name
+                false
+              | false -> goes_on (cut text from at) c assigned
+          | _ when ends ->
+            step s
+            next (0, sure, assigned)
+          | 34 when quote = 0  ->
+            step s
+            next (34, sure, assigned)
+          | 39 when quote = 0  ->
+            step s
+            next (39, sure, assigned)
+          | 92 when quote < 39 ->
+            let (_, size) := char_at text (at + 1)
+            match d with
+              | _ when 0 < quote ∧ ¬(among "$`\"\\\n" d) ->
+                put 92 into
+                step s
+                next (quote, sure, assigned)
+              | 10 ->
+                s.at := at + 2
+                next (quote, sure ∧ ¬(decide_bool (s.stop = at + 1)), assigned)
+              | _  ->
+                texts.add (cut text (at + 1) (at + 1 + size)) into
+                s.at := at + 1 + size
+                next (quote, sure ∧ 0 < d ∧ ¬(decide_bool (s.stop = at + 1)), assigned)
+          | 36 when quote < 39 -> match expands quote d with
+            | false ->
+              put 36 into
+              step s
+              next (quote, sure, assigned)
+            | true when past ->
+              finish nothing s
+              false
+            | true ->
+              let found := expansion text d known into s
+              next (quote, sure ∧ found ∧ s.at ≤ s.stop, assigned)
+          | 96 when quote < 39 -> match past with
+            | true  ->
+              finish nothing s
+              false
+            | false ->
+              step s
+              commands text 96 known s
+              next (quote, false, assigned)
+          | 61 when names ->
+            vec.truncate 0 into.octets
+            step s
+            next (0, sure ∧ ¬past, true)
+          | 126
+            when starts
+              ∧ (at ≤ from ∨ (assigned ∧ decide_bool (octet text (at - 1) = 61))) ->
+                let size := user_end text close (at + 1)
+                let home := match size with
+                  | 0 -> none
+                  | _ when size = at + 1 -> value_of "HOME" known
+                  | _                    -> home_of (cut text (at + 1) size)
+                match home with
+                  | none ->
+                    put 126 into
+                    step s
+                    next (0, sure, assigned)
+                  | some path ->
+                    texts.add (view path) into
+                    s.fixed := texts.len into
+                    s.at := size
+                    next (0, sure ∧ ¬past ∧ size ≤ s.stop, assigned)
+          | _ ->
+            put c into
+            step s
+            next (quote, sure, assigned)
+
+// Whether a command may come behind a word that stood where one may.
+let goes_on : str -> u32 -> bool -> bool / diverge :=
+  | raw c assigned ->
+    let digits := loop 0 with
+      | i when is_digit (octet raw i) -> next (i + 1)
+      | i -> i
+    match raw with
+      | _ when assigned -> true
+      | _ when among "<>" c ∧ decide_bool (digits = extent raw) -> true
+      | "if"    -> true
+      | "then"  -> true
+      | "else"  -> true
+      | "elif"  -> true
+      | "while" -> true
+      | "until" -> true
+      | "do"    -> true
+      | "!"     -> true
+      | "{"     -> true
+      | _       -> false
+
+// Whether the byte behind a $ makes an expansion of it.
+let expands : u32 -> u32 -> bool :=
+  | quote d -> in_name d ∨ among "({@*#?-$!" d ∨ decide_bool (quote = 0 ∧ d = 39)
+
+// Goes past what begins with a $, and puts its text in if that is known without running
+// anything.
+let expansion : str -> u32 -> ref known -> mut builder -> mut scan -> bool / act :=
+  | text d known into s ->
+    let at := s.at
+    s.at := at + 2
+    match d with
+      | 39  ->
+        characters text into s
+        true
+      | 40  ->
+        commands text 41 known s
+        // In $(( )) no command stands.
+        match s.over ∧ decide_bool (octet text (at + 2) = 40) with
+          | true  -> finish nothing s
+          | false -> ()
+        false
+      | 123 ->
+        let size := name_end (cut text (at + 2) (extent text)) 0
+        match decide_bool (octet text (at + 2 + size) = 125) with
+          | true  ->
+            s.at := at + 3 + size
+            add_value (cut text (at + 2) (at + 2 + size)) known into s
+          | false ->
+            s.at := match seek 125 at text with
+              | some i -> i + 1
+              | none   -> extent text
+            // The cursor may be at the end of one that is still open.
+            match octet text (s.at - 1) with
+              | 125 -> ()
+              | _   -> finish nothing s
+            false
+      | d when starts_name d ->
+        let size := name_end (cut text (at + 1) (extent text)) 0
+        s.at := at + 1 + size
+        add_value (cut text (at + 1) (at + 1 + size)) known into s
+      | _                    -> false
+
+let add_value : str -> ref known -> mut builder -> mut scan -> bool / work :=
+  | name known into s -> match value_of name known with
+    | some value when full value ->
+      texts.add (view value) into
+      s.fixed := texts.len into
+      true
+    | _                          -> false
+
+let value_of : str -> ref known -> option string / work :=
+  | name known -> match get name known.variables with
+    | some v -> match ref v.value with
+      | some text -> some "${text}"
+      | none      -> none
+    | none   -> none
+
+// Where the name of a user behind a ~ ends, or 0 if something else follows it.
+let user_end : str -> u32 -> u32 -> u32 / diverge :=
+  | text close at -> loop at with
+    | i ->
+      let c := octet text i
+      match c with
+        | _ when in_name c ∨ among ".-" c -> next (i + 1)
+        | _ when ends_word c ∨ decide_bool (c = 47 ∨ c = close) -> i
+        | _                                                     -> 0
+
+// Goes past the rest of $'…'.
+let characters : str -> mut builder -> mut scan -> () / work :=
+  | text into s ->
+    let c := octet text s.at
+    let d := octet text (s.at + 1)
+    match c with
+      | 0  -> ()
+      | 39 -> step s
+      | 92 ->
+        s.at := s.at + 2
+        match d with
+          | _ when 0 < escaped d -> put (escaped d) into
+          | 101 -> put 27 into
+          | 120 -> number text 16 2 into s
+          | _ when 48 ≤ d ∧ d < 56 ->
+            s.at := s.at - 1
+            number text 8 3 into s
+          | _ when among "'\"" d   -> put d into
+          | _ ->
+            put 92 into
+            put d  into
+        characters text into s
+      | _  ->
+        put c into
+        step s
+        characters text into s
+
+// The byte with a number of at most so many digits.
+let number : str -> u32 -> u32 -> mut builder -> mut scan -> () / work :=
+  | text base most into s -> loop (0, most) with
+    | (n, left) ->
+      let value := digit_value (octet text s.at)
+      match 0 < left ∧ value < base with
+        | true  ->
+          step s
+          next (n * base + value, left - 1)
+        | false -> match n & 255 with
+          | n when n < 128 -> put n into
+          | n              -> add_char (0x10ff00 + n) into

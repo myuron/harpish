@@ -13,7 +13,7 @@ let env.package.(
     none, ok, option, pick, push, ref, result, slice, some, str, string, true, u32, u64,
     u8, unsafe, vec,
   ),
-  texts.(bytes_of, pieces, place_in, text_of),
+  texts.(begins, bytes_of, pieces, place_in, text_of),
 )
 
 // Written out again here to keep the module small where others use it, see rows.lyr.
@@ -233,22 +233,38 @@ let {pub} may : i32 -> str -> bool / act :=
 
 // The names in the directory, without "." and "..".
 let {pub} names_in : str -> mut (vec string) -> () / act :=
-  | path into ->
+  | path into -> each_name path "" false into
+
+// The names with a start. An INT that waits stops that, and some of them may be missing then.
+let {pub} names_with : str -> str -> mut (vec string) -> () / act :=
+  | start path into -> each_name path start true into
+
+let each_name : str -> str -> bool -> mut (vec string) -> () / act :=
+  | path start breaks into ->
     let directory := with_path path (| at -> c.opendir at)
     match directory with
       | 0 -> ()
       | _ -> with unsafe
         let place := choose (u64 19) 21
-        loop c.readdir directory with
-          | 0     -> ()
-          | entry ->
+        loop (c.readdir directory, 0) with
+          | (0, _) -> ()
+          | (entry, count) ->
             let name := string_at (entry + place)
             match string.view name with
               | "."  -> ()
               | ".." -> ()
-              | _    -> push name into
-            next (c.readdir directory)
+              | text when begins start text -> push name into
+              | _                           -> ()
+            match is_called_off breaks count with
+              | true  -> ()
+              | false -> next (c.readdir directory, count + 1)
         ignore (c.closedir directory)
+
+// Whether an INT waits, which is asked now and then.
+let is_called_off : bool -> u32 -> bool / act :=
+  | breaks count -> match breaks ∧ decide_bool (count & 255 = 0) with
+    | true  -> 0 < (arrived ()) & 2
+    | false -> false
 
 // Ways to open a file
 

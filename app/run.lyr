@@ -1146,9 +1146,11 @@ let {pub} step : mut source -> mut shell -> bool / runs :=
     let bodies    := vec.len s.store.bodies
     let documents := vec.len s.store.documents
     lend from s
+    lend_names from s
     from.shows := has shows_input s ∨ (from.keeps ∧ ¬from.breaks)
     let next := with attempt syntax_error
       next_command from
+    lend_names from s
     lend from s
     let cut := from.cut
     match from.keeps with
@@ -1187,6 +1189,14 @@ let lend : mut source -> mut shell -> () / state :=
     mem.swap from.aliases s.aliases
     mem.swap from.store   s.store
     mem.swap from.past s.past.lines
+
+// The same for what only Tab needs.
+let lend_names : mut source -> mut shell -> () / state :=
+  | from s -> match 0 < from.modes with
+    | true  ->
+      mem.swap from.known.functions s.functions
+      mem.swap from.known.variables s.variables
+    | false -> ()
 
 // The value of a variable such as PS1 with its expansions, or a usual one.
 let {pub} prompt : str -> str -> mut shell -> string / act :=
